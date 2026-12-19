@@ -3,8 +3,8 @@
 
 use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Shape, Size};
-use tlr_sim::wood::Bark;
-use tlr_sim::{Breed, Cut, Fruit, Fuel, Kind, Note, Thing, Tool, Truth};
+use tlr_sim::wood::{Bark, Crown};
+use tlr_sim::{Breed, Cut, Fruit, Fuel, Kind, Note, Settler, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -87,14 +87,21 @@ pub fn bowl(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
     pen.shape(&rim.map(|p| at + p * r), wood);
     pen.oval(at + vec2(0.0, 0.2) * r, vec2(1.0, 0.32) * r, darker(wood, 1.3));
     pen.oval(at + vec2(0.0, 0.2) * r, vec2(0.82, 0.23) * r, look.paint(hue(kind.hue)));
+    // Из миски выглядывает сам плод: по цвету одному похлёбку не узнать.
+    fruit(pen, at + vec2(0.0, 0.52) * r, r * 0.34, kind, look);
 }
 
+/// У каждой породы свой тон: жар у них разный, а у полена кроны уже не видно.
 pub fn bark(breed: Breed) -> Color {
-    match breed.bark {
-        Bark::Pale => Color::new(0.80, 0.77, 0.70, 1.0),
-        Bark::Dark => Color::new(0.27, 0.18, 0.13, 1.0),
-        Bark::Red => Color::new(0.66, 0.33, 0.16, 1.0),
-    }
+    let (r, g, b) = match (breed.bark, breed.crown) {
+        (Bark::Pale, Crown::Round) => (0.84, 0.78, 0.68),
+        (Bark::Pale, Crown::Sharp) => (0.62, 0.69, 0.72),
+        (Bark::Dark, Crown::Round) => (0.30, 0.18, 0.12),
+        (Bark::Dark, Crown::Sharp) => (0.24, 0.26, 0.33),
+        (Bark::Red, Crown::Round) => (0.66, 0.27, 0.14),
+        (Bark::Red, Crown::Sharp) => (0.74, 0.50, 0.14),
+    };
+    Color::new(r, g, b, 1.0)
 }
 
 /// Листва чуть разная, чтобы породу узнавали и издали.
@@ -128,7 +135,7 @@ pub fn armful(pen: &Pen, f: Fruit, n: u32, look: Look) {
     }
 }
 
-const PITH: Color = Color::new(0.85, 0.68, 0.45, 1.0);
+pub const PITH: Color = Color::new(0.85, 0.68, 0.45, 1.0);
 
 /// Одна палка, полено, бревно или доска вдоль отрезка. `r` — толщина бревна.
 pub fn timber(pen: &Pen, (from, to): (Vec2, Vec2), r: f32, cut: Cut, bark: Color, look: Look) {
@@ -149,6 +156,12 @@ pub fn timber(pen: &Pen, (from, to): (Vec2, Vec2), r: f32, cut: Cut, bark: Color
             pen.limb(from, to, r * 0.62, skin);
             pen.limb(from + vec2(0.0, 0.16) * r, to + vec2(0.0, 0.16) * r, r * 0.34, pith);
         }
+        // Завиток: снаружи тёмная кора, изнутри светлый луб.
+        Cut::Bark => {
+            let up = vec2(0.0, 0.42) * r;
+            pen.shape(&[from - up, to - up * 0.8, to + up, from + up * 0.8], darker(skin, 0.75));
+            pen.shape(&[from - up * 0.4, to - up * 0.3, to + up * 0.7, from + up * 0.5], pith);
+        }
         Cut::Plank => {
             let up = vec2(0.0, 0.22) * r;
             pen.shape(&[from - up, to - up, to + up, from + up], pith);
@@ -158,16 +171,21 @@ pub fn timber(pen: &Pen, (from, to): (Vec2, Vec2), r: f32, cut: Cut, bark: Color
 }
 
 /// Охапка у груди.
-pub fn bundle(pen: &Pen, cut: Cut, n: u32, look: Look) {
-    let bark = bark(Breed::all()[4]);
+pub fn bundle(pen: &Pen, cut: Cut, n: u32, breed: Breed, tied: bool, look: Look) {
+    let bark = bark(breed);
     if cut == Cut::Log {
         timber(pen, (vec2(-0.34, 0.86), vec2(0.62, 0.92)), 0.24, cut, bark, look);
         return;
     }
-    for k in 0..(n / 2).clamp(1, 5) {
+    let rows = (n / 2).clamp(1, if tied { 7 } else { 5 });
+    for k in 0..rows {
         let y = 0.62 + 0.075 * k as f32;
         let tilt = if k % 2 == 0 { 0.04 } else { -0.02 };
         timber(pen, (vec2(-0.12, y), vec2(0.42, y + tilt)), 0.13, cut, bark, look);
+    }
+    if tied {
+        let top = 0.62 + 0.075 * rows as f32;
+        pen.limb(vec2(0.14, 0.57), vec2(0.16, top), 0.03, look.paint(CORD));
     }
 }
 
@@ -179,6 +197,59 @@ pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, look: Look) {
             timber(pen, (hand - dir * 0.08, hand + dir * 0.46), 0.17, Cut::Stick, bark(Breed::all()[2]), look)
         }
         Tool::Stone => stone(pen, hand + dir * 0.06, 0.10, look),
+        Tool::Flake => flake(pen, hand + dir * 0.07, dir, 0.11, look),
+        Tool::Axe => axe(pen, hand - dir * 0.10, dir, 1.0, look),
+    }
+}
+
+const CORD: Color = Color::new(0.80, 0.70, 0.42, 1.0);
+
+/// Острый скол: узкий, светлый по режущему краю.
+pub fn flake(pen: &Pen, at: Vec2, dir: Vec2, r: f32, look: Look) {
+    let side = vec2(-dir.y, dir.x);
+    let edge = [at - dir * r, at + side * r * 0.55, at + dir * r * 1.3, at - side * r * 0.35];
+    pen.shape(&edge, look.paint(Color::new(0.36, 0.38, 0.46, 1.0)));
+    let shine = [at - dir * r * 0.5, at + side * r * 0.45, at + dir * r * 1.2];
+    pen.shape(&shine, look.paint(Color::new(0.80, 0.83, 0.90, 1.0)));
+}
+
+/// Топор: видно всё, из чего он связан, — палку, скол и верёвку.
+pub fn axe(pen: &Pen, butt: Vec2, dir: Vec2, k: f32, look: Look) {
+    let side = vec2(dir.y, -dir.x);
+    let head = butt + dir * 0.44 * k;
+    pen.limb(butt, butt + dir * 0.52 * k, 0.05 * k, look.paint(Color::new(0.46, 0.30, 0.17, 1.0)));
+    flake(pen, head + side * 0.07 * k, side, 0.13 * k, look);
+    for t in [-0.035, 0.0, 0.035] {
+        let c = head + dir * t * k;
+        pen.limb(c - side * 0.035 * k, c + side * 0.035 * k, 0.018 * k, look.paint(CORD));
+    }
+}
+
+/// Моток верёвки.
+pub fn rope(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    pen.dot(at, r, look.paint(darker(CORD, 0.75)));
+    pen.dot(at, r * 0.82, look.paint(CORD));
+    pen.dot(at, r * 0.52, look.paint(darker(CORD, 0.75)));
+    pen.dot(at, r * 0.34, look.paint(darker(CORD, 0.40)));
+}
+
+/// Всё, что заткнуто за пояс, видно: от этого зависит, на что человек способен.
+pub fn belt(pen: &Pen, s: &Settler, look: Look) {
+    if s.has_stick {
+        let ends = (vec2(-0.26, 0.38), vec2(-0.10, 0.80));
+        timber(pen, ends, 0.13, Cut::Stick, bark(Breed::all()[2]), look);
+    }
+    if s.has_axe {
+        axe(pen, vec2(-0.14, 0.26), vec2(-0.12, 0.99), 0.85, look);
+    }
+    if s.has_rope {
+        rope(pen, vec2(-0.02, 0.52), 0.065, look);
+    }
+    if s.has_stone {
+        stone(pen, vec2(0.15, 0.54), 0.055, look);
+    }
+    if s.has_flake {
+        flake(pen, vec2(0.07, 0.50), vec2(0.0, -1.0), 0.07, look);
     }
 }
 
@@ -190,7 +261,7 @@ pub fn stone(pen: &Pen, at: Vec2, r: f32, look: Look) {
     pen.shape(&face.map(|p| at + p * r), grey);
 }
 
-/// Знак на резной доске: слева вещь, справа то, что о ней узнали. Читается без слов.
+/// Знак на куске коры: слева вещь, справа то, что о ней узнали. Читается без слов.
 pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     let brown = paint(0.30, 0.19, 0.12);
@@ -231,24 +302,36 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 }
                 Thing::Log => piece(left, Cut::Log),
                 Thing::Billet => piece(left, Cut::Billet),
+                Thing::Fiber => blades(pen, c, paint(0.62, 0.55, 0.25)),
                 Thing::Grass => blades(pen, c, paint(0.20, 0.48, 0.18)),
                 Thing::Rock => stone(pen, c, 0.075, look),
                 Thing::Water => pen.oval(c, vec2(0.07, 0.04), paint(0.20, 0.40, 0.75)),
             }
             match tool {
                 Tool::Stone => stone(pen, at, 0.038, look),
+                Tool::Flake => flake(pen, at, vec2(0.3, 0.95), 0.045, look),
+                Tool::Axe => axe(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, look),
                 Tool::Stick => pen.limb(at - vec2(0.02, 0.05), at + vec2(0.02, 0.05), 0.022, brown),
                 Tool::Hand => pen.dot(at, 0.026, paint(0.86, 0.62, 0.46)),
             }
             match (tool, thing) {
                 (_, Thing::Tree) => piece(right, Cut::Stick),
-                (Tool::Stone, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
-                (Tool::Stone, Thing::Log) => piece(right, Cut::Billet),
-                (Tool::Stone, Thing::Billet) => piece(right, Cut::Plank),
+                (Tool::Axe, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
+                (Tool::Axe, Thing::Log) => piece(right, Cut::Billet),
+                (Tool::Axe, Thing::Billet) => piece(right, Cut::Plank),
+                (Tool::Flake, Thing::Trunk) => piece(right, Cut::Bark),
+                (_, Thing::Fiber) => rope(pen, at + vec2(right, 0.0), 0.055, look),
+                (Tool::Stone, Thing::Rock) => flake(pen, at + vec2(right, 0.0), vec2(0.3, 0.95), 0.06, look),
                 (_, Thing::Grass) => blades(pen, at + vec2(right, 0.0), paint(0.62, 0.55, 0.25)),
                 (_, Thing::Rock) => stone(pen, at + vec2(right, 0.0), 0.045, look),
                 _ => {}
             }
+        }
+        Note::Truth(Truth::Axe) => {
+            piece(left - 0.02, Cut::Stick);
+            flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
+            rope(pen, at + vec2(0.02, 0.0), 0.04, look);
+            axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, look);
         }
         Note::Truth(Truth::Burns(fuel)) => {
             if *fuel == Fuel::Wood {

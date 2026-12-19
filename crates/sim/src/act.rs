@@ -20,6 +20,10 @@ const BECKON_PAUSE: u64 = 900;
 const COOK_TICKS: u32 = 60;
 const WATCH_FIRE_TICKS: u32 = 30;
 const HEW_TICKS: u32 = 20;
+const TWIST_TICKS: u32 = 70;
+const BIND_TICKS: u32 = 100;
+/// Столько волокна уходит на верёвку.
+pub(crate) const ROPE_FIBER: u32 = 3;
 /// Нет палки — факелом служит головня, и костру это дороже.
 const EMBER_FUEL: f32 = 1.0;
 const EAT_TICKS: u32 = 12;
@@ -180,7 +184,9 @@ impl World {
                 progress
             }
             Action::Extract(tool, thing, hex) => {
-                if self.tiles.get(&hex).and_then(Thing::at) != Some(thing) || !self.wields(i, tool) {
+                // Кору снимают один раз.
+                let bare = (tool, thing) == (Tool::Flake, Thing::Trunk) && self.tiles.get(&hex).is_some_and(|t| t.bare);
+                if bare || self.tiles.get(&hex).and_then(Thing::at) != Some(thing) || !self.settlers[i].wields(tool) {
                     return Failed;
                 }
                 if !labour(work, thing.effort(tool)) {
@@ -191,7 +197,7 @@ impl World {
             }
             Action::Hew(n) => {
                 let s = &self.settlers[i];
-                if !s.has_stone || s.carried(Item::Wood(Cut::Billet)) < n {
+                if !s.has_axe || s.carried(Item::Wood(Cut::Billet)) < n {
                     return Failed;
                 }
                 if !labour(work, 20 + HEW_TICKS * n) {
@@ -199,6 +205,25 @@ impl World {
                 }
                 self.hew(i);
                 Done
+            }
+            Action::Twist => {
+                if self.settlers[i].carried(Item::Fiber) < ROPE_FIBER {
+                    return Failed;
+                }
+                if !labour(work, TWIST_TICKS) {
+                    return Going;
+                }
+                if self.twist(i) { Done } else { Failed }
+            }
+            Action::Bind => {
+                let s = &self.settlers[i];
+                if !(s.has_stick && s.has_flake && s.has_rope) {
+                    return Failed;
+                }
+                if !labour(work, BIND_TICKS) {
+                    return Going;
+                }
+                if self.bind(i) { Done } else { Failed }
             }
             Action::Arm => {
                 if !self.settlers[i].has_stick {
@@ -458,10 +483,10 @@ impl World {
                 Done
             }
             Action::Inscribe(hex) => {
-                let plank = Item::Wood(Cut::Plank);
-                let left = self.settlers[i].carried(plank).checked_sub(1);
+                let piece = Item::Wood(Cut::Bark);
+                let left = self.settlers[i].carried(piece).checked_sub(1);
                 let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
-                let (Some(left), true, true) = (left, free, self.settlers[i].has_stone) else {
+                let (Some(left), true, true) = (left, free, self.settlers[i].has_flake) else {
                     return Failed;
                 };
                 if !labour(work, CARVE_TICKS) {
@@ -471,7 +496,7 @@ impl World {
                     return Failed;
                 }
                 self.spend_logs(i, 1, false);
-                self.settlers[i].carry = (left > 0).then_some((plank, left));
+                self.settlers[i].carry = (left > 0).then_some((piece, left));
                 Done
             }
             Action::Read(hex) => {
@@ -916,14 +941,6 @@ impl World {
         Done
     }
 
-    fn wields(&self, i: usize, tool: Tool) -> bool {
-        match tool {
-            Tool::Hand => true,
-            Tool::Stick => self.settlers[i].has_stick,
-            Tool::Stone => self.settlers[i].has_stone,
-        }
-    }
-
     pub(crate) fn extract(&mut self, i: usize, hex: Hex, tool: Tool, thing: Thing) {
         self.witness(i, Truth::Yields(tool, thing));
         if !thing.yields_to(tool) {
@@ -935,8 +952,9 @@ impl World {
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         match (tool, thing) {
+            (Tool::Stone, Thing::Rock) => s.has_flake = true,
             (_, Thing::Rock) => s.has_stone = true,
-            (_, Thing::Trunk) => {
+            (Tool::Axe, Thing::Trunk) => {
                 (tile.terrain, tile.growth) = (Terrain::Grass, 0);
                 tile.logs = 1 + (roll % 3) as u32;
             }
@@ -949,6 +967,7 @@ impl World {
                         tile.sticks -= n;
                     }
                     Thing::Log if n > 0 => tile.logs -= 1,
+                    Thing::Trunk => tile.bare = true,
                     _ => tile.growth = 0,
                 }
                 if matches!(item, Item::Wood(_)) {
@@ -961,9 +980,33 @@ impl World {
         }
     }
 
+    /// Волокно в руках становится верёвкой.
+    pub(crate) fn twist(&mut self, i: usize) -> bool {
+        let Some(left) = self.settlers[i].carried(Item::Fiber).checked_sub(ROPE_FIBER) else {
+            return false;
+        };
+        self.witness(i, Truth::Yields(Tool::Hand, Thing::Fiber));
+        let s = &mut self.settlers[i];
+        s.carry = (left > 0).then_some((Item::Fiber, left));
+        s.has_rope = true;
+        true
+    }
+
+    /// Палка, скол и верёвка становятся топором.
+    pub(crate) fn bind(&mut self, i: usize) -> bool {
+        let s = &mut self.settlers[i];
+        if !(s.has_stick && s.has_flake && s.has_rope) {
+            return false;
+        }
+        (s.has_stick, s.has_flake, s.has_rope, s.has_axe) = (false, false, false, true);
+        s.feel(("первый настоящий инструмент", 8.0), self.tick + FEELING_TICKS);
+        self.witness(i, Truth::Axe);
+        true
+    }
+
     /// Поленья в руках становятся досками.
     pub(crate) fn hew(&mut self, i: usize) {
-        self.witness(i, Truth::Yields(Tool::Stone, Thing::Billet));
+        self.witness(i, Truth::Yields(Tool::Axe, Thing::Billet));
         let s = &mut self.settlers[i];
         let n = s.carried(Item::Wood(Cut::Billet));
         s.carry = (n > 0).then_some((Item::Wood(Cut::Plank), n));

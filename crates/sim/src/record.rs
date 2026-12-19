@@ -1,13 +1,13 @@
-//! Запись знаний: резные доски переживают тех, кто их вырезал.
+//! Запись знаний: знаки на коре переживают тех, кто их вырезал.
 //!
-//! Знак режут камнем на доске. Тьма вырезанного не стирает, но и правды знак не
+//! Знак режут сколом на куске коры. Тьма вырезанного не стирает, но и правды знак не
 //! обещает: вырезать можно и слух. Чтобы узнать, что там, нужно подойти и прочесть.
 
 use crate::fruit::Savour;
 use crate::house::HOME_RADIUS;
 use crate::lore::{Belief, Source, Truth};
 use crate::society::Value;
-use crate::{Food, Goal, Hex, Settler, World};
+use crate::{Cut, Food, Goal, Hex, Item, Settler, World};
 
 /// Сколько знаков помещается на одном месте.
 pub const SIGNS: usize = 8;
@@ -141,7 +141,7 @@ impl World {
             return;
         }
         let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Inscribe(_)));
-        if busy || self.is_high() || !self.boards_to_spare() {
+        if busy || self.is_high() || self.stock(Item::Wood(Cut::Bark)) == 0 {
             return;
         }
         if let Some(hex) = self.note_from(s).and_then(|note| self.place_for(&note)) {
@@ -151,7 +151,7 @@ impl World {
         }
     }
 
-    /// Вырезать знак. Что именно, решают уже с камнем в руке.
+    /// Вырезать знак. Что именно, решают уже со сколом в руке.
     pub(crate) fn inscribe(&mut self, i: usize, hex: Hex) -> bool {
         let fits = |n: &Note| self.begun_for(n).is_none_or(|begun| begun == hex);
         let Some(note) = self.note_from(&self.settlers[i]).filter(fits) else {

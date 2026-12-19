@@ -46,6 +46,8 @@ pub struct Tile {
     pub sticks: u32,
     /// Лежащие здесь брёвна.
     pub logs: u32,
+    /// Кора со ствола снята.
+    pub bare: bool,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -192,6 +194,7 @@ impl World {
                 breed: Breed::all()[0],
                 sticks: 0,
                 logs: 0,
+                bare: false,
             };
             tiles.insert(h, tile);
         }
@@ -388,7 +391,12 @@ impl World {
                     _ => (roll % 60) as u8,
                 };
                 let breed = Breed::sprout(seed, noise::hash01(roll, 1, 0, 0));
-                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks: branches(roll), logs: 0 }
+                // Валежник прибивает к свету и там, где лес уже вырублен.
+                let open = matches!(terrain, Terrain::Grass | Terrain::Dirt) && crop.is_none();
+                let share = 0.01 + 0.03 * noise::hash01(seed ^ 269, 0, 0, 0);
+                let fallen = open && hex.distance(Hex::ORIGIN) > 3 && noise::hash01(roll, 2, 0, 0) < share;
+                let (sticks, logs) = (branches(roll), fallen as u32);
+                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks, logs, bare: false }
             })
             .terrain
     }
@@ -429,7 +437,7 @@ impl World {
                 }
                 // Лес под светом почти не возвращается: за ним ходят во тьму.
                 Terrain::Grass if roll.is_multiple_of(500_000) && tile.crop.is_none() && tile.logs == 0 => {
-                    (tile.terrain, tile.sticks) = (Terrain::Tree, branches(roll / 500_000));
+                    (tile.terrain, tile.sticks, tile.bare) = (Terrain::Tree, branches(roll / 500_000), false);
                 }
                 _ => {}
             }
@@ -638,6 +646,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::act::ROPE_FIBER;
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
@@ -1352,20 +1361,38 @@ mod tests {
     }
 
     #[test]
-    fn stone_turns_a_trunk_into_planks() {
+    fn an_axe_takes_many_small_steps() {
         let mut world = wise(1);
         let tree = Hex::new(2, 0);
         let tile = world.tiles.get_mut(&tree).unwrap();
         (tile.terrain, tile.crop, tile.sticks) = (Terrain::Tree, None, 0);
+        let [log, billet, plank, bark] = [Cut::Log, Cut::Billet, Cut::Plank, Cut::Bark].map(Item::Wood);
+        // Камень отбивает от скалы острый скол, но ствола не берёт.
         world.extract(0, tree, Tool::Hand, Thing::Rock);
-        assert!(world.settlers[0].has_stone);
         world.extract(0, tree, Tool::Stone, Thing::Trunk);
+        assert_eq!(world.tiles[&tree].logs, 0);
+        world.extract(0, tree, Tool::Stone, Thing::Rock);
+        assert!(world.settlers[0].has_flake);
+        // Скол снимает со ствола кору, и только раз.
+        world.extract(0, tree, Tool::Flake, Thing::Trunk);
+        assert_eq!(world.settlers[0].carried(bark), 3);
+        assert!(world.tiles[&tree].bare && world.tiles[&tree].logs == 0);
+        world.settlers[0].carry = None;
+        // С верёвкой охапка больше, а на топор уходит всё сразу.
+        let sticks = world.settlers[0].room(Item::Wood(Cut::Stick));
+        world.settlers[0].carry = Some((Item::Fiber, ROPE_FIBER));
+        assert!(world.twist(0) && world.settlers[0].carry.is_none());
+        assert!(world.settlers[0].room(Item::Wood(Cut::Stick)) > sticks);
+        world.settlers[0].has_stick = true;
+        assert!(world.bind(0) && !world.bind(0), "на второй топор нужно всё заново");
+        let s = &world.settlers[0];
+        assert!(s.has_axe && !s.has_stick && !s.has_flake && !s.has_rope);
+        world.extract(0, tree, Tool::Axe, Thing::Trunk);
         world.tiles.get_mut(&tree).unwrap().logs = 2;
-        let [log, billet, plank] = [Cut::Log, Cut::Billet, Cut::Plank].map(Item::Wood);
         // С факелом бревна не поднять, зато можно расколоть на месте.
         world.settlers[0].torch = 100;
         assert_eq!(world.settlers[0].room(log), 0);
-        world.extract(0, tree, Tool::Stone, Thing::Log);
+        world.extract(0, tree, Tool::Axe, Thing::Log);
         assert_eq!(world.settlers[0].carried(billet), 4);
         assert!(4.0 * Cut::Billet.fire() < Cut::Log.fire(), "колют с потерями");
         world.hew(0);
@@ -1377,17 +1404,33 @@ mod tests {
     }
 
     #[test]
-    fn plan_reaches_for_a_stone_when_one_is_needed() {
+    fn need_of_a_trunk_unfolds_down_to_bare_hands() {
         let mut world = wise(1);
         let (trunk, rock) = (Hex::new(4, 0), Hex::new(0, 4));
         for (hex, terrain) in [(trunk, Terrain::Tree), (rock, Terrain::Rock)] {
             let tile = world.tiles.get_mut(&hex).unwrap();
-            (tile.terrain, tile.crop, tile.sticks) = (terrain, None, 0);
+            (tile.terrain, tile.crop, tile.sticks, tile.logs) = (terrain, None, 0, 0);
         }
+        *world.stock_mut(Item::Fiber) = ROPE_FIBER;
         let plan = world.plan(&world.settlers[0], Goal::Fell(trunk)).unwrap();
-        let verbs: Vec<_> = plan.iter().filter(|a| matches!(a, Action::Extract(..))).collect();
-        assert!(matches!(verbs[0], Action::Extract(Tool::Hand, Thing::Rock, _)), "{plan:?}");
-        assert!(matches!(verbs[1], Action::Extract(Tool::Stone, Thing::Trunk, _)));
+        let verbs: Vec<_> = plan.iter().filter(|a| !matches!(a, Action::Go { .. } | Action::Take(..))).collect();
+        assert!(
+            matches!(
+                verbs[..],
+                [
+                    Action::Extract(Tool::Hand, Thing::Rock, _),
+                    Action::Extract(Tool::Stone, Thing::Rock, _),
+                    Action::Arm,
+                    Action::Twist,
+                    Action::Bind,
+                    Action::Extract(Tool::Axe, Thing::Trunk, _),
+                ]
+            ),
+            "{plan:?}"
+        );
+        // Кто не знает ни скола, ни верёвки, тому ствол не свалить.
+        world.settlers[0].truths.retain(|t| t.0 != Truth::Yields(Tool::Stone, Thing::Rock));
+        assert!(world.plan(&world.settlers[0], Goal::Fell(trunk)).is_none());
     }
 
     #[test]

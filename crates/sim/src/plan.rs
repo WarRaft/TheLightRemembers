@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 
+use crate::act::ROPE_FIBER;
 use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
 use crate::lore::{Thing, Tool, Truth};
@@ -48,6 +49,10 @@ pub enum Action {
     Hew(u32),
     /// Заткнуть палку за пояс.
     Arm,
+    /// Скрутить волокно в верёвку.
+    Twist,
+    /// Привязать скол к палке.
+    Bind,
     PickUp(Hex),
     Eat(Item),
     Sleep,
@@ -105,6 +110,8 @@ enum Fact {
     HandsFree,
     /// Под рукой есть чем бить.
     Armed(Tool),
+    /// За поясом есть верёвка.
+    Roped,
     TorchLit,
     TorchOut,
     PotFilled,
@@ -136,8 +143,15 @@ struct Sketch {
     knows_torch: bool,
     /// Знает, что из полена выходит доска.
     joiner: bool,
+    /// Знает, как отбить скол, скрутить верёвку и связать топор.
+    chipper: bool,
+    twister: bool,
+    binder: bool,
     stick: bool,
     stone: bool,
+    flake: bool,
+    rope: bool,
+    axe: bool,
     plan: VecDeque<Action>,
 }
 
@@ -152,6 +166,9 @@ impl Sketch {
             Fact::Armed(Tool::Hand) => true,
             Fact::Armed(Tool::Stick) => self.stick,
             Fact::Armed(Tool::Stone) => self.stone,
+            Fact::Armed(Tool::Flake) => self.flake,
+            Fact::Armed(Tool::Axe) => self.axe,
+            Fact::Roped => self.rope,
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
             Fact::Sewn(wear) => self.sewn == Some(wear),
@@ -186,7 +203,13 @@ impl Sketch {
                 self.stoked |= into == Into::Lamp(Hex::ORIGIN);
             }
             Action::Extract(Tool::Hand, Thing::Rock, _) => self.stone = true,
+            Action::Extract(Tool::Stone, Thing::Rock, _) => self.flake = true,
             Action::Arm => self.stick = true,
+            Action::Twist => {
+                self.spend(ROPE_FIBER);
+                self.rope = true;
+            }
+            Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
             Action::LightTorch => (self.torch, self.fresh_torch) = (true, true),
             Action::DouseTorch => (self.torch, self.fresh_torch) = (false, false),
@@ -218,7 +241,7 @@ impl Action {
             Action::Knock | Action::Remember(_) => vec![Fact::HandsFree],
             Action::Carve(_, hex) => vec![Fact::Holding(Item::Wood(Cut::Stick), POST_WOOD), Fact::Near(hex, 1)],
             Action::Inscribe(hex) => {
-                vec![Fact::Armed(Tool::Stone), Fact::Holding(Item::Wood(Cut::Plank), 1), Fact::Near(hex, 1)]
+                vec![Fact::Armed(Tool::Flake), Fact::Holding(Item::Wood(Cut::Bark), 1), Fact::Near(hex, 1)]
             }
             Action::Read(hex) => vec![Fact::Near(hex, 1)],
             Action::Rouse(id)
@@ -236,9 +259,11 @@ impl Action {
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(tool, thing, hex) => vec![Fact::Armed(tool), Fact::Near(hex, thing.reach())],
-            // Сперва камень, потом поленья: за камнем с охапкой не ходят.
-            Action::Hew(n) => vec![Fact::Armed(Tool::Stone), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
+            // Сперва топор, потом поленья: за камнем с охапкой не ходят.
+            Action::Hew(n) => vec![Fact::Armed(Tool::Axe), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
+            Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
+            Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
@@ -281,6 +306,8 @@ impl Action {
             // Работа руками, но с места не сойти.
             Action::Extract(..)
             | Action::Hew(_)
+            | Action::Twist
+            | Action::Bind
             | Action::Pick(..)
             | Action::PickUp(_)
             | Action::Cook
@@ -324,6 +351,8 @@ impl Action {
             Action::Extract(..) => "добывать",
             Action::Hew(_) => "тесать",
             Action::Arm => "заткнуть",
+            Action::Twist => "скручивать",
+            Action::Bind => "вязать",
             Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
             Action::Eat(_) => "есть",
@@ -384,7 +413,9 @@ impl Action {
             }
             Action::Extract(Tool::Hand, thing, _) => thing.object().into(),
             Action::Extract(tool, thing, _) => format!("{} {}", thing.object(), tool.label()),
-            Action::Hew(_) => "доски камнем".into(),
+            Action::Hew(_) => "доски топором".into(),
+            Action::Twist => "верёвку".into(),
+            Action::Bind => "топор".into(),
             Action::Arm => "палку за пояс".into(),
             // Пока не выкопан, это просто цветок.
             Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
@@ -417,7 +448,7 @@ impl Action {
             Action::Carve(id, _) | Action::Remember(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
-            Action::Inscribe(_) => "знак на доске".into(),
+            Action::Inscribe(_) => "знак на коре".into(),
             Action::Read(_) => "резную доску".into(),
             Action::Peer => "во тьму".into(),
             Action::Confront(id) => format!("обиду: {}", name(id)),
@@ -452,9 +483,15 @@ impl World {
             beside: None,
             heedless: s.heedless(),
             knows_torch: s.knows_torch(),
-            joiner: s.holds(Truth::Yields(Tool::Stone, Thing::Billet)),
+            joiner: s.holds(Truth::Yields(Tool::Axe, Thing::Billet)),
+            chipper: s.holds(Truth::Yields(Tool::Stone, Thing::Rock)),
+            twister: s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)),
+            binder: s.holds(Truth::Axe),
             stick: s.has_stick,
             stone: s.has_stone,
+            flake: s.has_flake,
+            rope: s.has_rope,
+            axe: s.has_axe,
             plan: VecDeque::new(),
         };
         for fact in self.wanted(s, goal)? {
@@ -487,16 +524,22 @@ impl World {
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
                 Item::Wood(Cut::Stick) => Action::Extract(self.stick_tool(s), Thing::Tree, hex),
                 Item::Wood(Cut::Log) => Action::Extract(Tool::Hand, Thing::Log, hex),
-                Item::Wood(Cut::Billet) => Action::Extract(Tool::Stone, Thing::Log, hex),
+                Item::Wood(Cut::Billet) => Action::Extract(Tool::Axe, Thing::Log, hex),
+                Item::Wood(Cut::Bark) => Action::Extract(Tool::Flake, Thing::Trunk, hex),
                 Item::Wood(Cut::Plank) => return None,
                 Item::Fruit(fruit) => Action::Pick(fruit, hex),
-                Item::Fiber => Action::Extract(Tool::Hand, Thing::Grass, hex),
+                Item::Fiber => {
+                    let sharp = s.has_flake && s.holds(Truth::Yields(Tool::Flake, Thing::Grass));
+                    Action::Extract(if sharp { Tool::Flake } else { Tool::Hand }, Thing::Grass, hex)
+                }
                 Item::Pelt => Action::PickUp(hex),
                 Item::Stew(_) => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
+            Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
+            Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
-            Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Stone, Thing::Trunk, hex))],
+            Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
             Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(Hex::ORIGIN)))],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
@@ -615,8 +658,14 @@ impl World {
             Fact::Holding(Item::Wood(Cut::Plank), n) if sketch.joiner => Action::Hew(n),
             Fact::Holding(..) => return None,
             Fact::Armed(Tool::Stone) => Action::Extract(Tool::Hand, Thing::Rock, self.nearest_rock(sketch.pos)?),
-            Fact::Armed(_) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
+            Fact::Armed(Tool::Flake) if sketch.chipper => {
+                Action::Extract(Tool::Stone, Thing::Rock, self.nearest_rock(sketch.pos)?)
+            }
+            Fact::Armed(Tool::Axe) if sketch.binder => Action::Bind,
+            Fact::Armed(Tool::Stick) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
             Fact::Armed(_) => return None,
+            Fact::Roped if sketch.twister => Action::Twist,
+            Fact::Roped => return None,
             Fact::HandsFree => {
                 let (item, n) = sketch.carry?;
                 Action::Put(item, n, Into::Stock)

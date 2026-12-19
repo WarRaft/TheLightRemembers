@@ -424,6 +424,11 @@ impl View {
                 let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
                 let height = if lush == 3 { 0.55 } else { 1.15 };
                 draw_line(p.x, p.y, p.x, p.y - size * height, size * 0.15, trunk);
+                if tile.bare {
+                    // Ободрана середина: видно и то, что коры больше не снять, и какая это порода.
+                    let wood = look.paint(produce::PITH).with_alpha(alpha);
+                    draw_line(p.x, p.y - size * 0.22, p.x, p.y - size * 0.80, size * 0.15, wood);
+                }
                 if lush < 3 {
                     for (side, y) in [(1.0, 0.45), (-1.0, 0.65), (1.0, 0.88)] {
                         let root = p - vec2(0.0, y * size);
@@ -698,7 +703,7 @@ impl View {
         }
     }
 
-    /// Резные доски между двумя столбами: каждый знак — своя доска.
+    /// Куски коры между столбами: каждый знак — свой кусок.
     fn draw_tablet(&self, p: Vec2, z: f32, tablet: &Tablet) {
         let under = self.look(tablet.pos);
         // Вырезанное тьма не забирает.

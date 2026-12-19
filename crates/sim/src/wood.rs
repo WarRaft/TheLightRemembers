@@ -35,13 +35,15 @@ pub enum Cut {
     Billet,
     Log,
     Plank,
+    /// Кора, снятая сколом: на ней вырезают знаки.
+    Bark,
 }
 
 /// Из бревна поленьев выходит меньше, чем в нём было огня: остальное — щепа.
 pub(crate) const BILLETS_PER_LOG: u32 = 4;
 
 impl Cut {
-    pub const ALL: [Cut; 4] = [Cut::Stick, Cut::Billet, Cut::Log, Cut::Plank];
+    pub const ALL: [Cut; 5] = [Cut::Stick, Cut::Billet, Cut::Log, Cut::Plank, Cut::Bark];
 
     /// Сколько в этом огня у средней породы. Бревно — как дюжина палок.
     pub fn fire(self) -> f32 {
@@ -50,13 +52,14 @@ impl Cut {
             Cut::Billet => 1.25,
             Cut::Log => 6.0,
             Cut::Plank => 0.8,
+            Cut::Bark => 0.3,
         }
     }
 
     pub(crate) fn fits(self, hands: u32) -> u32 {
         match self {
             Cut::Stick => 8 * hands,
-            Cut::Billet | Cut::Plank => 4 * hands,
+            Cut::Billet | Cut::Plank | Cut::Bark => 4 * hands,
             Cut::Log => hands / 2,
         }
     }
@@ -67,6 +70,7 @@ impl Cut {
             Cut::Billet => "поленья",
             Cut::Log => "бревно",
             Cut::Plank => "доски",
+            Cut::Bark => "кора",
         }
     }
 }
@@ -144,6 +148,11 @@ pub struct Ember {
 }
 
 impl Settler {
+    /// Какой породы дерево в руках. Горят они по-разному, поэтому и видно их должно быть.
+    pub fn held_breed(&self) -> Breed {
+        most(&self.logs)
+    }
+
     pub fn ember(&self, breed: Breed) -> Option<&Ember> {
         self.embers.iter().find(|e| e.breed == breed)
     }
@@ -166,7 +175,17 @@ impl Settler {
     }
 }
 
+/// Порода, которой в куче больше всего.
+fn most(pile: &Logs) -> Breed {
+    Breed::all().into_iter().max_by_key(|b| pile[b.index()]).unwrap_or(Breed::all()[0])
+}
+
 impl World {
+    /// Порода, которой в запасе больше всего.
+    pub fn stocked_breed(&self, cut: Cut) -> Breed {
+        most(&self.woodpile[cut as usize])
+    }
+
     /// Сколько дерева в запасе, если мерить огнём. Доски жечь жалко.
     pub(crate) fn firewood(&self) -> f32 {
         let cuts = [Cut::Stick, Cut::Billet, Cut::Log];

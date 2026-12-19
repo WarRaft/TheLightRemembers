@@ -7,7 +7,9 @@
 
 use std::collections::VecDeque;
 
+use crate::act::ROPE_FIBER;
 use crate::fruit::{Place as Grows, Size};
+use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
 use crate::settler::{Side, Trait, Wear};
 use crate::social::{Lore, PASTIMES, Place, TALKS};
@@ -257,6 +259,7 @@ impl World {
             self.weigh_home(i, &mut options);
             self.weigh_memory(i, &mut options);
             self.weigh_records(i, &mut options);
+            self.weigh_crafts(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
@@ -375,7 +378,7 @@ impl World {
         let fuel = if burns { self.fuel_need() * share } else { 0.0 };
         let sticks = (self.stick_need() * share).max(0.85 * fuel);
         let boards = self.board_need() * share;
-        let stone = s.has_stone || (knows(Tool::Hand, Thing::Rock) && safe && around[Thing::Rock as usize].is_some());
+        let axe = self.can_arm(s, Tool::Axe, safe && around[Thing::Rock as usize].is_some());
 
         let mut nearby = false;
         let mut push = |able: bool, need: f32, thing: Thing, goal: fn(Hex) -> Goal| {
@@ -404,10 +407,10 @@ impl World {
             Goal::Gather(Item::Wood(Cut::Log), h)
         });
         let split = if s.torch > 0 { fuel.max(boards) * 1.1 } else { boards };
-        push(knows(Tool::Stone, Thing::Log) && stone && room(Cut::Billet), split, Thing::Log, |h| {
+        push(knows(Tool::Axe, Thing::Log) && axe && room(Cut::Billet), split, Thing::Log, |h| {
             Goal::Gather(Item::Wood(Cut::Billet), h)
         });
-        let fell = knows(Tool::Stone, Thing::Trunk) && stone && s.carry.is_none();
+        let fell = knows(Tool::Axe, Thing::Trunk) && axe && s.carry.is_none();
         push(fell, fuel.max(boards) * 1.05, Thing::Trunk, Goal::Fell);
 
         if burns || knows(Tool::Hand, Thing::Tree) {
@@ -428,12 +431,11 @@ impl World {
         let s = &self.settlers[i];
         let wonder = 0.2 + 0.15 * s.cares(Value::Daring) + 0.15 * s.boredom / 100.0;
         let burns = s.holds(Truth::Burns(Fuel::Wood));
-        let rock = safe && s.holds(Truth::Yields(Tool::Hand, Thing::Rock)) && around[Thing::Rock as usize].is_some();
+        let rock = safe && around[Thing::Rock as usize].is_some();
         let spare_stick = safe && s.carry.is_none() && self.stock(Item::Wood(Cut::Stick)) > 4;
         let at_hand = |tool| match tool {
-            Tool::Hand => true,
             Tool::Stick => s.has_stick || spare_stick,
-            Tool::Stone => s.has_stone || rock,
+            _ => self.can_arm(s, tool, rock),
         };
         let taken =
             |tool, thing| self.others_after(i, |g| matches!(g, Goal::Probe(a, b, _) if (a, b) == (tool, thing))) > 0.0;
@@ -446,8 +448,12 @@ impl World {
             }
         };
         for tool in Tool::ALL.into_iter().filter(|&t| at_hand(t)) {
-            for thing in Thing::WILD {
-                let Some((d, q, r)) = around[thing as usize] else { continue };
+            for thing in Thing::WILD.into_iter().filter(|&t| tool.tries(t)) {
+                let spot = match (tool, thing) {
+                    (Tool::Flake, Thing::Trunk) if !s.holds(Truth::Yields(tool, thing)) => self.nearest_bark(i),
+                    _ => around[thing as usize],
+                };
+                let Some((d, q, r)) = spot else { continue };
                 let fits = thing.gives(tool).is_none_or(|(item, _)| s.room(item) > 0);
                 if !fits || s.holds(Truth::Yields(tool, thing)) || taken(tool, thing) {
                     continue;
@@ -457,7 +463,19 @@ impl World {
                 offer(Goal::Probe(tool, thing, Hex::new(q, r)), score.max(if safe { 0.0 } else { 0.85 * woody }));
             }
         }
-        let billet = (Tool::Stone, Thing::Billet);
+        let tried = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) || taken(Tool::Hand, Thing::Fiber);
+        let free = s.carry.is_none_or(|c| c.0 == Item::Fiber);
+        if safe && free && !tried && self.stock(Item::Fiber) + s.carried(Item::Fiber) >= ROPE_FIBER {
+            offer(Goal::Probe(Tool::Hand, Thing::Fiber, Hex::ORIGIN), wonder + 0.1);
+        }
+        // Скол режет, но ствола не берёт, а палкой удар сильнее. Отсюда и мысль их связать.
+        let hint = [(Tool::Flake, Thing::Trunk), (Tool::Stick, Thing::Tree), (Tool::Hand, Thing::Fiber)];
+        let ripe = hint.into_iter().all(|(a, b)| s.holds(Truth::Yields(a, b))) && !s.holds(Truth::Axe);
+        let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
+        if safe && ripe && !rival && (s.carry.is_none() || s.goal == Goal::Bind) && self.has_parts(s, rock) {
+            offer(Goal::Bind, wonder + 0.15);
+        }
+        let billet = (Tool::Axe, Thing::Billet);
         let idle = s.carry.is_none() || matches!(s.goal, Goal::Probe(_, Thing::Billet, _));
         let have = self.stock(Item::Wood(Cut::Billet)) + s.carried(Item::Wood(Cut::Billet)) > 0;
         if safe
@@ -489,6 +507,61 @@ impl World {
         if safe && moved && !trying && s.carry.is_none() && !stuff.is_empty() {
             let item = stuff[self.whim(s, 61, stuff.len())];
             options.push((Goal::Burn(item), 0.8 * wonder + 1.2 * fading.powi(2)));
+        }
+    }
+
+    /// Достанет ли человек такой инструмент: он уже за поясом или его есть из чего сделать.
+    fn can_arm(&self, s: &Settler, tool: Tool, rock: bool) -> bool {
+        let knows = |tool, thing| s.holds(Truth::Yields(tool, thing));
+        s.wields(tool)
+            || match tool {
+                Tool::Hand => true,
+                Tool::Stick => self.stock(Item::Wood(Cut::Stick)) > 0,
+                Tool::Stone => rock && knows(Tool::Hand, Thing::Rock),
+                Tool::Flake => rock && knows(Tool::Stone, Thing::Rock) && self.can_arm(s, Tool::Stone, rock),
+                Tool::Axe => s.holds(Truth::Axe) && self.has_parts(s, rock),
+            }
+    }
+
+    /// Есть ли из чего связать топор.
+    fn has_parts(&self, s: &Settler, rock: bool) -> bool {
+        let twist = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= ROPE_FIBER;
+        self.can_arm(s, Tool::Flake, rock) && self.can_arm(s, Tool::Stick, rock) && (s.has_rope || twist)
+    }
+
+    /// Ближний голый ствол, с которого ещё не сняли кору.
+    fn nearest_bark(&self, i: usize) -> Option<(u32, i32, i32)> {
+        let s = &self.settlers[i];
+        let barked = |h: &Hex| self.tiles.get(h).is_some_and(|t| !t.bare && Thing::at(t) == Some(Thing::Trunk));
+        let near = self.reachable(s.pos, s.torch > 0 || s.heedless()).into_iter();
+        near.filter(|(h, _)| barked(h) && !self.claimed(i, *h)).map(|(h, d)| (d, h.q, h.r)).min()
+    }
+
+    /// Кора под знаки и верёвка себе за пояс.
+    fn weigh_crafts(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if s.goal == Goal::Twist {
+            return options.push((s.goal, 0.6));
+        }
+        if s.carry.is_some() {
+            return;
+        }
+        let beds = self.settlers.iter().any(|o| self.lacks_at_home(o.id) == Some(Piece::Bed));
+        let spare = ROPE_FIBER + if beds { BED_FIBER } else { 0 };
+        if !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= spare {
+            options.push((Goal::Twist, 0.28));
+        }
+        let bark = Item::Wood(Cut::Bark);
+        let wanted = self.stock(bark) == 0 && !self.is_high() && self.note_from(s).is_some();
+        let others = self.others_after(i, |g| matches!(g, Goal::Gather(Item::Wood(Cut::Bark), _))) > 0.0;
+        let able = s.holds(Truth::Yields(Tool::Flake, Thing::Trunk));
+        if wanted
+            && !others
+            && able
+            && self.can_arm(s, Tool::Flake, self.nearest_rock(s.pos).is_some())
+            && let Some((d, q, r)) = self.nearest_bark(i)
+        {
+            options.push((Goal::Gather(bark, Hex::new(q, r)), 0.36 - 0.01 * d as f32));
         }
     }
 
@@ -822,22 +895,10 @@ impl World {
         (missing.map_or(0, |p| p.wood().1), ready)
     }
 
-    /// Сперва стол и лавки, а резать знаки — на том, что осталось.
-    pub(crate) fn boards_to_spare(&self) -> bool {
-        let (missing, ready) = self.boards();
-        self.table().is_some() && ready > missing
-    }
-
-    /// Не хватает ли поленьев на доски: для дома или чтобы записать важное.
+    /// Не хватает ли поленьев на доски для стола и лавок.
     fn board_need(&self) -> f32 {
         let (missing, ready) = self.boards();
-        if ready < missing {
-            0.45
-        } else if ready == 0 && self.table().is_some() && self.settlers.iter().any(|s| self.note_from(s).is_some()) {
-            0.3
-        } else {
-            0.0
-        }
+        if ready < missing { 0.45 } else { 0.0 }
     }
 
     /// Насколько поселению не хватает ресурса, 0..1.
@@ -849,8 +910,10 @@ impl World {
             self.settlers.iter().any(lacks)
         };
         let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
+        let twister = |s: &Settler| !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber));
+        let ropeless = self.settlers.iter().any(twister);
         match item {
-            Item::Fiber if bare(item) || lacks(Piece::Bed) => 0.4 * lack(self.stock(item), 6.0),
+            Item::Fiber if bare(item) || lacks(Piece::Bed) || ropeless => 0.4 * lack(self.stock(item), 6.0),
             Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
             _ => 0.0,
         }

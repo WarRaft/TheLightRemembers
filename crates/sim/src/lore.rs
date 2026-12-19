@@ -29,22 +29,37 @@ pub struct Belief {
     pub carved: bool,
 }
 
-/// Чем щупают мир. Камень и палку носят за поясом.
+/// Чем щупают мир. Всё, кроме рук, носят за поясом.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Hand,
     Stick,
     Stone,
+    /// Острый скол камня.
+    Flake,
+    /// Скол, привязанный к палке верёвкой.
+    Axe,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Hand, Tool::Stick, Tool::Stone];
+    pub const ALL: [Tool; 5] = [Tool::Hand, Tool::Stick, Tool::Stone, Tool::Flake, Tool::Axe];
 
     pub fn label(self) -> &'static str {
         match self {
             Tool::Hand => "рукой",
             Tool::Stick => "палкой",
             Tool::Stone => "камнем",
+            Tool::Flake => "сколом",
+            Tool::Axe => "топором",
+        }
+    }
+
+    /// Придёт ли в голову пробовать это на таком. Острым не машут по воде и камню.
+    pub(crate) fn tries(self, thing: Thing) -> bool {
+        match self {
+            Tool::Flake => matches!(thing, Thing::Trunk | Thing::Log | Thing::Grass),
+            Tool::Axe => matches!(thing, Thing::Trunk | Thing::Log),
+            _ => true,
         }
     }
 }
@@ -61,13 +76,15 @@ pub enum Thing {
     Log,
     /// Полено: его обтёсывают у костра.
     Billet,
+    /// Волокно: его скручивают у костра.
+    Fiber,
     Grass,
     Rock,
     Water,
 }
 
 impl Thing {
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
     /// То, что встречается под открытым небом.
     pub(crate) const WILD: [Thing; 6] =
         [Thing::Tree, Thing::Trunk, Thing::Log, Thing::Grass, Thing::Rock, Thing::Water];
@@ -90,9 +107,11 @@ impl Thing {
     pub fn yields_to(self, tool: Tool) -> bool {
         matches!(
             (tool, self),
-            (Tool::Hand, Thing::Tree | Thing::Log | Thing::Grass | Thing::Rock)
+            (Tool::Hand, Thing::Tree | Thing::Log | Thing::Fiber | Thing::Grass | Thing::Rock)
                 | (Tool::Stick, Thing::Tree)
-                | (Tool::Stone, Thing::Trunk | Thing::Log | Thing::Billet)
+                | (Tool::Stone, Thing::Rock)
+                | (Tool::Flake, Thing::Trunk | Thing::Grass)
+                | (Tool::Axe, Thing::Trunk | Thing::Log | Thing::Billet)
         )
     }
 
@@ -102,8 +121,10 @@ impl Thing {
             (Tool::Hand, Thing::Tree) => (Item::Wood(Cut::Stick), 3),
             (Tool::Stick, Thing::Tree) => (Item::Wood(Cut::Stick), 6),
             (Tool::Hand, Thing::Log) => (Item::Wood(Cut::Log), 1),
-            (Tool::Stone, Thing::Log) => (Item::Wood(Cut::Billet), BILLETS_PER_LOG),
+            (Tool::Axe, Thing::Log) => (Item::Wood(Cut::Billet), BILLETS_PER_LOG),
+            (Tool::Flake, Thing::Trunk) => (Item::Wood(Cut::Bark), 3),
             (Tool::Hand, Thing::Grass) => (Item::Fiber, 2),
+            (Tool::Flake, Thing::Grass) => (Item::Fiber, 4),
             _ => return None,
         })
     }
@@ -115,8 +136,9 @@ impl Thing {
 
     pub(crate) fn effort(self, tool: Tool) -> u32 {
         match (tool, self) {
-            (Tool::Stone, Thing::Trunk) => 90,
-            (Tool::Stone, Thing::Log) => 45,
+            (Tool::Axe, Thing::Trunk) => 90,
+            (Tool::Stone, Thing::Rock) => 60,
+            (Tool::Axe, Thing::Log) => 45,
             (Tool::Hand, Thing::Rock) => 45,
             (Tool::Hand | Tool::Stick, Thing::Tree) => 30,
             _ => 20,
@@ -130,6 +152,7 @@ impl Thing {
             Thing::Trunk => "из ствола",
             Thing::Log => "из бревна",
             Thing::Billet => "из полена",
+            Thing::Fiber => "из волокна",
             Thing::Grass => "из травы",
             Thing::Rock => "из скалы",
             Thing::Water => "из воды",
@@ -143,6 +166,7 @@ impl Thing {
             Thing::Trunk => "по стволу",
             Thing::Log => "по бревну",
             Thing::Billet => "по полену",
+            Thing::Fiber => "по волокну",
             Thing::Grass => "по траве",
             Thing::Rock => "по скале",
             Thing::Water => "по воде",
@@ -187,6 +211,8 @@ pub enum Truth {
     DarkTakes,
     /// Что выходит, если добывать этим из этого.
     Yields(Tool, Thing),
+    /// Палка, скол и верёвка, связанные вместе.
+    Axe,
     /// Что выходит, если бросить в огонь.
     Burns(Fuel),
 }
@@ -195,18 +221,23 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 11] = [
+    pub const VITAL: [Truth; 16] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
         Truth::Yields(Tool::Hand, Thing::Tree),
         Truth::Yields(Tool::Hand, Thing::Rock),
-        Truth::Yields(Tool::Stone, Thing::Trunk),
         Truth::Yields(Tool::Hand, Thing::Log),
-        Truth::Yields(Tool::Stone, Thing::Log),
-        Truth::Yields(Tool::Stone, Thing::Billet),
         Truth::Yields(Tool::Stick, Thing::Tree),
         Truth::Yields(Tool::Hand, Thing::Grass),
+        Truth::Yields(Tool::Stone, Thing::Rock),
+        Truth::Yields(Tool::Hand, Thing::Fiber),
+        Truth::Yields(Tool::Flake, Thing::Trunk),
+        Truth::Axe,
+        Truth::Yields(Tool::Axe, Thing::Trunk),
+        Truth::Yields(Tool::Axe, Thing::Log),
+        Truth::Yields(Tool::Axe, Thing::Billet),
+        Truth::Yields(Tool::Flake, Thing::Grass),
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -225,15 +256,20 @@ impl Truth {
             Truth::FireParts => ("огонь", "разгоняет тьму"),
             Truth::DarkTakes => ("тьма", "исчезновение"),
             Truth::Yields(Tool::Hand, Thing::Tree) => ("дерево", "даёт палки"),
+            Truth::Axe => ("палка, скол, верёвка", "топор"),
+            Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
             Truth::Yields(Tool::Hand, Thing::Grass) => ("трава", "даёт волокно"),
             Truth::Yields(Tool::Hand, Thing::Rock) => ("скала", "даёт камень"),
             Truth::Yields(Tool::Hand, Thing::Log) => ("бревно", "несут двумя руками"),
             Truth::Yields(tool, thing) => {
                 let how = match (tool, thing) {
                     (Tool::Stick, Thing::Tree) => "больше палок",
-                    (Tool::Stone, Thing::Trunk) => "брёвна",
-                    (Tool::Stone, Thing::Log) => "поленья",
-                    (Tool::Stone, Thing::Billet) => "доска",
+                    (Tool::Stone, Thing::Rock) => "острый скол",
+                    (Tool::Flake, Thing::Trunk) => "кора",
+                    (Tool::Flake, Thing::Grass) => "больше волокна",
+                    (Tool::Axe, Thing::Trunk) => "брёвна",
+                    (Tool::Axe, Thing::Log) => "поленья",
+                    (Tool::Axe, Thing::Billet) => "доска",
                     _ => "ничего не выходит",
                 };
                 return (format!("{} {}", tool.label(), thing.struck()), how);

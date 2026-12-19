@@ -227,6 +227,10 @@ pub enum Goal {
     Probe(Tool, Thing, Hex),
     /// Повалить голый ствол.
     Fell(Hex),
+    /// Скрутить себе верёвку.
+    Twist,
+    /// Связать палку, скол и верёвку и посмотреть, что выйдет.
+    Bind,
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -326,6 +330,8 @@ impl Goal {
                 | Goal::Gather(..)
                 | Goal::Probe(..)
                 | Goal::Fell(_)
+                | Goal::Twist
+                | Goal::Bind
                 | Goal::Watch(_)
         )
     }
@@ -345,13 +351,19 @@ impl Goal {
             Goal::Return => "вернуться к костру",
             Goal::Gather(Item::Wood(Cut::Stick), _) => "набрать палок",
             Goal::Gather(Item::Wood(Cut::Log), _) => "унести бревно",
+            Goal::Gather(Item::Wood(Cut::Bark), _) => "снять кору",
             Goal::Gather(Item::Wood(_), _) => "наколоть поленьев",
             Goal::Fell(_) => "повалить ствол",
+            Goal::Twist => "скрутить верёвку",
+            Goal::Bind => "связать палку и скол",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "собрать плоды",
             Goal::Probe(Tool::Stick, ..) => "пустить в дело палку",
             Goal::Probe(Tool::Stone, ..) => "пустить в дело камень",
+            Goal::Probe(Tool::Flake, ..) => "пустить в дело скол",
+            Goal::Probe(Tool::Axe, ..) => "испытать топор",
+            Goal::Probe(_, Thing::Fiber, _) => "скрутить волокно",
             Goal::Probe(_, Thing::Tree, _) => "потрогать дерево",
             Goal::Probe(_, Thing::Trunk, _) => "потрогать ствол",
             Goal::Probe(_, Thing::Log | Thing::Billet, _) => "потрогать бревно",
@@ -435,6 +447,9 @@ pub struct Settler {
     /// Что заткнуто за пояс.
     pub has_stick: bool,
     pub has_stone: bool,
+    pub has_flake: bool,
+    pub has_rope: bool,
+    pub has_axe: bool,
     pub goal: Goal,
     /// Оставшиеся действия; первое выполняется сейчас.
     pub plan: VecDeque<Action>,
@@ -508,6 +523,9 @@ impl Settler {
             logs: Logs::default(),
             has_stick: false,
             has_stone: false,
+            has_flake: false,
+            has_rope: false,
+            has_axe: false,
             goal: Goal::Idle,
             plan: VecDeque::new(),
             work: 0,
@@ -542,9 +560,27 @@ impl Settler {
     /// Сколько ещё таких предметов поместится в руках.
     pub fn room(&self, item: Item) -> u32 {
         match self.carry {
-            Some((held, n)) if held == item => item.fits(self.free_hands()).saturating_sub(n),
+            Some((held, n)) if held == item => self.load(item).saturating_sub(n),
             Some(_) => 0,
-            None => item.fits(self.free_hands()),
+            None => self.load(item),
+        }
+    }
+
+    /// Перевязанная верёвкой охапка больше: ничего не рассыпается.
+    fn load(&self, item: Item) -> u32 {
+        let n = item.fits(self.free_hands());
+        let tied = self.has_rope && matches!(item, Item::Wood(Cut::Stick | Cut::Billet) | Item::Fiber);
+        if tied { n * 3 / 2 } else { n }
+    }
+
+    /// Есть ли это при себе.
+    pub fn wields(&self, tool: Tool) -> bool {
+        match tool {
+            Tool::Hand => true,
+            Tool::Stick => self.has_stick,
+            Tool::Stone => self.has_stone,
+            Tool::Flake => self.has_flake,
+            Tool::Axe => self.has_axe,
         }
     }
 

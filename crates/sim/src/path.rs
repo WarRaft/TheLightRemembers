@@ -79,7 +79,7 @@ impl World {
                 while at != Hex::ORIGIN {
                     if let Some(tile) = self.tiles.get_mut(&at).filter(|t| !t.terrain.passable()) {
                         (tile.terrain, tile.growth, tile.crop) = (Terrain::Dirt, 0, None);
-                        tile.logs = 0;
+                        (tile.logs, tile.bare) = (0, false);
                         opened = true;
                     }
                     at = came[&at].0;

@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{Action, Cut, Item, Outburst, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -175,6 +175,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
+    produce::belt(&pen, s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17, 0.93), hands.1, darker(shirt, 0.92), skin);
     held(&pen, s, look, hands.1, t);
@@ -334,7 +335,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
         }
-        Some(Action::Sew(_)) if working => {
+        Some(Action::Sew(_) | Action::Twist | Action::Bind) if working => {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
@@ -415,7 +416,10 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
 fn held_behind(pen: &Pen, s: &Settler, look: Look) {
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     match s.carry {
-        Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, look),
+        Some((Item::Wood(cut), n)) => {
+            let tied = s.has_rope && matches!(cut, Cut::Stick | Cut::Billet);
+            produce::bundle(pen, cut, n, s.held_breed(), tied, look)
+        }
         Some((Item::Fruit(f), n)) => produce::armful(pen, f, n, look),
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Fiber, _)) => {
@@ -446,11 +450,9 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
         Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Strike(_))) => {
             let tool = match a {
                 Action::Extract(tool, ..) => tool,
-                Action::Hew(_) => Tool::Stone,
+                Action::Hew(_) => Tool::Axe,
                 // Бьют тем, что под рукой.
-                _ if s.has_stone => Tool::Stone,
-                _ if s.has_stick => Tool::Stick,
-                _ => Tool::Hand,
+                _ => [Tool::Axe, Tool::Stone, Tool::Stick].into_iter().find(|&t| s.wields(t)).unwrap_or(Tool::Hand),
             };
             produce::tool(pen, hand, Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8), tool, look);
         }
@@ -461,6 +463,10 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
             pen.limb(hand, hand + vec2(-0.08, 0.10), 0.04, wood);
             pen.dot(hand + vec2(-0.08, 0.10), 0.055, wood);
         }
+        Some(Action::Twist) => {
+            pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
+        }
+        Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, look),
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..)) => {

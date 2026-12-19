@@ -23,6 +23,10 @@ const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
 const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
+/// Строки вкладки «Мир»: знаний много, а влезть должны все.
+const TRUTH_ROW: f32 = 17.0;
+const VAIN_ROW: f32 = 16.0;
+const WOOD_ROW: f32 = 20.0;
 /// Ширина кнопок скорости вместе с зазором.
 const SPEEDS: f32 = 190.0;
 /// Сколько последних впечатлений помещается в досье.
@@ -184,7 +188,7 @@ impl Hud {
         let mut x = MARGIN + 176.0;
         for (cut, n) in timber {
             let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
-            let bark = Color::new(0.62, 0.42, 0.24, 1.0);
+            let bark = produce::bark(world.stocked_breed(cut));
             produce::timber(&pen, (vec2(-11.0, -3.0), vec2(9.0, 3.0)), 12.0, cut, bark, BRIGHT);
             let n = n.to_string();
             self.text(&n, x + 23.0, y, 16.0, PALE);
@@ -397,12 +401,12 @@ impl Hud {
                 let people = world.settlers().len().saturating_sub(1);
                 324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
-            Tab::Things => 408.0,
+            Tab::Things => 430.0,
             Tab::World => {
                 142.0
-                    + part(s.truths.iter().filter(|t| !t.0.futile()).count(), 20.0)
-                    + part(vain(s).len(), 18.0)
-                    + part(s.embers.len(), 22.0)
+                    + part(s.truths.iter().filter(|t| !t.0.futile()).count(), TRUTH_ROW)
+                    + part(vain(s).len(), VAIN_ROW)
+                    + part(s.embers.len(), WOOD_ROW)
             }
             Tab::Food => {
                 let (guesses, known) = (guesses(world, s).len(), s.lore.len().min(LORE_LINES));
@@ -569,15 +573,15 @@ impl Hud {
             for (truth, from) in s.truths.iter().filter(|t| !t.0.futile()) {
                 let (what, how) = truth.label();
                 let line = format!("{what} = {how}");
-                self.text(&line, x, y, 14.0, PALE);
+                self.text(&line, x, y, 13.0, PALE);
                 let from = match from {
                     Source::Before => "с самого начала".into(),
                     Source::Seen => "свой опыт".into(),
                     Source::Told(id) => source(world, Some(*id)),
                     Source::Carved(id) => carved_by(world, *id),
                 };
-                self.text(&from, x + self.width(&line, 14.0) + 10.0, y, 12.0, DIM);
-                y += 20.0;
+                self.text(&from, x + self.width(&line, 13.0) + 10.0, y, 11.0, DIM);
+                y += TRUTH_ROW;
             }
             y += 11.0;
         }
@@ -586,8 +590,8 @@ impl Hud {
             self.text("Пробовать незачем", x, y, 14.0, DIM);
             y += 22.0;
             for line in vain {
-                self.text(&line, x, y, 13.0, DIM);
-                y += 18.0;
+                self.text(&line, x, y, 12.0, DIM);
+                y += VAIN_ROW;
             }
             y += 11.0;
         }
@@ -607,7 +611,7 @@ impl Hud {
                 let line = format!("= {}", e.heat.label());
                 self.text(&line, x + 28.0, y + 4.0, 14.0, PALE);
                 self.text(&source(world, e.told_by), x + 38.0 + self.width(&line, 14.0), y + 4.0, 12.0, DIM);
-                y += 22.0;
+                y += WOOD_ROW;
             }
         }
     }
@@ -691,13 +695,17 @@ impl Hud {
             Some((item, n)) => format!("В руках: {} ×{n}", item.label()),
             None => "Руки свободны".into(),
         };
-        let belt = match (s.has_stick, s.has_stone) {
-            (true, true) => "; за поясом палка и камень",
-            (true, false) => "; за поясом палка",
-            (false, true) => "; за поясом камень",
-            _ => "",
-        };
-        self.text(&format!("{carry}{belt}"), x, y + 52.0, 15.0, PALE);
+        let things = [
+            (s.has_axe, "топор"),
+            (s.has_rope, "верёвка"),
+            (s.has_flake, "скол"),
+            (s.has_stone, "камень"),
+            (s.has_stick, "палка"),
+        ];
+        let worn: Vec<&str> = things.into_iter().filter(|t| t.0).map(|t| t.1).collect();
+        let belt = if worn.is_empty() { String::new() } else { format!("За поясом: {}", worn.join(", ")) };
+        self.text(&belt, x, y + 74.0, 15.0, PALE);
+        self.text(&carry, x, y + 52.0, 15.0, PALE);
         let bed = match world.owned(s.id, Piece::Bed) {
             Some(bed) if bed.done => "Постель: своя",
             Some(_) => "Постель: нужна трава на набивку",
@@ -707,8 +715,8 @@ impl Hud {
             Some(_) => "За столом: своё место",
             None => "За столом: своего места нет",
         };
-        self.text(bed, x, y + 76.0, 15.0, PALE);
-        self.text(seat, x, y + 97.0, 15.0, PALE);
+        self.text(bed, x, y + 96.0, 15.0, PALE);
+        self.text(seat, x, y + 118.0, 15.0, PALE);
     }
 }
 
