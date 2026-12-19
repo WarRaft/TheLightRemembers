@@ -12,3 +12,5 @@ edition = "2024"
 opt-level = 3
 [profile.dev]
 opt-level = 1
+[profile.dev.package.tlr-sim]
+opt-level = 3

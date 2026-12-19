@@ -1,5 +1,32 @@
 //! Гексы в осевых координатах, остриём вверх.
 
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Словари гексов — самое горячее место симуляции, а защита от
+/// подобранных ключей ей не нужна. Порядок обхода заодно становится постоянным.
+pub type HexMap<V> = HashMap<Hex, V, BuildHasherDefault<HexHasher>>;
+pub type HexSet = HashSet<Hex, BuildHasherDefault<HexHasher>>;
+
+#[derive(Default)]
+pub struct HexHasher(u64);
+
+impl Hasher for HexHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_i32(b as i32);
+        }
+    }
+
+    fn write_i32(&mut self, v: i32) {
+        self.0 = (self.0.rotate_left(5) ^ v as u32 as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hex {
     pub q: i32,

@@ -7,6 +7,8 @@ pub enum Terrain {
     Grass,
     Dirt,
     Tree,
+    /// Ягодный куст: спелый, когда `growth` полон.
+    Bush,
     Rock,
     Water,
 }
@@ -43,6 +45,8 @@ pub fn generate(seed: u64, hex: Hex, drift: f32) -> Terrain {
         Terrain::Tree
     } else if moisture < 0.38 {
         Terrain::Dirt
+    } else if roll > 0.93 {
+        Terrain::Bush
     } else {
         Terrain::Grass
     }

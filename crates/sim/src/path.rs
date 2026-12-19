@@ -1,0 +1,76 @@
+//! Поиск пути. Неизвестное считается проходимым, пока не доказано обратное,
+//! поэтому с факелом можно идти и туда, чего ещё не существует.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
+
+use crate::{Hex, HexMap, World};
+
+const MAX_EXPANSIONS: usize = 4_000;
+
+impl World {
+    /// `bold` — готов ступать за пределы света.
+    fn walkable(&self, hex: Hex, bold: bool) -> bool {
+        hex != Hex::ORIGIN
+            && match self.tiles.get(&hex) {
+                Some(tile) => tile.terrain.passable() && (bold || self.is_safe(hex)),
+                None => bold,
+            }
+    }
+
+    /// A* до любого гекса не дальше `reach` от цели.
+    /// Шаги лежат в обратном порядке: следующий — последний.
+    pub(crate) fn find_path(&self, from: Hex, goal: Hex, reach: u32, bold: bool) -> Option<Vec<Hex>> {
+        let mut came_from = HexMap::from_iter([(from, (from, 0u32))]);
+        let mut heap = BinaryHeap::from([Reverse((from.distance(goal), from.distance(goal), from.q, from.r))]);
+        let mut expansions = 0;
+        while let Some(Reverse((_, _, q, r))) = heap.pop() {
+            let hex = Hex::new(q, r);
+            let cost = came_from[&hex].1;
+            if hex.distance(goal) <= reach {
+                let mut path = Vec::new();
+                let mut at = hex;
+                while at != from {
+                    path.push(at);
+                    at = came_from[&at].0;
+                }
+                return Some(path);
+            }
+            expansions += 1;
+            if expansions > MAX_EXPANSIONS {
+                return None;
+            }
+            for next in hex.neighbors() {
+                if !self.walkable(next, bold) {
+                    continue;
+                }
+                let next_cost = cost + 1;
+                if came_from.get(&next).is_none_or(|&(_, c)| next_cost < c) {
+                    came_from.insert(next, (hex, next_cost));
+                    let estimate = next_cost + next.distance(goal);
+                    heap.push(Reverse((estimate, next.distance(goal), next.q, next.r)));
+                }
+            }
+        }
+        None
+    }
+
+    /// Расстояния до всех известных гексов, куда можно дойти.
+    pub(crate) fn reachable(&self, from: Hex, bold: bool) -> HexMap<u32> {
+        let mut dist = HexMap::from_iter([(from, 0)]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(hex) = queue.pop_front() {
+            let d = dist[&hex] + 1;
+            for next in hex.neighbors() {
+                if self.tiles.contains_key(&next)
+                    && self.walkable(next, bold)
+                    && !dist.contains_key(&next)
+                {
+                    dist.insert(next, d);
+                    queue.push_back(next);
+                }
+            }
+        }
+        dist
+    }
+}
