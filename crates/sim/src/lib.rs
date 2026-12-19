@@ -3,29 +3,33 @@
 
 mod act;
 pub mod body;
-pub mod day;
 pub mod hex;
 pub mod house;
 pub mod memory;
 mod mind;
-pub mod night;
 pub mod noise;
 mod path;
 pub mod plan;
 pub mod settler;
 pub mod shade;
 pub mod social;
+pub mod society;
+pub mod strain;
 pub mod terrain;
+pub mod tide;
+pub mod vigil;
 pub mod world;
 
 pub use body::Slots;
-pub use day::Phase;
 pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Piece};
 pub use memory::Fallen;
-pub use night::Spell;
 pub use plan::Action;
 pub use settler::{Goal, Item, Settler, Wear};
 pub use shade::Shade;
+pub use society::{Deed, Regard, Value};
+pub use strain::Outburst;
 pub use terrain::Terrain;
+pub use tide::Tide;
+pub use vigil::Spell;
 pub use world::{Lamp, Tile, World};

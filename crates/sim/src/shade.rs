@@ -4,6 +4,7 @@
 //! кружит у его края, набирается смелости и наконец бросается.
 
 use crate::settler::Wear;
+use crate::society::Deed;
 use crate::{Hex, Terrain, World, noise};
 
 const STEP_TICKS: u64 = 4;
@@ -13,9 +14,9 @@ const WINDUP_TICKS: u32 = 14;
 const STUN_TICKS: u32 = 16;
 /// Ближе этого трусливая тень не подходит.
 const WARY_DISTANCE: u32 = 5;
-/// А ночью подбирается к самой кромке.
-const NIGHT_DISTANCE: u32 = 2;
-/// Сколько дров тень высасывает из фонаря за тик: сытого хватает на полночи.
+/// А в прилив подбирается к самой кромке.
+const TIDE_DISTANCE: u32 = 2;
+/// Сколько дров тень высасывает из фонаря за тик: сытого хватает ненадолго.
 const SIP: f32 = 1.0 / 40.0;
 /// Издалека ли тень чует фонарь.
 const THIRST_RANGE: u32 = 24;
@@ -54,22 +55,22 @@ impl World {
             self.stalk(k);
         }
         let people = &self.settlers;
-        self.shades.retain(|s| {
-            s.health > 0.0 && people.iter().any(|p| p.pos.distance(s.pos) <= LOSE_INTEREST)
-        });
+        self.shades.retain(|s| s.health > 0.0 && people.iter().any(|p| p.pos.distance(s.pos) <= LOSE_INTEREST));
     }
 
-    /// Чем старше поселение, тем больше теней его замечает, а ночью их вдвое больше.
+    /// Чем старше поселение, тем больше теней его замечает, а в прилив их вдвое больше.
     fn spawn_shade(&mut self) {
         let calm = (1 + self.tick / 6_000).min(3) as usize;
-        let limit = if self.is_night() { calm * 2 } else { calm };
+        let limit = if self.is_high() { calm * 2 } else { calm };
         if !self.tick.is_multiple_of(SPAWN_TICKS) || self.shades.len() >= limit {
             return;
         }
         let roll = noise::hash(self.seed ^ 31, self.tick as i64, 0, 0);
         // Вышедшие во тьму приманивают сильнее сидящих у костра.
         let outside = self.settlers.iter().find(|s| !self.is_safe(s.pos));
-        let Some(prey) = outside.or_else(|| self.settlers.first()) else { return };
+        let Some(prey) = outside.or_else(|| self.settlers.first()) else {
+            return;
+        };
         let turn = (roll % 628) as f32 / 100.0;
         let (x, y) = prey.pos.to_plane();
         let pos = Hex::from_plane(x + turn.cos() * 20.0, y + turn.sin() * 20.0);
@@ -109,7 +110,7 @@ impl World {
             (true, false) => 2.0,
         };
         let gain = if self.shades[k].scare > 0 { -1.0 } else { gain };
-        let gain = if gain > 0.0 && self.is_night() { gain * 1.8 } else { gain };
+        let gain = if gain > 0.0 && self.is_high() { gain * 1.8 } else { gain };
         let near = target.pos.distance(pos) < 10;
         let goal = target.pos;
         let shade = &mut self.shades[k];
@@ -131,9 +132,9 @@ impl World {
             self.sip(k, lamp);
         }
         if (self.tick + k as u64).is_multiple_of(STEP_TICKS) {
-            let wanted = match (attacking, self.is_night()) {
+            let wanted = match (attacking, self.is_high()) {
                 (true, _) => 0,
-                (false, true) => NIGHT_DISTANCE,
+                (false, true) => TIDE_DISTANCE,
                 (false, false) => WARY_DISTANCE,
             };
             // Живая добыча во тьме дороже света.
@@ -146,10 +147,10 @@ impl World {
     }
 
     /// Фонарь, к которому тянет эту тень, и круг его света.
-    /// Костёр тени не по зубам, а жажда бывает у каждой второй и только ночью.
+    /// Костёр тени не по зубам, а жажда бывает у каждой второй и только в прилив.
     fn lamp_to_drink(&self, k: usize) -> Option<(Hex, u32)> {
         let Shade { id, pos, scare, calls, .. } = self.shades[k];
-        if !self.is_night() || scare > 0 || calls.is_some() || !id.is_multiple_of(2) {
+        if !self.is_high() || scare > 0 || calls.is_some() || !id.is_multiple_of(2) {
             return None;
         }
         let gloom = self.gloom();
@@ -165,7 +166,9 @@ impl World {
             return;
         }
         self.shades[k].drinks = Some(at);
-        let Some(lamp) = self.lamps.iter_mut().find(|l| l.pos == at) else { return };
+        let Some(lamp) = self.lamps.iter_mut().find(|l| l.pos == at) else {
+            return;
+        };
         lamp.fuel = (lamp.fuel - SIP).max(0.0);
         if lamp.fuel == 0.0 {
             self.stats.snuffed += 1;
@@ -173,9 +176,9 @@ impl World {
         }
     }
 
-    /// Ночью глаза на кромке света видны всем, кто не спит.
+    /// В прилив глаза на кромке света видны всем, кто не спит.
     fn stare(&mut self, k: usize) {
-        if !self.is_night() {
+        if !self.is_high() {
             return;
         }
         let (pos, until) = (self.shades[k].pos, self.tick + 300);
@@ -225,11 +228,14 @@ impl World {
         self.stats.bites += 1;
         self.log(line);
         self.break_spell(i);
+        self.stress(i, 6.0);
     }
 
     /// Удар человека по тени.
     pub(crate) fn strike(&mut self, i: usize, id: u32) -> bool {
-        let Some(k) = self.shades.iter().position(|s| s.id == id) else { return false };
+        let Some(k) = self.shades.iter().position(|s| s.id == id) else {
+            return false;
+        };
         let pos = self.shades[k].pos;
         if pos.distance(self.settlers[i].pos) > 1 {
             return false;
@@ -247,6 +253,17 @@ impl World {
             self.recover();
             let until = self.tick + 2_000;
             self.settlers[i].feel(("победа над тенью", 14.0), until);
+            // Кто был рядом во тьме, тот запомнит, с кем там можно стоять.
+            let here = self.settlers[i].pos;
+            let saved: Vec<u32> = self
+                .settlers
+                .iter()
+                .filter(|o| !self.is_safe(o.pos) && o.pos.distance(here) <= 5)
+                .map(|o| o.id)
+                .collect();
+            for id in saved {
+                self.deed(i, Deed::Aid, Some(id));
+            }
             let line = format!("{}: тень рассеяна", self.settlers[i].name);
             self.log(line);
         }

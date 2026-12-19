@@ -49,8 +49,8 @@ pub struct Look {
     pub brightness: f32,
     /// 1 — живой цвет, 0 — серое воспоминание.
     pub warmth: f32,
-    /// Ночная синева там, куда огонь едва достаёт.
-    pub night: f32,
+    /// Синева прилива там, куда огонь едва достаёт.
+    pub tide: f32,
 }
 
 impl Look {
@@ -58,13 +58,13 @@ impl Look {
         match tile.dark_since {
             None => {
                 let gloom = world.gloom();
-                // Днём видно ровно до самой кромки, ночью — только у огня.
+                // В затишье видно ровно до самой кромки, в прилив — только у огня.
                 let light = world.light(hex).powf(0.75 + 0.75 * gloom);
-                Self { brightness: 0.30 - 0.22 * gloom + 0.92 * light, warmth: 1.0, night: gloom }
+                Self { brightness: 0.30 - 0.22 * gloom + 0.92 * light, warmth: 1.0, tide: gloom }
             }
             Some(since) => {
                 let left = 1.0 - (world.now() - since) as f32 / world::MEMORY_TICKS as f32;
-                Self { brightness: 0.22 * left.clamp(0.0, 1.0), warmth: 0.0, night: 0.0 }
+                Self { brightness: 0.22 * left.clamp(0.0, 1.0), warmth: 0.0, tide: 0.0 }
             }
         }
     }
@@ -76,9 +76,9 @@ impl Look {
             let memory = grey * cold;
             dark + (memory + (v * warm - memory) * self.warmth) * self.brightness
         };
-        // Днём свет ровнее и белее, ночью у огня рыжий, а поодаль синий.
-        let blue = self.night * (1.0 - self.brightness).clamp(0.0, 1.0);
-        let amber = self.night - blue;
+        // В затишье свет ровнее и белее, в прилив у огня рыжий, а поодаль синий.
+        let blue = self.tide * (1.0 - self.brightness).clamp(0.0, 1.0);
+        let amber = self.tide - blue;
         Color::new(
             mix(c.r, 0.85, 1.04 + 0.12 * amber - 0.50 * blue, DARKNESS.r),
             mix(c.g, 0.95, 0.99 - 0.05 * amber - 0.20 * blue, DARKNESS.g),
@@ -107,6 +107,8 @@ pub struct View {
     bodies: HashMap<u32, Body>,
     shades: HashMap<u32, Vec2>,
     sparks: Vec<Spark>,
+    /// Насколько пламя прижато к земле: примета близкого прилива.
+    hush: f32,
     glow: Texture2D,
     time: f32,
 }
@@ -119,6 +121,7 @@ impl View {
             shades: HashMap::new(),
             bodies: HashMap::new(),
             sparks: Vec::new(),
+            hush: 0.0,
             glow: glow_texture(),
             time: 0.0,
         }
@@ -135,6 +138,8 @@ impl View {
     /// `pace` — во сколько раз время мира быстрее обычного.
     pub fn update(&mut self, world: &World, dt: f32, pace: f32) {
         self.time += dt;
+        let hush = if world.hush() { 1.0 } else { 0.0 };
+        self.hush += (hush - self.hush) * (1.0 - (-1.2 * dt * pace.max(0.3)).exp());
         let ease = 1.0 - (-6.0 * dt).exp();
         self.looks.retain(|h, _| world.tile(*h).is_some());
         for (hex, tile) in world.tiles() {
@@ -142,7 +147,7 @@ impl View {
             let look = self.looks.entry(hex).or_default();
             look.brightness += (goal.brightness - look.brightness) * ease;
             look.warmth += (goal.warmth - look.warmth) * ease;
-            look.night += (goal.night - look.night) * ease;
+            look.tide += (goal.tide - look.tide) * ease;
         }
 
         self.bodies.retain(|id, _| world.settlers().iter().any(|s| s.id == *id));
@@ -232,11 +237,7 @@ impl View {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let flush = |vertices: &mut Vec<Vertex>, indices: &mut Vec<u16>| {
-            draw_mesh(&Mesh {
-                vertices: std::mem::take(vertices),
-                indices: std::mem::take(indices),
-                texture: None,
-            });
+            draw_mesh(&Mesh { vertices: std::mem::take(vertices), indices: std::mem::take(indices), texture: None });
         };
         for (hex, tile) in world.tiles() {
             let at = camera.to_screen(hex.to_plane());
@@ -258,7 +259,7 @@ impl View {
                     (Some(a), Some(b)) => Look {
                         brightness: (look.brightness + a.brightness + b.brightness) / 3.0,
                         warmth: (look.warmth + a.warmth + b.warmth) / 3.0,
-                        night: look.night,
+                        tide: look.tide,
                     },
                     _ => Look { brightness: 0.0, ..look },
                 };
@@ -322,7 +323,8 @@ impl View {
             let to = self.shade(s) - vec2(0.0, 0.7);
             for k in 0..16 {
                 let t = (self.time * 0.35 + k as f32 / 16.0).fract();
-                let wave = ((t * 9.0 + self.time * 2.0).sin() * 0.22 - (t * std::f32::consts::PI).sin() * 0.8) * (1.0 - t * t);
+                let wave =
+                    ((t * 9.0 + self.time * 2.0).sin() * 0.22 - (t * std::f32::consts::PI).sin() * 0.8) * (1.0 - t * t);
                 let at = camera.to_screen(from.lerp(to, t) + vec2(0.0, wave * t.sqrt()));
                 draw_circle(at.x, at.y, camera.zoom * (0.085 - 0.05 * t), FLAME.with_alpha(0.9 - 0.4 * t));
             }
@@ -341,8 +343,7 @@ impl View {
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
         for (hex, tile) in world.tiles() {
-            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass)
-                || tile.pelts > 0
+            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass) || tile.pelts > 0
             {
                 things.push((hex.to_plane().into(), Thing::Plant(hex, tile)));
             }
@@ -470,7 +471,14 @@ impl View {
         if tile.pelts > 0 {
             let fur = look.paint(Color::new(0.30, 0.25, 0.42, 1.0));
             draw_ellipse(p.x, p.y, z * 0.26, z * 0.14, 0.0, fur);
-            draw_ellipse(p.x - z * 0.05, p.y - z * 0.05, z * 0.16, z * 0.07, 0.0, look.paint(Color::new(0.42, 0.36, 0.56, 1.0)));
+            draw_ellipse(
+                p.x - z * 0.05,
+                p.y - z * 0.05,
+                z * 0.16,
+                z * 0.07,
+                0.0,
+                look.paint(Color::new(0.42, 0.36, 0.56, 1.0)),
+            );
         }
     }
 
@@ -507,7 +515,9 @@ impl View {
                 let height = size * scale * (if tongue == 0.0 { 1.35 } else { 0.85 } + 0.16 * wave);
                 let x = p.x + tongue * size * 0.24 * scale;
                 let half = size * 0.30 * scale;
-                let tip = vec2(x + wave * size * 0.09, p.y - height);
+                // Перед приливом пламя ложится набок, будто прислушиваясь.
+                let height = height * (1.0 - 0.55 * self.hush);
+                let tip = vec2(x + wave * size * 0.09 + size * scale * 0.75 * self.hush, p.y - height);
                 draw_triangle(vec2(x - half, p.y), vec2(x + half, p.y), tip, color);
                 draw_ellipse(x, p.y, half, half * 0.6, 0.0, color);
             }
@@ -634,7 +644,9 @@ impl View {
         for s in world.settlers().iter().filter(|s| s.pos.distance(table) == 1 && world.sitting(s)) {
             let side = Vec2::from(s.pos.to_plane()) - Vec2::from(table.to_plane());
             let spot = vec2(side.x * 0.34, 0.56 - side.y * 0.08);
-            let Some(action) = s.plan.front().filter(|_| s.work > 0) else { continue };
+            let Some(action) = s.plan.front().filter(|_| s.work > 0) else {
+                continue;
+            };
             match action.verb() {
                 "есть" => {
                     pen.oval(spot, vec2(0.12, 0.055), paint(0.40, 0.25, 0.15));
@@ -643,7 +655,11 @@ impl View {
                 "строить" => {
                     for k in 0..(s.work / 14).min(7) {
                         let k = k as f32;
-                        pen.oval(spot + vec2(0.0, 0.055 * k), vec2(0.07 - 0.006 * k, 0.034), darker(pebble, 0.8 + 0.04 * k));
+                        pen.oval(
+                            spot + vec2(0.0, 0.055 * k),
+                            vec2(0.07 - 0.006 * k, 0.034),
+                            darker(pebble, 0.8 + 0.04 * k),
+                        );
                     }
                 }
                 "чертить" => {
@@ -707,7 +723,15 @@ impl View {
     /// Куда человеку смотреть: x на экране.
     fn gaze(&self, world: &World, s: &Settler) -> Option<f32> {
         let other = match s.plan.front() {
-            Some(Action::Talk(_, id) | Action::Rouse(id)) if s.work > 0 => Some(*id),
+            Some(
+                Action::Talk(_, id)
+                | Action::Rouse(id)
+                | Action::Confront(id)
+                | Action::Apologize(id)
+                | Action::Persuade(id, _)
+                | Action::Comfort(id)
+                | Action::Give(id),
+            ) if s.work > 0 => Some(*id),
             _ => s.listening.map(|l| l.0),
         };
         let camera = &self.camera;
@@ -718,7 +742,9 @@ impl View {
             return world.table().map(|t| camera.to_screen(t.to_plane()).x);
         }
         match *s.plan.front()? {
-            Action::Chop(h) | Action::Pick(h) | Action::Craft(_, h) | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Chop(h) | Action::Pick(h) | Action::Craft(_, h) | Action::Stuff(h) => {
+                Some(camera.to_screen(h.to_plane()).x)
+            }
             Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;
@@ -733,9 +759,7 @@ impl View {
                 let at = self.body(s);
                 Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
-            Action::Cook | Action::WarmUp | Action::Pastime(_) => {
-                Some(camera.to_screen(Vec2::ZERO).x)
-            }
+            Action::Cook | Action::WarmUp | Action::Pastime(_) => Some(camera.to_screen(Vec2::ZERO).x),
             _ => None,
         }
     }

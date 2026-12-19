@@ -5,8 +5,9 @@ use crate::memory::POST_WOOD;
 use crate::plan::{Into, Who};
 use crate::settler::{CARRY_LIMIT, Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{PASTIMES, TALKS};
+use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Phase, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
 const CHOP_TICKS: u32 = 35;
 const PICK_TICKS: u32 = 25;
@@ -23,6 +24,13 @@ const STRIKE_TICKS: u32 = 8;
 const PEER_TICKS: u32 = 35;
 const CARVE_TICKS: u32 = 90;
 const REMEMBER_TICKS: u32 = 110;
+const QUARREL_TICKS: u32 = 60;
+const APOLOGY_TICKS: u32 = 50;
+const PERSUADE_TICKS: u32 = 60;
+const COMFORT_TICKS: u32 = 70;
+/// Как надолго зовут к столу и как часто.
+const TABLE_TICKS: u64 = 420;
+const TABLE_PAUSE: u64 = 1_500;
 const KNOCK_TICKS: u32 = 16;
 const ROUSE_TICKS: u32 = 8;
 const GIVE_UP_TICKS: u64 = 60;
@@ -46,6 +54,12 @@ fn labour(work: &mut u32, effort: u32) -> bool {
 
 impl World {
     pub(crate) fn act(&mut self, i: usize) {
+        // Обессиленный не сходит с ума, а просто делает всё медленнее.
+        let s = &self.settlers[i];
+        let weak = s.hunger > 92.0 || s.fatigue > 96.0 || s.health < 35.0;
+        if weak && self.tick.is_multiple_of(3) && self.is_safe(s.pos) {
+            return;
+        }
         self.act_aside(i);
         let Some(&action) = self.settlers[i].plan.front() else {
             if self.settlers[i].goal == Goal::Idle {
@@ -94,7 +108,9 @@ impl World {
     }
 
     fn act_aside(&mut self, i: usize) {
-        let Some(mut side) = self.settlers[i].active_side() else { return };
+        let Some(mut side) = self.settlers[i].active_side() else {
+            return;
+        };
         let progress = self.perform(i, side.action, &mut side.work);
         self.settlers[i].side = matches!(progress, Going).then_some(side);
     }
@@ -113,7 +129,9 @@ impl World {
         match action {
             Action::Go { to, reach } => self.go(i, to, reach),
             Action::Approach(who) => {
-                let Some(at) = self.whereabouts(who) else { return Failed };
+                let Some(at) = self.whereabouts(who) else {
+                    return Failed;
+                };
                 let path = &mut self.settlers[i].path;
                 if path.first().is_some_and(|end| end.distance(at) > 1) {
                     path.clear();
@@ -126,6 +144,9 @@ impl World {
                 }
                 *self.stock_mut(item) -= n;
                 self.settlers[i].carry = Some((item, n));
+                if item.nutrition().is_some() && matches!(self.settlers[i].goal, Goal::Eat | Goal::Feed(_)) {
+                    self.last_portion(i);
+                }
                 Done
             }
             Action::Put(item, n, into) => self.put(i, item, n, into),
@@ -181,6 +202,7 @@ impl World {
                     ("сон на голой земле", -5.0)
                 };
                 self.settlers[i].feel(rest, self.tick + FEELING_TICKS);
+                self.settlers[i].sleeps += 1;
                 Done
             }
             Action::Cook => {
@@ -192,6 +214,11 @@ impl World {
                 }
                 self.pot = false;
                 *self.stock_mut(Item::Stew) += STEW_PER_POT;
+                if !self.is_high() && self.tick > self.table_until + TABLE_PAUSE {
+                    self.table_until = self.tick + TABLE_TICKS;
+                    self.settlers[i].speech = Some(("К столу!", self.tick + 40));
+                    self.log(format!("{} зовёт всех к столу", self.settlers[i].name));
+                }
                 Done
             }
             Action::LightTorch => {
@@ -267,6 +294,9 @@ impl World {
             Action::Pastime(p) => {
                 let pastime = &PASTIMES[p as usize];
                 let now = self.tick;
+                if *work == 0 {
+                    self.make_merry(i, pastime.loud);
+                }
                 let s = &mut self.settlers[i];
                 if *work == 0 {
                     s.speech = pastime.line.map(|line| (line, now + pastime.ticks as u64));
@@ -280,14 +310,14 @@ impl World {
             }
             Action::Linger => {
                 *work += 1;
-                if self.phase() == Phase::Evening {
+                if self.tick < self.table_until {
                     return Going;
                 }
                 let me = &self.settlers[i];
                 let together = |o: &Settler| o.id != me.id && !o.asleep() && o.pos.distance(me.pos) <= 3;
                 if *work > 100 && self.settlers.iter().any(together) {
                     let until = self.tick + FEELING_TICKS;
-                    self.settlers[i].feel(("вечер вместе", 9.0), until);
+                    self.settlers[i].feel(("посидели вместе", 9.0), until);
                 }
                 Done
             }
@@ -340,7 +370,9 @@ impl World {
             Action::Carve(id, hex) => {
                 let left = self.settlers[i].carried(Item::Wood).checked_sub(POST_WOOD);
                 let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
-                let (Some(left), true) = (left, free) else { return Failed };
+                let (Some(left), true) = (left, free) else {
+                    return Failed;
+                };
                 if !labour(work, CARVE_TICKS) {
                     return Going;
                 }
@@ -358,6 +390,104 @@ impl World {
                     return Going;
                 }
                 if self.remember_fallen(i, id) { Done } else { Failed }
+            }
+            Action::Confront(id) => {
+                let Some(j) = self.listener(i, id) else {
+                    return Failed;
+                };
+                let start = self.tick - *work as u64;
+                let (Some(k), Some(answer)) = (self.sorest(i, id), self.answer(i, j, start)) else {
+                    return Failed;
+                };
+                let line = self.settlers[i].grudges[k].deed.judgement().line;
+                self.converse(i, j, *work, QUARREL_TICKS, line, answer.line());
+                if !labour(work, QUARREL_TICKS) {
+                    return Going;
+                }
+                self.settle_quarrel(i, j, answer);
+                Done
+            }
+            Action::Apologize(id) => {
+                let Some(j) = self.listener(i, id) else {
+                    return Failed;
+                };
+                if self.settlers[j].hurt_by(self.settlers[i].id) == 0.0 {
+                    return Failed;
+                }
+                let accepted = self.accepts(j, self.settlers[i].id, self.tick - *work as u64);
+                let reply = if accepted { "Ладно. Забыли" } else { "Мне нужно время" };
+                self.converse(i, j, *work, APOLOGY_TICKS, "Прости меня", reply);
+                if !labour(work, APOLOGY_TICKS) {
+                    return Going;
+                }
+                self.make_up(i, j, accepted);
+                Done
+            }
+            Action::Persuade(id, other) => {
+                let Some(j) = self.listener(i, id) else {
+                    return Failed;
+                };
+                if self.settlers[j].hurt_by(other) == 0.0 {
+                    return Failed;
+                }
+                self.converse(i, j, *work, PERSUADE_TICKS, "Нам всем жить у одного огня", "…");
+                if !labour(work, PERSUADE_TICKS) {
+                    return Going;
+                }
+                self.mediate(i, j, other, self.tick);
+                Done
+            }
+            Action::Comfort(id) => {
+                let Some(j) = self.settlers.iter().position(|o| o.id == id) else {
+                    return Failed;
+                };
+                if self.settlers[j].asleep() || self.settlers[j].pos.distance(self.settlers[i].pos) > 2 {
+                    return Failed;
+                }
+                self.converse(i, j, *work, COMFORT_TICKS, "Я рядом", "…");
+                if !labour(work, COMFORT_TICKS) {
+                    return Going;
+                }
+                self.comfort(i, j, self.tick);
+                Done
+            }
+            Action::Give(id) => {
+                let Some((item, n)) = self.settlers[i].carry.filter(|c| c.0.nutrition().is_some()) else {
+                    return Failed;
+                };
+                let Some(j) = self.settlers.iter().position(|o| o.id == id) else {
+                    return Failed;
+                };
+                if self.settlers[j].pos.distance(self.settlers[i].pos) > 2 {
+                    return Failed;
+                }
+                if *work == 0 {
+                    self.settlers[i].speech = Some(("Поешь", self.tick + 20));
+                }
+                if !labour(work, EAT_TICKS) {
+                    return Going;
+                }
+                self.settlers[i].carry = (n > 1).then_some((item, n - 1));
+                let until = self.tick + FEELING_TICKS;
+                let o = &mut self.settlers[j];
+                o.hunger = (o.hunger - item.nutrition().unwrap_or(0.0)).max(0.0);
+                o.feel(("еда из чужих рук", 8.0), until);
+                self.deed(i, Deed::Share, Some(id));
+                self.clear_up(i);
+                self.stats.shared += 1;
+                Done
+            }
+            Action::Break(kind) => {
+                if *work == 0 {
+                    let line = match kind {
+                        Outburst::Rage => "Да сколько можно!!",
+                        Outburst::Cry => "Я больше не могу…",
+                        _ => "…",
+                    };
+                    self.settlers[i].speech = Some((line, self.tick + 40));
+                }
+                *work += 1;
+                if self.settlers[i].outburst.is_some() { Going } else { Done }
             }
             Action::Stray(_, to) => {
                 *work += 1;
@@ -389,10 +519,58 @@ impl World {
         }
     }
 
+    /// Тот, с кем говорят, если он здесь и в состоянии слушать.
+    fn listener(&self, i: usize, id: u32) -> Option<usize> {
+        let j = self.settlers.iter().position(|o| o.id == id)?;
+        let o = &self.settlers[j];
+        let able = !o.asleep() && o.spell.is_none() && o.outburst.is_none() && self.is_safe(o.pos);
+        (able && o.pos.distance(self.settlers[i].pos) <= 2).then_some(j)
+    }
+
+    /// Реплика в начале, ответ в середине.
+    fn converse(&mut self, i: usize, j: usize, work: u32, ticks: u32, line: &'static str, reply: &'static str) {
+        let (now, half) = (self.tick, ticks as u64 / 2);
+        let me = self.settlers[i].id;
+        if work == 0 {
+            self.settlers[i].speech = Some((line, now + half));
+            self.settlers[j].listening = Some((me, now + ticks as u64 + 2));
+        }
+        if work == ticks / 2 {
+            self.settlers[j].speech = Some((reply, now + half + 8));
+        }
+    }
+
+    /// Веселье слышно всем: кого-то будит, а кого-то злит, если не ко времени.
+    fn make_merry(&mut self, i: usize, loud: bool) {
+        let (me, pos) = (self.settlers[i].id, self.settlers[i].pos);
+        if self.lamps[0].fuel < 12.0 && self.stock(Item::Wood) > 0 {
+            self.deed(i, Deed::Carefree, None);
+        }
+        if !loud {
+            return;
+        }
+        self.deed(i, Deed::Song, None);
+        for j in 0..self.settlers.len() {
+            let o = &self.settlers[j];
+            let wakes = noise::hash01(self.seed ^ 107, self.tick as i64, o.id as i64, 0) < 0.45;
+            if o.id == me || !o.asleep() || o.pos.distance(pos) > 5 || !wakes {
+                continue;
+            }
+            let id = o.id;
+            self.rethink(j);
+            let s = &mut self.settlers[j];
+            s.given_up.push((Goal::Sleep, self.tick + 60));
+            s.speech = Some(("Что за шум?..", self.tick + 30));
+            self.deed(i, Deed::Noise, Some(id));
+        }
+    }
+
     fn craft(&mut self, i: usize, piece: Piece, hex: Hex, work: &mut u32) -> Progress {
         let s = &self.settlers[i];
         let (me, name, left) = (s.id, s.name, s.carried(Item::Wood).checked_sub(piece.wood()));
-        let (Some(left), None) = (left, self.furniture_at(hex)) else { return Failed };
+        let (Some(left), None) = (left, self.furniture_at(hex)) else {
+            return Failed;
+        };
         // Место могли занять, пока мастер шёл.
         let taken = self.sites.contains(&hex)
             || self.lamps.iter().any(|l| l.pos == hex)
@@ -415,8 +593,15 @@ impl World {
         self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed });
         if piece != Piece::Bed {
             self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
-            let what = if piece == Piece::Table { "общий стол готов" } else { "своё место за столом" };
+            let what = if piece == Piece::Table {
+                "общий стол готов"
+            } else {
+                "своё место за столом"
+            };
             self.log(format!("{name}: {what}"));
+            if piece == Piece::Table {
+                self.deed(i, Deed::Table, None);
+            }
         }
         Done
     }
@@ -447,7 +632,9 @@ impl World {
         }
         if let Some(thief) = self.seat_thief(me) {
             let now = self.tick;
-            self.change_bond(me, thief, -2.0);
+            if let Some(j) = self.settlers.iter().position(|o| o.id == thief) {
+                self.deed(j, Deed::Seat, Some(me));
+            }
             let s = &mut self.settlers[i];
             s.speech = Some(("Это моё место!", now + 25));
             s.feel(("занятое место", -4.0), now + FEELING_TICKS);
@@ -474,7 +661,9 @@ impl World {
     /// Разговор: собеседник слушает, отвечает, и от него зависит исход.
     fn talk(&mut self, i: usize, talk: u8, id: u32, work: &mut u32) -> Progress {
         let talk = &TALKS[talk as usize];
-        let Some(j) = self.settlers.iter().position(|o| o.id == id) else { return Failed };
+        let Some(j) = self.settlers.iter().position(|o| o.id == id) else {
+            return Failed;
+        };
         let (a, b) = (&self.settlers[i], &self.settlers[j]);
         if a.pos.distance(b.pos) > 2 || b.asleep() || b.spell.is_some() || !self.is_safe(b.pos) {
             return Failed;
@@ -486,10 +675,10 @@ impl World {
         let luck = noise::hash01(self.seed ^ 59, me as i64, start, id as i64);
         let kind = if a.is(Trait::Kind) || b.is(Trait::Cheerful) { 0.1 } else { 0.0 };
         let sour = if b.is(Trait::Grumpy) { 0.12 } else { 0.0 };
-        let chance = if talk.cross { 0.4 } else { 0.72 };
-        let good = luck < chance + bond / 400.0 + (b.mood() - 55.0) / 250.0 + kind - sour;
+        let good = luck < 0.72 + bond / 400.0 + 0.15 * self.kinship(a, b) + (b.mood() - 55.0) / 250.0 + kind - sour;
 
         if *work == 0 {
+            self.make_merry(i, talk.loud);
             self.settlers[i].speech = Some((talk.line, now + talk.ticks as u64 / 2));
             self.settlers[j].listening = Some((me, now + talk.ticks as u64 + 2));
         }
@@ -500,7 +689,23 @@ impl World {
         if !labour(work, talk.ticks) {
             return Going;
         }
-        self.change_bond(me, id, if good { talk.gain } else { talk.loss });
+        // Непохожие могут мило поболтать, но близкими от этого не становятся.
+        let gain = if good {
+            let ceiling = 45.0 + 55.0 * self.kinship(&self.settlers[i], &self.settlers[j]);
+            talk.gain * ((ceiling - self.bond(me, id)) / 60.0).clamp(0.0, 1.0)
+        } else {
+            talk.loss
+        };
+        self.change_bond(me, id, gain);
+        if !good && !talk.teasing && self.settlers[j].cares(Value::Quiet) > 0.8 {
+            self.deed(j, Deed::Brushoff, Some(me));
+        }
+        if talk.teasing && !good {
+            self.deed(i, Deed::Tease, Some(id));
+        }
+        if good && talk.verb == "сплетничать" {
+            self.tell_tales(i, j);
+        }
         let feeling = if good { talk.good } else { talk.bad };
         for k in [i, j] {
             let s = &mut self.settlers[k];
@@ -522,7 +727,13 @@ impl World {
             return Failed;
         }
         match into {
-            Into::Stock => *self.stock_mut(item) += n,
+            Into::Stock => {
+                *self.stock_mut(item) += n;
+                let useful = matches!(item, Item::Wood | Item::Berries | Item::Pelt);
+                if self.settlers[i].goal == Goal::Return && n >= 4 && useful {
+                    self.deed(i, Deed::Haul, None);
+                }
+            }
             Into::Pot if self.pot => return Failed,
             Into::Pot => self.pot = true,
             Into::Lamp(hex) => {
@@ -551,9 +762,7 @@ impl World {
     fn go(&mut self, i: usize, goal: Hex, reach: u32) -> Progress {
         let pos = self.settlers[i].pos;
         // Мимо занятого места проходят дальше, к свободному.
-        let crowded = reach > 0
-            && !self.settlers[i].path.is_empty()
-            && self.occupied(pos, self.settlers[i].id);
+        let crowded = reach > 0 && !self.settlers[i].path.is_empty() && self.occupied(pos, self.settlers[i].id);
         if pos.distance(goal) <= reach && !crowded {
             // Пока шёл, на лавку мог сесть кто-то другой.
             let beaten = self.is_bench(goal) && reach == 0 && self.occupied(goal, self.settlers[i].id);
@@ -603,7 +812,8 @@ impl World {
         }
         let open = self.furniture_at(goal).is_none()
             && self.grave_at(goal).is_none()
-            && self.is_safe(goal) && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
+            && self.is_safe(goal)
+            && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
         if open && goal != Hex::ORIGIN {
             // Прогулка никуда не ведёт, так что её исход не важен.
             self.go(i, goal, 0);

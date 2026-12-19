@@ -1,16 +1,14 @@
-//! Ночь: дозор и то, от чего он бережёт.
+//! Прилив тьмы: дозор и то, от чего он бережёт.
 //!
 //! Спящих тьма зовёт к себе: кого-то во сне, кого-то знакомым голосом.
 //! Дорогу к кромке человек под чарами проходит медленно, и всё решает,
 //! есть ли рядом кто-то, кто не спит.
 
-use crate::day::DAY_TICKS;
 use crate::settler::Trait;
+use crate::society::Deed;
 use crate::{Goal, Hex, Settler, World, noise};
 
 const SHIFT_TICKS: u64 = 375;
-/// Ради такого остатка ночи смену уже не будят.
-const LAST_WATCH: u64 = 150;
 const OMEN_TICKS: u64 = 50;
 /// Сколько тиков чары держатся в полной темноте.
 const SPELL_IN_DARK: u32 = 35;
@@ -41,15 +39,15 @@ pub struct Watch {
 /// Что может увидеть дозорный, вглядываясь во тьму: строка — новая встреча.
 const SIGHTS: &[(&str, (&str, f32))] = &[
     ("Огонёк… или нет?", ("чей-то огонёк вдалеке", 7.0)),
-    ("Тихо-то как", ("тишина ночи", 4.0)),
+    ("Тихо-то как", ("глухая тишина", 4.0)),
     ("Тьма дышит", ("дыхание тьмы", -4.0)),
     ("Там был мой дом", ("память о доме", -5.0)),
     ("Показалось", ("шорох за кромкой", -2.0)),
 ];
 
 impl World {
-    pub(crate) fn night(&mut self) {
-        if !self.is_night() {
+    pub(crate) fn besiege(&mut self) {
+        if !self.is_high() {
             if let Some(watch) = self.watch.take() {
                 self.end_watch(watch.who);
             }
@@ -62,7 +60,7 @@ impl World {
         }
         self.post_watch();
         self.fray_spells();
-        if self.day() > 1 && self.tick.is_multiple_of(OMEN_TICKS) {
+        if self.sea.count > 1 && self.tick.is_multiple_of(OMEN_TICKS) {
             self.omen();
         }
     }
@@ -97,8 +95,7 @@ impl World {
     }
 
     fn watch_is_due(&self) -> bool {
-        let left = DAY_TICKS - self.tick % DAY_TICKS;
-        self.watch.is_some_and(|w| self.tick - w.since >= SHIFT_TICKS) && left > LAST_WATCH
+        self.watch.is_some_and(|w| self.tick - w.since >= SHIFT_TICKS)
     }
 
     /// Кого дозорному пора будить себе на смену.
@@ -120,28 +117,33 @@ impl World {
                 && s.fatigue < 75.0
         };
         let burden = |s: &Settler| {
-            let rested = (self.tick - s.watched_at).min(2 * DAY_TICKS) as f32 / 60.0;
+            let rested = (self.tick - s.watched_at).min(6_000) as f32 / 60.0;
             let nature = s.is(Trait::Sleepy) as i32 - s.is(Trait::Brave) as i32;
-            s.fatigue - rested + 15.0 * nature as f32
+            // Лучше тот, кого не надо будить.
+            s.fatigue - rested + 15.0 * nature as f32 + if s.asleep() { 35.0 } else { 0.0 }
         };
         self.settlers.iter().filter(fit).min_by(|a, b| burden(a).total_cmp(&burden(b))).map(|s| s.id)
     }
 
     fn begin_watch(&mut self, id: u32) {
         self.watch = Some(Watch { who: id, since: self.tick });
-        let Some(i) = self.settlers.iter().position(|s| s.id == id) else { return };
+        let Some(i) = self.settlers.iter().position(|s| s.id == id) else {
+            return;
+        };
         self.settlers[i].watched_at = self.tick;
         if self.settlers[i].asleep() {
             self.rethink(i);
         }
-        self.log(format!("{}: ночной дозор", self.settlers[i].name));
+        self.log(format!("{}: в дозоре", self.settlers[i].name));
     }
 
     fn end_watch(&mut self, id: u32) {
         let until = self.tick + FEELING_TICKS;
-        if let Some(s) = self.settlers.iter_mut().find(|s| s.id == id) {
-            let feeling = if s.asleep() { ("сон на посту", -6.0) } else { ("дозор до конца", 7.0) };
-            s.feel(feeling, until);
+        if let Some(i) = self.settlers.iter().position(|s| s.id == id) {
+            let dozed = self.settlers[i].asleep();
+            let feeling = if dozed { ("сон на посту", -6.0) } else { ("дозор до конца", 7.0) };
+            self.settlers[i].feel(feeling, until);
+            self.deed(i, if dozed { Deed::SleptOnPost } else { Deed::Vigil }, None);
         }
     }
 
@@ -209,8 +211,7 @@ impl World {
             return;
         }
         let kind = roll(1);
-        let sleepers: Vec<usize> =
-            (0..self.settlers.len()).filter(|&i| self.settlers[i].asleep()).collect();
+        let sleepers: Vec<usize> = (0..self.settlers.len()).filter(|&i| self.settlers[i].asleep()).collect();
         let pick = |all: &[usize]| all.get((roll(2) * all.len() as f32) as usize).copied();
         if kind < 0.35 {
             if let Some(i) = pick(&sleepers) {
@@ -222,8 +223,7 @@ impl World {
             }
         } else {
             // Голос слышат и те, кто не спит, в том числе дозорный.
-            let home: Vec<usize> =
-                (0..self.settlers.len()).filter(|&i| self.is_safe(self.settlers[i].pos)).collect();
+            let home: Vec<usize> = (0..self.settlers.len()).filter(|&i| self.is_safe(self.settlers[i].pos)).collect();
             if let Some(i) = pick(&home) {
                 self.call(i);
             }
@@ -264,7 +264,9 @@ impl World {
             .max_by(|a, b| self.bond(id, a.id).total_cmp(&self.bond(id, b.id)))
             .map(|o| o.name);
         // Голосами неотпущенных погибших тьма говорит охотнее всего.
-        let Some(voice) = self.restless().or(dear) else { return };
+        let Some(voice) = self.restless().or(dear) else {
+            return;
+        };
         let Some(shade) = self.shades.iter_mut().filter(near).min_by_key(|x| (x.pos.distance(pos), x.id)) else {
             return;
         };
@@ -276,7 +278,8 @@ impl World {
         // Вещь погибшего на плечах напоминает, что тьма лжёт.
         let keepsake = if s.garments.iter().any(|g| g.memory.is_some()) { 0.25 } else { 0.0 };
         let careful = if s.is(Trait::Careful) { 0.25 } else { 0.0 };
-        let resists = noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < 0.25 * s.courage() + wits + careful + keepsake;
+        let resists =
+            noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < 0.25 * s.courage() + wits + careful + keepsake;
         if resists {
             let s = &mut self.settlers[i];
             s.feel(("голос из тьмы", -5.0), now + FEELING_TICKS);
@@ -335,6 +338,7 @@ impl World {
             s.speech = Some((line, now + 25));
             s.feel((feeling, -12.0), now + FEELING_TICKS);
             self.stats.lured += 1;
+            self.stress(i, 10.0);
             self.log(format!("{name}: {news}"));
         }
     }
@@ -342,10 +346,13 @@ impl World {
     /// Разбудить: того, кто уходит, — чтобы удержать, а сменщика — чтобы сменил.
     pub(crate) fn rouse(&mut self, i: usize, id: u32) -> bool {
         let (me, name, now) = (self.settlers[i].id, self.settlers[i].name, self.tick);
-        let Some(j) = self.settlers.iter().position(|o| o.id == id) else { return false };
+        let Some(j) = self.settlers.iter().position(|o| o.id == id) else {
+            return false;
+        };
         if self.settlers[j].spell.is_some() {
             self.break_spell(j);
-            self.change_bond(me, id, 12.0);
+            self.change_bond(me, id, 4.0);
+            self.deed(i, Deed::Rescue, Some(id));
             self.settlers[i].feel(("спасение на самом краю", 10.0), now + FEELING_TICKS);
             let other = &mut self.settlers[j];
             other.speech = Some(("А?.. Куда это я?", now + 30));

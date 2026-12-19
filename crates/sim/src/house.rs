@@ -96,7 +96,11 @@ impl World {
         self.furniture
             .iter()
             .filter(|f| f.piece == Piece::Bench && self.is_safe(f.pos) && !self.occupied(f.pos, s.id))
-            .min_by_key(|f| (f.owner != Some(s.id), f.pos.distance(s.pos), f.pos.q, f.pos.r))
+            .min_by_key(|f| {
+                let foe = |o: &Settler| o.pos.distance(f.pos) <= 1 && o.id != s.id && self.avoids(s, o.id);
+                let beside_foe = self.settlers.iter().any(foe);
+                (beside_foe, f.owner != Some(s.id), f.pos.distance(s.pos), f.pos.q, f.pos.r)
+            })
             .map(|f| f.pos)
     }
 
@@ -173,7 +177,7 @@ impl World {
             return Some(frame.pos);
         }
         let table = self.table().or_else(|| self.table_spot());
-        // Ночью круг сжимается: дорога к постели должна идти у самого огня.
+        // В прилив круг сжимается: дорога к постели должна идти у самого огня.
         let home = self.around_fire(HOME_RADIUS);
         let cosy = |h: Hex| {
             let neighbours = self.furniture.iter().filter(|f| f.piece == Piece::Bed && f.pos.distance(h) <= 2);

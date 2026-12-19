@@ -43,8 +43,7 @@ impl Hex {
     }
 
     pub fn neighbors(self) -> [Hex; 6] {
-        [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
-            .map(|(q, r)| Hex::new(self.q + q, self.r + r))
+        [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)].map(|(q, r)| Hex::new(self.q + q, self.r + r))
     }
 
     pub fn distance(self, other: Hex) -> u32 {

@@ -16,7 +16,10 @@ pub struct Talk {
     pub ticks: u32,
     /// При каких отношениях уместно.
     pub bond: (f32, f32),
-    pub cross: bool,
+    /// Шутит над собеседником: не удалось — задел.
+    pub teasing: bool,
+    /// Громко: спящих рядом разбудит.
+    pub loud: bool,
     /// Годится, только когда собеседнику плохо.
     pub for_sad: bool,
     /// Только для тех, кто вместе сидит за столом.
@@ -37,7 +40,8 @@ const NICE: Talk = Talk {
     slots: HEAD,
     ticks: 40,
     bond: (-30.0, 100.0),
-    cross: false,
+    teasing: false,
+    loud: false,
     for_sad: false,
     seated: false,
     gain: 4.0,
@@ -47,24 +51,6 @@ const NICE: Talk = Talk {
     line: "Как ты?",
     reply: "Живём!",
     reply_bad: "Угу…",
-};
-
-const CROSS: Talk = Talk {
-    verb: "ссориться",
-    event: "ссора",
-    slots: TALK_HANDS,
-    ticks: 40,
-    bond: (-100.0, 25.0),
-    cross: true,
-    for_sad: false,
-    seated: false,
-    gain: -6.0,
-    loss: -14.0,
-    good: ("выпущенный пар", 2.0),
-    bad: ("обидные слова", -11.0),
-    line: "Опять ты!",
-    reply: "Ладно тебе…",
-    reply_bad: "Отстань!",
 };
 
 pub const TALKS: &[Talk] = &[
@@ -152,6 +138,7 @@ pub const TALKS: &[Talk] = &[
     },
     Talk {
         verb: "танцевать с",
+        loud: true,
         event: "танец вдвоём",
         slots: BODY,
         ticks: 70,
@@ -178,21 +165,6 @@ pub const TALKS: &[Talk] = &[
         line: "Всё наладится",
         reply: "Спасибо, что рядом",
         reply_bad: "Оставь меня.",
-        ..NICE
-    },
-    Talk {
-        verb: "мириться",
-        event: "перемирие",
-        slots: TALK_HANDS,
-        ticks: 50,
-        bond: (-100.0, -15.0),
-        gain: 22.0,
-        loss: -4.0,
-        good: ("конец ссоры", 10.0),
-        bad: ("отвергнутый мир", -6.0),
-        line: "Давай забудем",
-        reply: "И ты прости",
-        reply_bad: "Нет уж.",
         ..NICE
     },
     Talk {
@@ -226,27 +198,13 @@ pub const TALKS: &[Talk] = &[
         reply_bad: "Ой, пролилось…",
         ..NICE
     },
-    CROSS,
-    Talk {
-        verb: "ворчать на",
-        event: "ворчание",
-        slots: HEAD,
-        ticks: 30,
-        bond: (-100.0, 60.0),
-        gain: -2.0,
-        loss: -6.0,
-        bad: ("чужое ворчание", -5.0),
-        line: "Кто так дрова кладёт?",
-        reply: "Как умею!",
-        reply_bad: "Сам попробуй!",
-        ..CROSS
-    },
     Talk {
         verb: "дразнить",
         event: "дразнилка",
         slots: HEAD,
         ticks: 25,
-        bond: (-60.0, 50.0),
+        bond: (0.0, 100.0),
+        teasing: true,
         gain: 3.0,
         loss: -9.0,
         good: ("весёлая перепалка", 5.0),
@@ -254,7 +212,7 @@ pub const TALKS: &[Talk] = &[
         line: "Трусишка!",
         reply: "Ха, на себя глянь",
         reply_bad: "Это было обидно.",
-        ..CROSS
+        ..NICE
     },
 ];
 
@@ -276,6 +234,8 @@ pub struct Pastime {
     pub relief: f32,
     pub mood: (&'static str, f32),
     pub line: Option<&'static str>,
+    /// Громко: спящих рядом разбудит.
+    pub loud: bool,
     pub place: Place,
 }
 
@@ -287,6 +247,7 @@ const REST: Pastime = Pastime {
     relief: 45.0,
     mood: ("треск костра", 5.0),
     line: None,
+    loud: false,
     place: Place::Fire,
 };
 
@@ -294,6 +255,7 @@ pub const PASTIMES: &[Pastime] = &[
     REST,
     Pastime {
         verb: "петь",
+        loud: true,
         object: "песню",
         slots: HEAD,
         ticks: 70,
@@ -303,6 +265,7 @@ pub const PASTIMES: &[Pastime] = &[
     },
     Pastime {
         verb: "плясать",
+        loud: true,
         object: "вокруг костра",
         ticks: 60,
         relief: 60.0,
@@ -366,6 +329,7 @@ pub const PASTIMES: &[Pastime] = &[
         relief: 22.0,
         mood: ("умный собеседник", 3.0),
         line: Some("Так, на чём я…"),
+        loud: false,
         place: Place::Anywhere,
     },
     Pastime {
@@ -376,6 +340,7 @@ pub const PASTIMES: &[Pastime] = &[
         relief: 60.0,
         mood: ("башня в семь камней", 7.0),
         line: Some("Не дыши…"),
+        loud: false,
         place: Place::Seat,
     },
     Pastime {
@@ -396,6 +361,7 @@ pub const PASTIMES: &[Pastime] = &[
         relief: 60.0,
         mood: ("карта того, чего нет", 6.0),
         line: Some("Тут был лес. Был ведь?"),
+        loud: false,
         place: Place::Seat,
     },
 ];

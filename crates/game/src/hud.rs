@@ -3,8 +3,8 @@
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
 use macroquad::prelude::*;
-use tlr_sim::day::DAY_TICKS;
-use tlr_sim::{Hex, Item, Piece, Settler, Slots, Wear, World, world};
+use tlr_sim::society::Grudge;
+use tlr_sim::{Hex, Item, Piece, Regard, Settler, Slots, Wear, World, world};
 
 use crate::figure;
 use crate::pen::Pen;
@@ -16,8 +16,10 @@ const PAPER: Color = Color::new(0.075, 0.062, 0.078, 0.93);
 const GOOD: Color = Color::new(0.50, 0.76, 0.42, 1.0);
 const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
-const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, night: 0.0 };
+const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
+/// Сколько последних впечатлений помещается в досье.
+const SOUL_LINES: usize = 5;
 const MARGIN: f32 = 14.0;
 
 pub enum Command {
@@ -69,7 +71,7 @@ impl Hud {
         let edge = self.stock(world);
         let mut command = self.speeds(speed, edge + 10.0);
         command = self.people(world, selected).or(command);
-        self.clock(world);
+        self.guard(world);
         self.chronicle(world);
         match selected {
             Some(s) => self.dossier(world, s),
@@ -170,41 +172,19 @@ impl Hud {
         command
     }
 
-    /// Какой день и далеко ли до ночи.
-    fn clock(&mut self, world: &World) {
-        let guard = world.watch().and_then(|w| world.person(w.who));
-        let height = if guard.is_some() { 66.0 } else { 44.0 };
-        let r = Rect::new(MARGIN + 222.0, 62.0, 160.0, height);
+    /// Кто стережёт. Времени здесь нет: его ещё не изобрели.
+    fn guard(&mut self, world: &World) {
+        let Some(s) = world.watch().and_then(|w| world.person(w.who)) else {
+            return;
+        };
+        let (line, color) = if s.asleep() {
+            (format!("Дозор спит: {}", s.name), BAD)
+        } else {
+            (format!("В дозоре: {}", s.name), PALE)
+        };
+        let r = Rect::new(MARGIN + 222.0, 68.0, self.width(&line, 15.0) + 28.0, 32.0);
         self.card(r, FLAME.with_alpha(0.25));
-        // Уголёк дня, который заслоняет тьма.
-        let sky = vec2(r.x + 22.0, r.y + 22.0);
-        let gloom = world.gloom();
-        let pale = Color::new(0.62, 0.68, 0.90, 1.0);
-        let ember = Color::new(
-            FLAME.r + (pale.r - FLAME.r) * gloom,
-            FLAME.g + (pale.g - FLAME.g) * gloom,
-            FLAME.b + (pale.b - FLAME.b) * gloom,
-            1.0,
-        );
-        draw_circle(sky.x, sky.y, 10.0, ember);
-        if gloom > 0.0 {
-            draw_circle(sky.x + 20.0 - 14.0 * gloom, sky.y - 2.0, 9.0, PAPER.with_alpha(1.0));
-        }
-        let x = r.x + 42.0;
-        self.text(&format!("День {}, {}", world.day(), world.phase().label()), x, r.y + 20.0, 15.0, PALE);
-        let bar = Rect::new(x, r.y + 29.0, 104.0, 5.0);
-        rounded(bar, 2.5, WHITE.with_alpha(0.10));
-        // Ночь на шкале занимает последнюю четверть.
-        draw_rectangle(bar.x + bar.w * 0.75, bar.y, bar.w * 0.25, bar.h, pale.with_alpha(0.35));
-        draw_circle(bar.x + bar.w * world.time_of_day(), bar.y + 2.5, 4.0, ember);
-        if let Some(s) = guard {
-            let (line, color) = if s.asleep() {
-                (format!("Дозор спит: {}", s.name), BAD)
-            } else {
-                (format!("В дозоре: {}", s.name), DIM)
-            };
-            self.text(&line, r.x + 14.0, r.y + 55.0, 14.0, color);
-        }
+        self.text(&line, r.x + 14.0, r.y + 21.0, 15.0, color);
     }
 
     /// Портреты слева: кто здесь живёт, как настроение и что делает.
@@ -288,7 +268,9 @@ impl Hud {
     fn whose(&self, world: &World, camera: &Camera) {
         let mouse = Vec2::from(mouse_position());
         let at = camera.to_plane(mouse);
-        let Some(f) = world.furniture_at(Hex::from_plane(at.x, at.y)) else { return };
+        let Some(f) = world.furniture_at(Hex::from_plane(at.x, at.y)) else {
+            return;
+        };
         let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
         let line = match owner {
             Some(name) => format!("{}: {name}", f.piece.label()),
@@ -304,8 +286,10 @@ impl Hud {
     fn epitaph(&self, world: &World, camera: &Camera) {
         let mouse = Vec2::from(mouse_position());
         let at = camera.to_plane(mouse);
-        let Some(f) = world.grave_at(Hex::from_plane(at.x, at.y)) else { return };
-        let days = format!("дней у огня: {}", f.lived / DAY_TICKS + 1);
+        let Some(f) = world.grave_at(Hex::from_plane(at.x, at.y)) else {
+            return;
+        };
+        let days = format!("снов у огня: {}", f.sleeps);
         let end = format!("причина: {}", f.cause);
         let peace = match (f.mourned, f.taken) {
             (_, true) => "вещь осталась у теней",
@@ -325,10 +309,9 @@ impl Hud {
         let x = screen_width() / 2.0;
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
         let stats = world.stats();
-        let minutes = world.now() / (60 * world::TICKS_PER_SECOND as u64);
         let line = format!(
-            "Прожито минут: {minutes}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
-            stats.talks, stats.trips, stats.kills, stats.saved
+            "Сожжено дров: {:.0}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
+            stats.burnt, stats.talks, stats.trips, stats.kills, stats.saved
         );
         self.centered(&line, x, 162.0, 18.0, DIM);
         let names: Vec<&str> = world.fallen().iter().map(|f| f.name).collect();
@@ -340,7 +323,12 @@ impl Hud {
         let (left, top) = (screen_width() - PANEL - MARGIN, MARGIN);
         let height = match self.tab {
             Tab::Now => 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32,
-            Tab::Soul => 272.0 + 21.0 * (s.moodlets.len().min(7) + world.settlers().len()) as f32,
+            Tab::Soul => {
+                let grudges = sorest(s).count();
+                let sore = if grudges > 0 { 31.0 + 36.0 * grudges as f32 } else { 0.0 };
+                let people = world.settlers().len().saturating_sub(1);
+                324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
+            }
             Tab::Things => 408.0,
         };
         self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
@@ -357,7 +345,13 @@ impl Hud {
             let w = width / 3.0;
             let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
             let on = self.tab == tab;
-            let fill = if on { 0.22 } else if self.hovered(r) { 0.12 } else { 0.05 };
+            let fill = if on {
+                0.22
+            } else if self.hovered(r) {
+                0.12
+            } else {
+                0.05
+            };
             rounded(r, 8.0, FLAME.with_alpha(fill));
             self.centered(label, r.x + r.w / 2.0, r.y + 19.0, 15.0, if on { FLAME } else { DIM });
             if self.pressed(r) {
@@ -418,8 +412,12 @@ impl Hud {
     }
 
     fn tab_soul(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
+        let [first, second] = s.creed();
+        self.text(&format!("Дорожит: {}, {}", first.label(), second.label()), x, y, 15.0, PALE);
+        y += 25.0;
         let feelings = [
             ("Настроение", s.mood()),
+            ("Выдержка", 100.0 - s.strain),
             ("Общение", 100.0 - s.loneliness),
             ("Интерес", 100.0 - s.boredom),
         ];
@@ -430,7 +428,7 @@ impl Hud {
         y += 12.0;
         self.text("На душе", x, y, 14.0, DIM);
         y += 21.0;
-        for m in s.moodlets.iter().rev().take(7) {
+        for m in s.moodlets.iter().rev().take(SOUL_LINES) {
             let color = if m.value >= 0.0 { GOOD } else { BAD };
             self.text(m.label, x, y, 15.0, PALE);
             let value = format!("{:+.0}", m.value);
@@ -439,19 +437,44 @@ impl Hud {
         }
         y += 12.0;
         self.text("Отношения", x, y, 14.0, DIM);
+        for (k, name) in ["симпатия", "доверие", "уважение"].into_iter().enumerate() {
+            self.centered(name, x + 206.0 + (k as f32 - 1.0) * 62.0, y, 11.0, DIM);
+        }
         y += 21.0;
         for o in world.settlers().iter().filter(|o| o.id != s.id) {
-            let bond = world.bond(s.id, o.id);
+            let r = world.regard(s.id, o.id);
             self.text(o.name, x, y, 15.0, PALE);
-            self.text(bond_label(bond), x + 78.0, y, 14.0, DIM);
-            // Полоска растёт из середины: вправо дружба, влево вражда.
-            let bar = Rect::new(x + 190.0, y - 9.0, width - 190.0, 7.0);
-            rounded(bar, 3.5, WHITE.with_alpha(0.08));
-            let half = bar.w / 2.0 * bond / 100.0;
-            let middle = bar.x + bar.w / 2.0;
-            let color = if bond >= 0.0 { GOOD } else { BAD };
-            draw_rectangle(middle + half.min(0.0), bar.y, half.abs().max(1.0), bar.h, color);
-            y += 21.0;
+            for (k, value) in [r.liking, r.trust, r.respect].into_iter().enumerate() {
+                // Полоска растёт из середины: вправо хорошее, влево плохое.
+                let middle = x + 206.0 + (k as f32 - 1.0) * 62.0;
+                let bar = Rect::new(middle - 26.0, y - 9.0, 52.0, 7.0);
+                rounded(bar, 3.5, WHITE.with_alpha(0.08));
+                let half = 26.0 * value / 100.0;
+                let color = if value >= 0.0 { GOOD } else { BAD };
+                draw_rectangle(middle + half.min(0.0), bar.y, half.abs().max(1.0), bar.h, color);
+            }
+            y += 16.0;
+            self.text(tie(r), x + 10.0, y, 12.0, DIM);
+            y += 20.0;
+        }
+        if s.grudges.is_empty() {
+            return;
+        }
+        y += 10.0;
+        self.text("Обиды", x, y, 14.0, DIM);
+        y += 21.0;
+        for g in sorest(s) {
+            let name = world.person(g.by).map_or("", |p| p.name);
+            let times = if g.times > 1 { format!(", раз: {}", g.times) } else { String::new() };
+            self.text(&format!("{name}: {}", g.deed.judgement().label), x, y, 14.0, PALE);
+            y += 16.0;
+            let source = match g.told_by.and_then(|id| world.person(id)) {
+                Some(p) => format!("с чужих слов ({})", p.name),
+                None => "своими глазами".into(),
+            };
+            let said = if g.aired > 0 { ", высказано в лицо" } else { "" };
+            self.text(&format!("{source}{times}{said}"), x + 10.0, y, 12.0, DIM);
+            y += 20.0;
         }
     }
 
@@ -511,14 +534,25 @@ fn portrait(s: &Settler, center: Vec2, size: f32) {
     figure::draw_head(pen, s, BRIGHT, get_time() as f32 + s.id as f32 * 1.7);
 }
 
-fn bond_label(bond: f32) -> &'static str {
-    match bond {
-        b if b > 70.0 => "родная душа",
-        b if b > 40.0 => "дружба",
-        b if b > 12.0 => "приятельство",
-        b if b > -12.0 => "знакомство",
-        b if b > -45.0 => "неприязнь",
-        _ => "вражда",
+/// Самые больные обиды, от сильной к слабой.
+fn sorest(s: &Settler) -> impl Iterator<Item = &Grudge> {
+    let mut all: Vec<&Grudge> = s.grudges.iter().collect();
+    all.sort_by(|a, b| b.hurt.total_cmp(&a.hurt));
+    all.into_iter().take(3)
+}
+
+/// Отношение одним словом. Не любить и доверять — не одно и то же.
+fn tie(r: Regard) -> &'static str {
+    match (r.liking, r.trust) {
+        (l, t) if l < -15.0 && t > 25.0 => "не по душе, но в беде не бросит",
+        (l, _) if l < -45.0 => "не выносит",
+        (l, _) if l < -15.0 => "держится подальше",
+        (l, t) if l > 60.0 && t > 40.0 => "родная душа",
+        (l, _) if l > 35.0 => "дружба",
+        (l, t) if l < 12.0 && t > 35.0 => "надёжное плечо",
+        (l, _) if l > 12.0 => "приятельство",
+        _ if r.respect > 35.0 => "уважение издали",
+        _ => "знакомство",
     }
 }
 

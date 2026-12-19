@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::{Hex, HexMap, HexSet, Settler, World};
+use crate::{Hex, HexMap, HexSet, Settler, Terrain, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
 
@@ -13,11 +13,7 @@ impl World {
     fn walkable(&self, hex: Hex, bold: bool) -> bool {
         hex != Hex::ORIGIN
             && match self.tiles.get(&hex) {
-                Some(tile) => {
-                    tile.terrain.passable()
-                        && (bold || self.is_safe(hex))
-                        && self.table() != Some(hex)
-                }
+                Some(tile) => tile.terrain.passable() && (bold || self.is_safe(hex)) && self.table() != Some(hex),
                 None => bold,
             }
     }
@@ -38,7 +34,8 @@ impl World {
             let hex = Hex::new(q, r);
             let cost = came_from[&hex].1;
             // Точная цель одна, выбирать не из чего.
-            let free = || !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
+            let free =
+                || !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
             if hex.distance(goal) <= reach && (reach == 0 || free()) {
                 let mut path = Vec::new();
                 let mut at = hex;
@@ -57,7 +54,8 @@ impl World {
                     continue;
                 }
                 // По постелям и лавкам не топчутся, если можно обойти.
-                let next_cost = cost + if self.furniture_at(next).is_some() || self.grave_at(next).is_some() { 3 } else { 1 };
+                let next_cost =
+                    cost + if self.furniture_at(next).is_some() || self.grave_at(next).is_some() { 3 } else { 1 };
                 if came_from.get(&next).is_none_or(|&(_, c)| next_cost < c) {
                     came_from.insert(next, (hex, next_cost));
                     let estimate = next_cost + next.distance(goal);
@@ -66,6 +64,44 @@ impl World {
             }
         }
         None
+    }
+
+    /// Тьма, придумывая край заново, может запереть людей водой и скалами.
+    /// Тогда в самом тонком месте открывается проход.
+    pub(crate) fn open_the_way(&mut self) {
+        let mut came: HexMap<(Hex, u32)> = HexMap::from_iter([(Hex::ORIGIN, (Hex::ORIGIN, 0))]);
+        let mut queue = VecDeque::from([(Hex::ORIGIN, 0)]);
+        while let Some((hex, cost)) = queue.pop_front() {
+            if came[&hex].1 < cost {
+                continue;
+            }
+            if !self.tiles.contains_key(&hex) {
+                let mut at = came[&hex].0;
+                let mut opened = false;
+                while at != Hex::ORIGIN {
+                    if let Some(tile) = self.tiles.get_mut(&at).filter(|t| !t.terrain.passable()) {
+                        (tile.terrain, tile.growth) = (Terrain::Dirt, 0);
+                        opened = true;
+                    }
+                    at = came[&at].0;
+                }
+                if opened {
+                    self.log("Край закрыло наглухо, но нашёлся проход".into());
+                }
+                return;
+            }
+            for next in hex.neighbors() {
+                if self.table() == Some(next) {
+                    continue;
+                }
+                let wall = self.tiles.get(&next).is_some_and(|t| !t.terrain.passable());
+                let next_cost = cost + wall as u32;
+                if came.get(&next).is_none_or(|c| next_cost < c.1) {
+                    came.insert(next, (hex, next_cost));
+                    if wall { queue.push_back((next, next_cost)) } else { queue.push_front((next, next_cost)) }
+                }
+            }
+        }
     }
 
     /// Куда можно дойти от костра по свету, не удаляясь от него дальше `limit`.
@@ -89,10 +125,7 @@ impl World {
         while let Some(hex) = queue.pop_front() {
             let d = dist[&hex] + 1;
             for next in hex.neighbors() {
-                if self.tiles.contains_key(&next)
-                    && self.walkable(next, bold)
-                    && !dist.contains_key(&next)
-                {
+                if self.tiles.contains_key(&next) && self.walkable(next, bold) && !dist.contains_key(&next) {
                     dist.insert(next, d);
                     queue.push_back(next);
                 }

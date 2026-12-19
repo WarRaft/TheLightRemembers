@@ -9,8 +9,9 @@ use std::collections::VecDeque;
 
 use crate::settler::{CARRY_LIMIT, Side, Trait, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
+use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, POT_SIZE, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Phase, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Piece, Settler, Slots, Terrain, Tide, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -33,6 +34,19 @@ impl World {
             self.settlers[i].options = vec![(goal, 10.0)];
             return;
         }
+        // Сорвавшемуся не до дел, но во тьме выживать всё равно нужно.
+        if let Some((kind, _)) = self.settlers[i].outburst
+            && self.is_safe(self.settlers[i].pos)
+        {
+            let goal = Goal::Break(kind);
+            if self.settlers[i].goal != goal
+                && let Some(plan) = self.plan(&self.settlers[i], goal)
+            {
+                self.start(i, goal, plan);
+            }
+            self.settlers[i].options = vec![(goal, 10.0)];
+            return;
+        }
         let mut options = self.weigh(i);
         let current = self.settlers[i].goal;
         let now = self.tick;
@@ -40,7 +54,7 @@ impl World {
         given_up.retain(|g| g.1 > now);
         // Бежать и отдыхать можно всегда, от остального иногда отступаются.
         options.retain(|(goal, _)| {
-            matches!(goal, Goal::Idle | Goal::Flee | Goal::Rouse(_)) || given_up.iter().all(|g| g.0 != *goal)
+            matches!(goal, Goal::Idle | Goal::Flee | Goal::Rouse(_)) || given_up.iter().all(|g| !g.0.same_kind(*goal))
         });
         for (goal, score) in &mut options {
             if goal.same_kind(current) {
@@ -97,6 +111,9 @@ impl World {
                 let what = if item == Item::Wood { "за дровами" } else { "за едой" };
                 self.stats.trips += 1;
                 self.log(format!("{name}: во тьму {what}"));
+                if self.sea.tide != Tide::Calm {
+                    self.deed(i, Deed::Reckless, None);
+                }
             }
             Goal::Sleep if self.on_watch(self.settlers[i].id) => {
                 self.log(format!("{name}: сон на посту"));
@@ -143,11 +160,7 @@ impl World {
         // Хватит ли факела на дорогу домой, с запасом на обходы.
         let way_home = s.pos.distance(Hex::ORIGIN) * STEP_TICKS as u32;
         if let Some(shade) = threat {
-            let allies = self
-                .settlers
-                .iter()
-                .filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 4)
-                .count() as f32;
+            let allies = self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 4).count() as f32;
             let health = s.health / 100.0;
             options.push((Goal::Return, 1.5 * (1.5 - s.courage()) + (1.0 - health) * 2.5));
             // Победа не в радость, если факел догорит раньше, чем покажется дом.
@@ -161,8 +174,8 @@ impl World {
             options.push((Goal::Return, 5.0));
             return options;
         }
-        if !safe && self.is_night() {
-            // Ночь застала в пути: искать дальше — безумие.
+        if !safe && self.is_high() {
+            // Прилив застал в пути: искать дальше — безумие.
             options.push((Goal::Return, 1.0));
         }
         self.weigh_help(i, &mut options);
@@ -181,15 +194,18 @@ impl World {
         if safe {
             let sleeping = s.goal == Goal::Sleep;
             let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
-            // Спят по ночам, а днём — только свалившись с ног.
-            let night = self.is_night();
-            let limit = match (self.on_watch(s.id), night) {
+            // Общего часа для сна нет: у каждого свой порог, и спят кто когда.
+            let own = 0.58 + 0.16 * noise::hash01(s.face, 5, 0, 0) - if s.is(Trait::Sleepy) { 0.1 } else { 0.0 };
+            let limit = match self.on_watch(s.id) {
                 // На посту держатся до последнего, но не все одинаково.
-                (true, _) => if s.is(Trait::Sleepy) { 0.65 } else { 0.85 },
-                (false, true) => 0.25,
-                // После дозора можно прилечь и днём.
-                (false, false) if s.watched_at > 0 && self.tick - s.watched_at < 2_000 => 0.6,
-                (false, false) => 0.8,
+                true => {
+                    if s.is(Trait::Sleepy) {
+                        0.7
+                    } else {
+                        0.88
+                    }
+                }
+                false => own,
             };
             if self.on_watch(s.id) {
                 if let Some(next) = self.relief(s.id) {
@@ -200,10 +216,10 @@ impl World {
             if sleeping || fatigue > limit {
                 // Начав спать, досыпает, а не вскакивает на полпути.
                 let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
-                let pull = if night { depth.sqrt() } else { depth.powf(2.0) };
+                let pull = depth.powf(1.3);
                 options.push((Goal::Sleep, pull * sleepy));
             }
-            if self.phase() == Phase::Evening {
+            if self.tick < self.table_until {
                 options.push((Goal::Gathering, 0.42));
             }
             let warming = s.goal == Goal::Warm;
@@ -217,9 +233,13 @@ impl World {
             self.weigh_company(i, &mut options);
             self.weigh_home(i, &mut options);
             self.weigh_memory(i, &mut options);
+            self.weigh_society(i, &mut options);
+            self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
-            let ideas: Vec<usize> =
-                (0..PASTIMES.len()).filter(|&p| seat || PASTIMES[p].place != Place::Seat).collect();
+            let ideas: Vec<usize> = (0..PASTIMES.len())
+                .filter(|&p| seat || PASTIMES[p].place != Place::Seat)
+                .filter(|&p| !PASTIMES[p].loud || !self.would_disturb(s))
+                .collect();
             let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
@@ -235,7 +255,9 @@ impl World {
             let calling = o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS);
             let distance = o.pos.distance(s.pos);
             if o.id != s.id && calling && !self.is_safe(o.pos) && (2..=HEARING).contains(&distance) {
-                let care = 1.0 + self.bond(s.id, o.id) / 100.0;
+                // Во тьму идут за тем, кому верят, даже если не любят.
+                let regard = self.regard(s.id, o.id);
+                let care = 1.0 + (regard.liking + 2.0 * regard.trust) / 300.0;
                 let kind = if s.is(Trait::Kind) { 1.4 } else { 1.0 };
                 options.push((Goal::Help(o.id), 1.1 * s.courage() * care * kind));
             }
@@ -253,10 +275,7 @@ impl World {
             let others = self
                 .settlers
                 .iter()
-                .filter(|o| {
-                    o.id != s.id
-                        && matches!(o.goal, Goal::Gather(k, _) | Goal::Explore(k, _) if k == item)
-                })
+                .filter(|o| o.id != s.id && matches!(o.goal, Goal::Gather(k, _) | Goal::Explore(k, _) if k == item))
                 .count() as f32;
             let mut need = self.need(item) / (1.0 + 0.4 * others);
             if item == Item::Berries && self.meals() == 0 {
@@ -284,11 +303,18 @@ impl World {
 
             let fit = s.health > 60.0 && s.chill < 40.0;
             let rested = fit && s.hunger < 60.0 && s.fatigue < 65.0;
-            let desperate = item == Item::Berries && self.meals() == 0 && s.fatigue < 90.0;
+            let cold = item == Item::Wood && self.stock(Item::Wood) == 0 && self.lamps[0].fuel < 18.0;
+            let desperate = (cold || (item == Item::Berries && self.meals() == 0)) && s.fatigue < 90.0;
             let torch = s.torch > 0 || self.lamps[0].fuel > TORCH_MIN_FUEL;
-            // В ночь выходят, только когда иначе не дожить до утра.
+            // В прилив выходят, только когда иначе не дожить до отлива.
+            // А приметам верят не все: они ведь врут.
+            let heed = match self.sea.tide {
+                Tide::Calm => true,
+                Tide::Omen => s.cares(Value::Daring) > s.cares(Value::Safety),
+                Tide::High => false,
+            };
             let dire = desperate || (item == Item::Wood && self.stock(Item::Wood) == 0);
-            let can_leave = torch && (!safe || ((rested || desperate) && (!self.is_night() || dire)));
+            let can_leave = torch && (!safe || ((rested || desperate) && (heed || dire)));
             if vital && can_leave && s.carry.is_none() && need > 0.15 {
                 // Если рядом есть что собирать, тьма подождёт.
                 let patience = if nearest.is_some() { 0.45 } else { 0.9 };
@@ -309,7 +335,7 @@ impl World {
         if s.carry.is_some_and(|c| c.0 != Item::Wood) || wood == 0 {
             return;
         }
-        // Ночью дорогу к дальнему фонарю может отрезать тьмой.
+        // В прилив дорогу к дальнему фонарю может отрезать тьмой.
         let mut known = None;
         let mut near = |hex: Hex| {
             let dist = known.get_or_insert_with(|| self.reachable(s.pos, s.torch > 0));
@@ -357,7 +383,9 @@ impl World {
             options.push((s.goal, 0.6));
             return;
         }
-        let Some(piece) = self.lacks_at_home(s.id) else { return };
+        let Some(piece) = self.lacks_at_home(s.id) else {
+            return;
+        };
         // Стол один на всех, и делает его кто-то один.
         let shared = |o: &Settler| matches!(o.goal, Goal::Furnish(Piece::Table, _));
         if piece == Piece::Table && self.settlers.iter().any(shared) {
@@ -394,6 +422,8 @@ impl World {
                 && !o.asleep()
                 && o.spell.is_none()
                 && o.listening.is_none()
+                && o.outburst.is_none()
+                && !self.avoids(s, o.id)
                 && !matches!(o.goal, Goal::Talk(..))
                 && o.pos.distance(s.pos) <= 14
         };
@@ -406,14 +436,13 @@ impl World {
         let Some(o) = friend else { return };
 
         let bond = self.bond(s.id, o.id);
-        let temper = 0.35 * (1.0 - s.mood() / 100.0) + if s.is(Trait::Grumpy) { 0.2 } else { 0.0 };
-        let cross = noise::hash01(self.seed ^ 43, s.id as i64, self.hour(), 0) < temper;
         let sad = o.mood() < 40.0;
+        let quiet = !self.would_disturb(s);
         let seated = self.sitting(s) && self.sitting(o);
         let fitting: Vec<usize> = (0..TALKS.len())
             .filter(|&t| {
                 let talk = &TALKS[t];
-                talk.cross == cross
+                (!talk.loud || quiet)
                     && (!talk.for_sad || sad)
                     && (!talk.seated || seated)
                     && (talk.bond.0..=talk.bond.1).contains(&bond)
@@ -427,10 +456,18 @@ impl World {
         let longing = (s.loneliness / 100.0).powf(1.3) * 0.75;
         let eager = if s.is(Trait::Chatty) { 1.5 } else { 1.0 };
         let pity = if comfort.is_some() { 0.3 } else { 0.0 };
-        // Вечером за столом разговор завязывается сам.
-        let evening = self.phase() == Phase::Evening && seated;
-        let table_talk = if evening { 0.3 * (s.loneliness / 50.0).min(1.0) } else { 0.0 };
+        // За общим столом разговор завязывается сам.
+        let gathered = self.tick < self.table_until && seated;
+        let table_talk = if gathered { 0.3 * (s.loneliness / 50.0).min(1.0) } else { 0.0 };
         options.push((Goal::Talk(talk as u8, o.id), longing * eager + pity + table_talk));
+    }
+
+    /// Станет ли человек шуметь: кто ценит покой, бережёт чужой сон, а кто обещал — держит слово.
+    fn would_disturb(&self, s: &Settler) -> bool {
+        self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6).any(|o| {
+            let deed = if o.asleep() { Deed::Noise } else { Deed::Song };
+            s.promises.contains(&(o.id, deed)) || (o.asleep() && s.cares(Value::Quiet) > 0.9)
+        })
     }
 
     /// Прихоть: случайна, но держится какое-то время.
@@ -453,9 +490,7 @@ impl World {
         let lack = |have: u32, want: f32| (1.0 - have as f32 / want).max(0.0);
         // Материал нужен, только если кому-то есть что из него сшить.
         let bare = |item: Item| {
-            let lacks = |s: &Settler| {
-                Wear::ALL.iter().any(|w| w.cost().0 == item && s.wears(*w).is_none())
-            };
+            let lacks = |s: &Settler| Wear::ALL.iter().any(|w| w.cost().0 == item && s.wears(*w).is_none());
             self.settlers.iter().any(lacks)
         };
         let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));

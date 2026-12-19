@@ -2,7 +2,8 @@
 
 use std::collections::VecDeque;
 
-use crate::{Action, Hex, Piece, Slots, Spell, noise};
+use crate::society::{Deed, Grudge};
+use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
@@ -172,7 +173,7 @@ pub enum Goal {
     Talk(u8, u32),
     /// Занятие из `social::PASTIMES`.
     Pastime(u8),
-    /// Провести вечер со всеми за столом или у огня.
+    /// Посидеть со всеми за столом или у огня, раз позвали.
     Gathering,
     /// Вернуться к костру и сложить ношу.
     Return,
@@ -186,7 +187,7 @@ pub enum Goal {
     Fight(u32),
     Help(u32),
     Shout,
-    /// Обойти ночью кромку света.
+    /// Обойти кромку света, пока тьма давит.
     Watch(Hex),
     /// Отогнать стуком тень от фонаря; место, откуда слышно.
     Drive(Hex),
@@ -200,6 +201,16 @@ pub enum Goal {
     Bury(u32, Hex),
     /// Прийти к столбику и вспомнить.
     Mourn(u32),
+    /// Высказать обиду в лицо.
+    Quarrel(u32),
+    /// Попросить прощения.
+    Amend(u32),
+    /// Уговорить первого выслушать второго.
+    Mediate(u32, u32),
+    Comfort(u32),
+    /// Отнести еду тому, кто совсем плох.
+    Feed(u32),
+    Break(Outburst),
     /// Факела нет, вокруг тьма.
     Flee,
 }
@@ -272,7 +283,7 @@ impl Goal {
             Goal::Fight(_) => "прогнать тень",
             Goal::Help(_) => "прийти на помощь",
             Goal::Shout => "позвать на помощь",
-            Goal::Watch(_) => "стеречь ночь",
+            Goal::Watch(_) => "стеречь кромку",
             Goal::Drive(_) => "отогнать тень от света",
             Goal::Rouse(_) => "не отдать тьме",
             Goal::Relieve(_) => "сдать дозор",
@@ -280,6 +291,12 @@ impl Goal {
             Goal::Stray(Spell::Voice(_)) => "идти на голос",
             Goal::Bury(..) => "проводить в память",
             Goal::Mourn(_) => "вспомнить",
+            Goal::Quarrel(_) => "высказать обиду",
+            Goal::Amend(_) => "помириться",
+            Goal::Mediate(..) => "помирить других",
+            Goal::Comfort(_) => "побыть рядом",
+            Goal::Feed(_) => "накормить",
+            Goal::Break(kind) => kind.label(),
             Goal::Flee => "бежать к свету",
         }
     }
@@ -328,8 +345,16 @@ pub struct Settler {
     pub called_at: Option<u64>,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
-    /// Тик, в который человек вышел к этому костру.
-    pub(crate) since: u64,
+    /// Сколько снов увидено у этого костра.
+    pub sleeps: u32,
+    /// Накопленное напряжение: на сотне человек не выдерживает.
+    pub strain: f32,
+    /// Срыв и тик, в который он кончится.
+    pub outburst: Option<(Outburst, u64)>,
+    pub grudges: Vec<Grudge>,
+    /// Чего и ради кого обещано больше не делать.
+    pub(crate) promises: Vec<(u32, Deed)>,
+    pub(crate) comforted_at: Option<u64>,
     /// Когда в последний раз был у столбика с именем.
     pub(crate) visited_at: Option<u64>,
     /// Когда в последний раз заступал в дозор.
@@ -379,7 +404,12 @@ impl Settler {
             listening: None,
             called_at: None,
             spell: None,
-            since: 0,
+            sleeps: 0,
+            strain: 10.0 + 10.0 * roll(4),
+            outburst: None,
+            grudges: Vec::new(),
+            promises: Vec::new(),
+            comforted_at: None,
             visited_at: None,
             watched_at: 0,
             options: Vec::new(),
@@ -453,6 +483,24 @@ impl Settler {
 }
 
 const NAMES: [&str; 20] = [
-    "Мира", "Тихон", "Веста", "Лука", "Ярина", "Остап", "Злата", "Марк", "Дара", "Прохор", "Ника",
-    "Гордей", "Лада", "Савва", "Ива", "Демьян", "Рада", "Фома", "Ася", "Клим",
+    "Мира",
+    "Тихон",
+    "Веста",
+    "Лука",
+    "Ярина",
+    "Остап",
+    "Злата",
+    "Марк",
+    "Дара",
+    "Прохор",
+    "Ника",
+    "Гордей",
+    "Лада",
+    "Савва",
+    "Ива",
+    "Демьян",
+    "Рада",
+    "Фома",
+    "Ася",
+    "Клим",
 ];

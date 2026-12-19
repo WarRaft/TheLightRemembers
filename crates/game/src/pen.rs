@@ -40,9 +40,8 @@ impl Pen {
     }
 
     pub fn oval(&self, p: Vec2, size: Vec2, c: Color) {
-        let points: Vec<Vec2> = (0..18)
-            .map(|k| p + Vec2::from_angle(k as f32 / 18.0 * std::f32::consts::TAU) * size)
-            .collect();
+        let points: Vec<Vec2> =
+            (0..18).map(|k| p + Vec2::from_angle(k as f32 / 18.0 * std::f32::consts::TAU) * size).collect();
         self.shape(&points, c);
     }
 }

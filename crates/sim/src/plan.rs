@@ -8,12 +8,12 @@
 
 use std::collections::VecDeque;
 
+use crate::house::BED_FIBER;
 use crate::memory::POST_WOOD;
 use crate::settler::{CARRY_LIMIT, TORCH_TICKS, Wear};
-use crate::house::BED_FIBER;
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE};
-use crate::{Goal, Hex, Item, Piece, Settler, Slots, Spell, World};
+use crate::{Goal, Hex, Item, Outburst, Piece, Settler, Slots, Spell, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Into {
@@ -32,7 +32,10 @@ pub enum Who {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Подойти не дальше `reach` гексов.
-    Go { to: Hex, reach: u32 },
+    Go {
+        to: Hex,
+        reach: u32,
+    },
     Approach(Who),
     Take(Item, u32),
     Put(Item, u32, Into),
@@ -55,7 +58,7 @@ pub enum Action {
     WarmUp,
     Talk(u8, u32),
     Pastime(u8),
-    /// Сидеть до конца вечера: заняты только ноги, есть и болтать не мешает.
+    /// Сидеть со всеми, пока не разойдутся: заняты только ноги, есть и болтать не мешает.
     Linger,
     Strike(u32),
     Shout,
@@ -67,6 +70,15 @@ pub enum Action {
     /// Вырезать имя погибшего на столбике.
     Carve(u32, Hex),
     Remember(u32),
+    /// Высказать обиду.
+    Confront(u32),
+    Apologize(u32),
+    /// Уговорить первого выслушать второго.
+    Persuade(u32, u32),
+    Comfort(u32),
+    /// Отдать еду из рук в руки.
+    Give(u32),
+    Break(Outburst),
     /// Идти под чарами.
     Stray(Spell, Hex),
 }
@@ -163,12 +175,25 @@ impl Action {
     fn needs(self) -> Vec<Fact> {
         const BY_FIRE: Fact = Fact::Near(Hex::ORIGIN, 1);
         match self {
-            Action::Go { .. } | Action::Approach(_) | Action::Shout | Action::Linger | Action::Peer | Action::Stray(..) => {
+            Action::Go { .. }
+            | Action::Approach(_)
+            | Action::Shout
+            | Action::Linger
+            | Action::Peer
+            | Action::Stray(..) => {
                 vec![]
             }
             Action::Knock | Action::Remember(_) => vec![Fact::HandsFree],
             Action::Carve(_, hex) => vec![Fact::Holding(Item::Wood, POST_WOOD), Fact::Near(hex, 1)],
-            Action::Rouse(id) => vec![Fact::Beside(Who::Person(id))],
+            Action::Rouse(id)
+            | Action::Confront(id)
+            | Action::Apologize(id)
+            | Action::Persuade(id, _)
+            | Action::Comfort(id) => {
+                vec![Fact::Beside(Who::Person(id))]
+            }
+            Action::Give(id) => vec![Fact::Beside(Who::Person(id))],
+            Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
                 let place = if let Into::Lamp(hex) = into { hex } else { Hex::ORIGIN };
@@ -185,7 +210,9 @@ impl Action {
             Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
-            Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => vec![Fact::Near(Hex::ORIGIN, 2)],
+            Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
+                vec![Fact::Near(Hex::ORIGIN, 2)]
+            }
             Action::Pastime(_) => vec![],
             Action::Eat(item) => vec![Fact::Holding(item, 1)],
             Action::Sleep => vec![Fact::Near(Hex::ORIGIN, 4)],
@@ -208,9 +235,7 @@ impl Action {
             Action::Go { .. } | Action::Approach(_) | Action::Linger => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) => Slots::LEGS.and(Slots::HEAD),
-            Action::Take(..) | Action::Put(..) | Action::LightTorch | Action::DouseTorch => {
-                Slots::HANDS
-            }
+            Action::Take(..) | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Chop(_)
             | Action::Pick(_)
@@ -230,6 +255,8 @@ impl Action {
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
             Action::Peer => Slots::LEGS.and(Slots::HEAD),
+            Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
+            Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
@@ -267,7 +294,7 @@ impl Action {
             Action::WarmUp => "греть",
             Action::Talk(t, _) => TALKS[t as usize].verb,
             Action::Pastime(p) => PASTIMES[p as usize].verb,
-            Action::Linger => "коротать",
+            Action::Linger => "сидеть",
             Action::Strike(_) => "бить",
             Action::Shout => "кричать",
             Action::Peer => "вглядываться",
@@ -275,6 +302,14 @@ impl Action {
             Action::Rouse(_) => "будить",
             Action::Carve(..) => "вырезать",
             Action::Remember(_) => "вспоминать",
+            Action::Confront(_) => "высказать",
+            Action::Apologize(_) => "просить",
+            Action::Persuade(..) => "уговаривать",
+            Action::Comfort(_) => "обнять",
+            Action::Give(_) => "отдать",
+            Action::Break(Outburst::Cry) => "плакать",
+            Action::Break(Outburst::Rage) => "кричать",
+            Action::Break(_) => "молчать",
             Action::Stray(..) => "брести",
         }
     }
@@ -315,12 +350,19 @@ impl Action {
             Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
-            Action::Linger => "вечер".into(),
+            Action::Linger => "со всеми".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
             Action::Peer => "во тьму".into(),
+            Action::Confront(id) => format!("обиду: {}", name(id)),
+            Action::Apologize(_) => "прощения".into(),
+            Action::Persuade(id, _) | Action::Comfort(id) => name(id),
+            Action::Give(_) => "еду".into(),
+            Action::Break(Outburst::Cry) => "навзрыд".into(),
+            Action::Break(Outburst::Rage) => "на всех".into(),
+            Action::Break(_) => "в одиночку".into(),
             Action::Knock => "в колотушку".into(),
             Action::Stray(Spell::Dream, _) => "за сном".into(),
             Action::Stray(Spell::Voice(_), _) => "на голос".into(),
@@ -399,7 +441,9 @@ impl World {
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]
             }
-            Goal::Drive(post) => vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Knock)],
+            Goal::Drive(post) => {
+                vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Knock)]
+            }
             // За ушедшим во тьму — только с огнём.
             Goal::Rouse(id) if !self.is_safe(self.person(id)?.pos) => {
                 vec![Fact::TorchLit, Fact::Done(Action::Rouse(id))]
@@ -411,6 +455,17 @@ impl World {
                 let place = self.place_by(s, grave).map_or(Fact::Near(grave, 2), |h| Fact::Near(h, 0));
                 // С ношей к столбику не приходят.
                 vec![Fact::HandsFree, place, Fact::Done(Action::Remember(id))]
+            }
+            Goal::Quarrel(id) => vec![Fact::Done(Action::Confront(id))],
+            Goal::Amend(id) => vec![Fact::Done(Action::Apologize(id))],
+            Goal::Mediate(id, other) => vec![Fact::Done(Action::Persuade(id, other))],
+            Goal::Comfort(id) => vec![Fact::Done(Action::Comfort(id))],
+            Goal::Feed(id) => {
+                vec![Fact::Holding(self.food_for(s)?, 1), Fact::Done(Action::Give(id))]
+            }
+            Goal::Break(kind) => {
+                let alone = (kind == Outburst::Leave).then(|| self.lonely_spot(s)).flatten();
+                alone.map(|h| Fact::Near(h, 0)).into_iter().chain([Fact::Done(Action::Break(kind))]).collect()
             }
             Goal::Stray(_) => {
                 let (spell, to) = s.spell?;
@@ -488,11 +543,16 @@ impl World {
         const ISLAND_PENALTY: u32 = 12;
         let home = self.around_fire(u32::MAX);
         // Освещённая скала — тоже свет, но на неё не взобраться.
-        let open = |h: &&Hex| {
-            self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && self.table() != Some(**h)
-        };
+        let open = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && self.table() != Some(**h);
         let cost = |h: &Hex| h.distance(from) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
         self.safe.iter().filter(open).min_by_key(|h| (cost(h), h.q, h.r)).copied()
+    }
+
+    /// Светлое место подальше от остальных.
+    fn lonely_spot(&self, s: &Settler) -> Option<Hex> {
+        let gap = |h: Hex| self.settlers.iter().filter(|o| o.id != s.id).map(|o| o.pos.distance(h)).min().unwrap_or(0);
+        let near = self.reachable(s.pos, false).into_keys();
+        near.filter(|&h| h.distance(Hex::ORIGIN) <= 6).max_by_key(|&h| (gap(h), h.q, h.r))
     }
 
     pub(crate) fn whereabouts(&self, who: Who) -> Option<Hex> {

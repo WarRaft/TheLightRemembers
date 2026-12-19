@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Settler, Slots, Spell, Wear};
+use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Wear, strain};
 
 use crate::pen::Pen;
 use crate::view::Look;
@@ -91,11 +91,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     let hop = (motion.stride * 4.2).cos().abs() * 0.04 * motion.pace;
     let dancing = matches!(s.doing(Slots::LEGS), Some(Action::Pastime(_) | Action::Talk(..)))
         && s.doing(Slots::LEGS).is_some_and(|a| matches!(a.verb(), "плясать" | "танцевать с"));
-    let (hop, sway) = if dancing {
-        ((t * 8.0).sin().abs() * 0.12, (t * 4.0).sin() * 0.06)
-    } else {
-        (hop, 0.0)
-    };
+    let (hop, sway) = if dancing { ((t * 8.0).sin().abs() * 0.12, (t * 4.0).sin() * 0.06) } else { (hop, 0.0) };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let seated = motion.rest == Rest::Bench;
     let drop = if seated { SIT } else { 0.0 };
@@ -183,7 +179,10 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     held(&pen, s, look, hands.1, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
-    let (neck, bow) = if grieving { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
+    let bowed = grieving
+        || s.strain > strain::TROUBLED
+        || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
+    let (neck, bow) = if bowed { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
     draw_head(Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen }, s, look, t);
 }
 
@@ -222,12 +221,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         }
         let frown = if mood < 40.0 { 0.022 } else { -0.006 };
         let inner = if x < 0.05 { 1.0 } else { -1.0 };
-        pen.limb(
-            eye + vec2(-0.035 * inner, 0.068),
-            eye + vec2(0.035 * inner, 0.068 - frown),
-            0.018,
-            darker(hair, 0.8),
-        );
+        pen.limb(eye + vec2(-0.035 * inner, 0.068), eye + vec2(0.035 * inner, 0.068 - frown), 0.018, darker(hair, 0.8));
     }
     pen.limb(vec2(0.075, -0.025), vec2(0.095, -0.05), 0.018, darker(skin, 0.78));
     pen.dot(vec2(0.145, -0.07), 0.035, look.paint(Color::new(0.93, 0.55, 0.46, 1.0)).with_alpha(0.35));
@@ -236,7 +230,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
         || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
     let mouth = vec2(0.06, -0.115);
-    if s.speech.is_some_and(|l| l.0 == "А-а-а!" || l.0 == "Помогите!") {
+    if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
         pen.oval(mouth, vec2(0.045, 0.055), ink);
     } else if talking || chewing {
         let open = (t * 11.0).sin().abs() * 0.03;
@@ -330,9 +324,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let (sin, cos) = (t * 4.0).sin_cos();
             (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
         }
-        Some(Action::Craft(..)) if working => {
-            (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin()))
-        }
+        Some(Action::Craft(..)) if working => (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin())),
         Some(Action::Stuff(_)) if working => {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
@@ -356,31 +348,46 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let rub = (t * 10.0).sin() * 0.03;
             (vec2(0.30, 0.72 + rub), vec2(0.36, 0.76 - rub))
         }
-        Some(action @ (Action::Talk(..) | Action::Pastime(_))) if working => match action.verb() {
-            "обнимать" => (vec2(0.40, 0.80), vec2(0.45, 0.92)),
-            "танцевать с" | "плясать" => {
-                let wave = (t * 8.0).sin() * 0.15;
-                (vec2(-0.40, 1.15 + wave), vec2(0.40, 1.15 - wave))
+        // Лицо в ладонях.
+        Some(Action::Break(Outburst::Cry)) if working => {
+            let sob = (t * 7.0).sin() * 0.02;
+            (vec2(0.10, 1.12 + sob), vec2(0.17, 1.13 + sob))
+        }
+        Some(Action::Break(Outburst::Rage)) if working => {
+            let shake = (t * 13.0).sin() * 0.07;
+            (vec2(-0.38, 1.12 + shake), vec2(0.38, 1.12 - shake))
+        }
+        Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),
+        Some(Action::Apologize(_)) if working => (vec2(0.06, 0.66), vec2(0.12, 0.64)),
+        Some(action @ (Action::Talk(..) | Action::Pastime(_) | Action::Confront(_) | Action::Persuade(..)))
+            if working =>
+        {
+            match action.verb() {
+                "обнимать" => (vec2(0.40, 0.80), vec2(0.45, 0.92)),
+                "танцевать с" | "плясать" => {
+                    let wave = (t * 8.0).sin() * 0.15;
+                    (vec2(-0.40, 1.15 + wave), vec2(0.40, 1.15 - wave))
+                }
+                "высказать" => {
+                    let shake = (t * 12.0).sin() * 0.08;
+                    (vec2(-0.28, 0.62), vec2(0.42, 1.02 + shake))
+                }
+                "пить" | "чокаться с" => {
+                    let sip = (t * 1.6).sin().max(0.0);
+                    (vec2(0.12, 0.62), vec2(0.36 - 0.18 * sip, 0.72 + 0.36 * sip))
+                }
+                "строить" | "чертить" | "играть в камешки с" => {
+                    let shift = (t * 3.0).sin() * 0.07;
+                    (vec2(0.30, 0.66), vec2(0.42 + shift, 0.68))
+                }
+                "вырезать" => (vec2(0.14, 0.68), vec2(0.24 + (t * 7.0).sin() * 0.05, 0.74)),
+                "смотреть на" => (vec2(-0.10, 0.56), vec2(0.12, 0.56)),
+                _ => {
+                    let wave = (t * 4.0).sin() * 0.10;
+                    (vec2(-0.30, 0.74 - wave), vec2(0.36, 0.86 + wave))
+                }
             }
-            "ссориться" => {
-                let shake = (t * 12.0).sin() * 0.08;
-                (vec2(-0.28, 0.62), vec2(0.42, 1.02 + shake))
-            }
-            "пить" | "чокаться с" => {
-                let sip = (t * 1.6).sin().max(0.0);
-                (vec2(0.12, 0.62), vec2(0.36 - 0.18 * sip, 0.72 + 0.36 * sip))
-            }
-            "строить" | "чертить" | "играть в камешки с" => {
-                let shift = (t * 3.0).sin() * 0.07;
-                (vec2(0.30, 0.66), vec2(0.42 + shift, 0.68))
-            }
-            "вырезать" => (vec2(0.14, 0.68), vec2(0.24 + (t * 7.0).sin() * 0.05, 0.74)),
-            "смотреть на" => (vec2(-0.10, 0.56), vec2(0.12, 0.56)),
-            _ => {
-                let wave = (t * 4.0).sin() * 0.10;
-                (vec2(-0.30, 0.74 - wave), vec2(0.36, 0.86 + wave))
-            }
-        },
+        }
         // Ладонь козырьком.
         _ if working && s.doing(Slots::HEAD) == Some(Action::Peer) => (idle.0, vec2(0.20, 1.34)),
         _ if s.carry.is_some() => (vec2(0.10, 0.68), vec2(0.26, 0.66)),
@@ -390,11 +397,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ => idle,
     };
     // Факел держат на отлёте, даже если вторая рука занята.
-    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) {
-        (pose.0, vec2(0.36, 0.92))
-    } else {
-        pose
-    }
+    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) { (pose.0, vec2(0.36, 0.92)) } else { pose }
 }
 
 /// Ноша в охапке у груди; ближняя рука ложится поверх.
