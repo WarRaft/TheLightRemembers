@@ -181,7 +181,10 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17, 0.93), hands.1, darker(shirt, 0.92), skin);
     held(&pen, s, look, hands.1, t);
-    draw_head(Pen { at: pen.to_screen(vec2(0.02, 1.24 + breath)), ..pen }, s, look, t);
+    // Вспоминая, склоняют голову.
+    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
+    let (neck, bow) = if grieving { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
+    draw_head(Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen }, s, look, t);
 }
 
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
@@ -206,10 +209,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     // Глаза смотрят туда же, куда и лицо.
     let blink = (t * 0.9).fract() > 0.96;
     let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
+    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
     let dreaming = matches!(s.spell, Some((Spell::Dream, _)));
     for x in [-0.015, 0.125] {
         let eye = vec2(x, 0.015);
-        if blink || s.asleep() || dreaming {
+        if blink || s.asleep() || dreaming || grieving {
             pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, ink);
         } else {
             pen.oval(eye, vec2(0.033, 0.042) * wide, look.paint(Color::new(0.97, 0.96, 0.93, 1.0)));
@@ -346,6 +350,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         Some(Action::Stray(Spell::Voice(_), _)) => (idle.0, vec2(0.48, 0.98 + (t * 2.5).sin() * 0.05)),
         Some(Action::Knock) if working => (vec2(0.24, 0.80), vec2(0.40, 0.86 + (t * 16.0).sin() * 0.10)),
         Some(Action::Rouse(_)) if working => (vec2(0.38, 0.84), vec2(0.46 + (t * 14.0).sin() * 0.04, 0.90)),
+        Some(Action::Carve(..)) if working => (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05)),
+        Some(Action::Remember(_)) if working => (vec2(0.02, 0.60), vec2(0.08, 0.58)),
         Some(Action::WarmUp) if working => {
             let rub = (t * 10.0).sin() * 0.03;
             (vec2(0.30, 0.72 + rub), vec2(0.36, 0.76 - rub))
@@ -457,6 +463,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
             pen.limb(hand, hand + vec2(-0.08, 0.10), 0.04, wood);
             pen.dot(hand + vec2(-0.08, 0.10), 0.055, wood);
         }
+        Some(Action::Carve(..)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, steel),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..)) => {
             // Молоток.

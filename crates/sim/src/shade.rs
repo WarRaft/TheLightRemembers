@@ -244,6 +244,7 @@ impl World {
                 tile.pelts += 2;
             }
             self.stats.kills += 1;
+            self.recover();
             let until = self.tick + 2_000;
             self.settlers[i].feel(("победа над тенью", 14.0), until);
             let line = format!("{}: тень рассеяна", self.settlers[i].name);

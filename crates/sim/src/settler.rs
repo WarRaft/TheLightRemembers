@@ -101,6 +101,8 @@ pub struct Garment {
     pub dye: u8,
     /// 1 — новая вещь, 0 — рассыпалась.
     pub state: f32,
+    /// Чьё имя хранит вещь погибшего. Такую берегут, и она не ветшает.
+    pub memory: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +196,10 @@ pub enum Goal {
     Relieve(u32),
     /// Не своя воля: сон или голос ведёт прочь от света.
     Stray(Spell),
+    /// Поставить столбик с именем погибшего.
+    Bury(u32, Hex),
+    /// Прийти к столбику и вспомнить.
+    Mourn(u32),
     /// Факела нет, вокруг тьма.
     Flee,
 }
@@ -202,7 +208,7 @@ impl Goal {
     /// Место, которое незачем занимать двоим.
     pub fn target(self) -> Option<Hex> {
         match self {
-            Goal::Gather(_, h) | Goal::Refuel(h) | Goal::Build(h) | Goal::Furnish(_, h) => Some(h),
+            Goal::Gather(_, h) | Goal::Refuel(h) | Goal::Build(h) | Goal::Furnish(_, h) | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
     }
@@ -213,6 +219,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
+            (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
@@ -271,6 +278,8 @@ impl Goal {
             Goal::Relieve(_) => "сдать дозор",
             Goal::Stray(Spell::Dream) => "дойти до солнца",
             Goal::Stray(Spell::Voice(_)) => "идти на голос",
+            Goal::Bury(..) => "проводить в память",
+            Goal::Mourn(_) => "вспомнить",
             Goal::Flee => "бежать к свету",
         }
     }
@@ -319,6 +328,10 @@ pub struct Settler {
     pub called_at: Option<u64>,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
+    /// Тик, в который человек вышел к этому костру.
+    pub(crate) since: u64,
+    /// Когда в последний раз был у столбика с именем.
+    pub(crate) visited_at: Option<u64>,
     /// Когда в последний раз заступал в дозор.
     pub(crate) watched_at: u64,
     /// Последнее взвешивание целей, от лучшей к худшей.
@@ -337,6 +350,7 @@ impl Settler {
             kind,
             dye: (noise::hash(seed ^ 29, id as i64, salt, 0) % 251) as u8,
             state: 0.5 + 0.4 * roll(salt + 10),
+            memory: None,
         };
         let extra = [Wear::Scarf, Wear::Boots, Wear::Hat][(face / 64 % 3) as usize];
         Self {
@@ -365,6 +379,8 @@ impl Settler {
             listening: None,
             called_at: None,
             spell: None,
+            since: 0,
+            visited_at: None,
             watched_at: 0,
             options: Vec::new(),
             path: Vec::new(),

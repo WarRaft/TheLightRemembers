@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 
+use crate::memory::POST_WOOD;
 use crate::settler::{CARRY_LIMIT, TORCH_TICKS, Wear};
 use crate::house::BED_FIBER;
 use crate::social::{PASTIMES, Place, TALKS};
@@ -63,6 +64,9 @@ pub enum Action {
     /// Стучать в колотушку.
     Knock,
     Rouse(u32),
+    /// Вырезать имя погибшего на столбике.
+    Carve(u32, Hex),
+    Remember(u32),
     /// Идти под чарами.
     Stray(Spell, Hex),
 }
@@ -135,6 +139,7 @@ impl Sketch {
                 self.spend(piece.wood());
             }
             Action::Stuff(_) => self.spend(BED_FIBER),
+            Action::Carve(..) => self.spend(POST_WOOD),
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
@@ -161,7 +166,8 @@ impl Action {
             Action::Go { .. } | Action::Approach(_) | Action::Shout | Action::Linger | Action::Peer | Action::Stray(..) => {
                 vec![]
             }
-            Action::Knock => vec![Fact::HandsFree],
+            Action::Knock | Action::Remember(_) => vec![Fact::HandsFree],
+            Action::Carve(_, hex) => vec![Fact::Holding(Item::Wood, POST_WOOD), Fact::Near(hex, 1)],
             Action::Rouse(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
@@ -214,6 +220,7 @@ impl Action {
             | Action::Build(_)
             | Action::Craft(..)
             | Action::Stuff(_)
+            | Action::Carve(..)
             | Action::Sew(_)
             | Action::PutOn(_)
             | Action::WarmUp
@@ -223,6 +230,7 @@ impl Action {
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
             Action::Peer => Slots::LEGS.and(Slots::HEAD),
+            Action::Remember(_) => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
@@ -265,6 +273,8 @@ impl Action {
             Action::Peer => "вглядываться",
             Action::Knock => "стучать",
             Action::Rouse(_) => "будить",
+            Action::Carve(..) => "вырезать",
+            Action::Remember(_) => "вспоминать",
             Action::Stray(..) => "брести",
         }
     }
@@ -307,6 +317,9 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "вечер".into(),
             Action::Shout => "«помогите!»".into(),
+            Action::Carve(id, _) | Action::Remember(id) => {
+                world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
+            }
             Action::Peer => "во тьму".into(),
             Action::Knock => "в колотушку".into(),
             Action::Stray(Spell::Dream, _) => "за сном".into(),
@@ -392,6 +405,13 @@ impl World {
                 vec![Fact::TorchLit, Fact::Done(Action::Rouse(id))]
             }
             Goal::Rouse(id) | Goal::Relieve(id) => vec![Fact::Done(Action::Rouse(id))],
+            Goal::Bury(id, hex) => vec![Fact::Done(Action::Carve(id, hex))],
+            Goal::Mourn(id) => {
+                let grave = self.fallen_by_id(id)?.grave?;
+                let place = self.place_by(s, grave).map_or(Fact::Near(grave, 2), |h| Fact::Near(h, 0));
+                // С ношей к столбику не приходят.
+                vec![Fact::HandsFree, place, Fact::Done(Action::Remember(id))]
+            }
             Goal::Stray(_) => {
                 let (spell, to) = s.spell?;
                 vec![Fact::Done(Action::Stray(spell, to))]

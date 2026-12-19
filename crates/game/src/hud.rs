@@ -3,6 +3,7 @@
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
 use macroquad::prelude::*;
+use tlr_sim::day::DAY_TICKS;
 use tlr_sim::{Hex, Item, Piece, Settler, Slots, Wear, World, world};
 
 use crate::figure;
@@ -64,6 +65,7 @@ impl Hud {
 
         self.bubbles(world, view, camera);
         self.whose(world, camera);
+        self.epitaph(world, camera);
         let edge = self.stock(world);
         let mut command = self.speeds(speed, edge + 10.0);
         command = self.people(world, selected).or(command);
@@ -298,6 +300,27 @@ impl Hud {
         self.text(&line, r.x + 10.0, r.y + 18.0, 15.0, PALE);
     }
 
+    /// Под курсором столбик: кого здесь помнят.
+    fn epitaph(&self, world: &World, camera: &Camera) {
+        let mouse = Vec2::from(mouse_position());
+        let at = camera.to_plane(mouse);
+        let Some(f) = world.grave_at(Hex::from_plane(at.x, at.y)) else { return };
+        let days = format!("дней у огня: {}", f.lived / DAY_TICKS + 1);
+        let end = format!("причина: {}", f.cause);
+        let peace = match (f.mourned, f.taken) {
+            (_, true) => "вещь осталась у теней",
+            (false, _) => "поминки ещё впереди",
+            _ => "свет помнит",
+        };
+        let width = [&days, &end, peace].iter().map(|l| self.width(l, 14.0)).fold(self.width(f.name, 18.0), f32::max);
+        let r = Rect::new(mouse.x + 16.0, mouse.y + 14.0, width + 24.0, 92.0);
+        rounded(r, 8.0, PAPER);
+        self.text(f.name, r.x + 12.0, r.y + 24.0, 18.0, FLAME);
+        for (k, line) in [days.as_str(), end.as_str(), peace].into_iter().enumerate() {
+            self.text(line, r.x + 12.0, r.y + 44.0 + 19.0 * k as f32, 14.0, if k < 2 { PALE } else { DIM });
+        }
+    }
+
     fn ending(&self, world: &World) {
         let x = screen_width() / 2.0;
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
@@ -308,7 +331,9 @@ impl Hud {
             stats.talks, stats.trips, stats.kills, stats.saved
         );
         self.centered(&line, x, 162.0, 18.0, DIM);
-        self.centered("R: зажечь новый костёр", x, 192.0, 18.0, FLAME);
+        let names: Vec<&str> = world.fallen().iter().map(|f| f.name).collect();
+        self.centered(&names.join(", "), x, 190.0, 18.0, PALE);
+        self.centered("R: зажечь новый костёр", x, 220.0, 18.0, FLAME);
     }
 
     fn dossier(&mut self, world: &World, s: &Settler) {
@@ -436,6 +461,12 @@ impl Hud {
                 Some(g) => {
                     let color = figure::cloth(s, wear).unwrap_or(DIM);
                     draw_circle(x + 6.0, y - 5.0, 6.0, color);
+                    if let Some(name) = g.memory {
+                        // Такая вещь не ветшает, поэтому вместо износа — имя.
+                        self.text(&format!("{}, на память: {name}", wear.label()), x + 20.0, y, 15.0, FLAME);
+                        y += 24.0;
+                        continue;
+                    }
                     self.text(wear.label(), x + 20.0, y, 15.0, PALE);
                     let bar = Rect::new(x + 104.0, y - 10.0, width - 104.0, 9.0);
                     rounded(bar, 4.5, WHITE.with_alpha(0.10));

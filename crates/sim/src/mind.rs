@@ -216,6 +216,7 @@ impl World {
             self.weigh_dressing(i, &mut options);
             self.weigh_company(i, &mut options);
             self.weigh_home(i, &mut options);
+            self.weigh_memory(i, &mut options);
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> =
                 (0..PASTIMES.len()).filter(|&p| seat || PASTIMES[p].place != Place::Seat).collect();

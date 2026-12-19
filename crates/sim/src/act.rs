@@ -1,6 +1,7 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
 use crate::house::{BED_FIBER, Furniture};
+use crate::memory::POST_WOOD;
 use crate::plan::{Into, Who};
 use crate::settler::{CARRY_LIMIT, Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{PASTIMES, TALKS};
@@ -20,6 +21,8 @@ const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
 const PEER_TICKS: u32 = 35;
+const CARVE_TICKS: u32 = 90;
+const REMEMBER_TICKS: u32 = 110;
 const KNOCK_TICKS: u32 = 16;
 const ROUSE_TICKS: u32 = 8;
 const GIVE_UP_TICKS: u64 = 60;
@@ -236,7 +239,7 @@ impl World {
                 let left = self.settlers[i].carried(item) - n;
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 let dye = (noise::hash(self.seed ^ 53, self.tick as i64, i as i64, 0) % 251) as u8;
-                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0 });
+                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None });
                 self.stats.sewn += 1;
                 Done
             }
@@ -333,6 +336,28 @@ impl World {
                     return Going;
                 }
                 if self.rouse(i, id) { Done } else { Failed }
+            }
+            Action::Carve(id, hex) => {
+                let left = self.settlers[i].carried(Item::Wood).checked_sub(POST_WOOD);
+                let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
+                let (Some(left), true) = (left, free) else { return Failed };
+                if !labour(work, CARVE_TICKS) {
+                    return Going;
+                }
+                if !self.raise_post(i, id, hex) {
+                    return Failed;
+                }
+                self.settlers[i].carry = (left > 0).then_some((Item::Wood, left));
+                Done
+            }
+            Action::Remember(id) => {
+                if *work == 40 {
+                    self.settlers[i].speech = Some((self.words_for(i), self.tick + 40));
+                }
+                if !labour(work, REMEMBER_TICKS) {
+                    return Going;
+                }
+                if self.remember_fallen(i, id) { Done } else { Failed }
             }
             Action::Stray(_, to) => {
                 *work += 1;
@@ -577,6 +602,7 @@ impl World {
             return;
         }
         let open = self.furniture_at(goal).is_none()
+            && self.grave_at(goal).is_none()
             && self.is_safe(goal) && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
         if open && goal != Hex::ORIGIN {
             // Прогулка никуда не ведёт, так что её исход не важен.

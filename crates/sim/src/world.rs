@@ -2,8 +2,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::day::DAY_TICKS;
 use crate::night::Watch;
-use crate::settler::{FEAR_MAX, Garment, Trait};
-use crate::{Furniture, Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
+use crate::settler::{Garment, Trait};
+use crate::{Fallen, Furniture, Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Сколько тиков тьма ещё помнит гекс, с которого ушёл свет.
@@ -115,8 +115,7 @@ pub struct World {
     pub(crate) furniture: Vec<Furniture>,
     pub(crate) shades: Vec<Shade>,
     pub(crate) watch: Option<Watch>,
-    /// Имена погибших: тьма зовёт их голосами.
-    pub(crate) lost: Vec<&'static str>,
+    pub(crate) fallen: Vec<Fallen>,
     /// Отношения пар, от -100 до 100; ключ — номера по возрастанию.
     bonds: HashMap<(u32, u32), f32>,
     pub(crate) stats: Stats,
@@ -158,7 +157,7 @@ impl World {
             furniture: Vec::new(),
             shades: Vec::new(),
             watch: None,
-            lost: Vec::new(),
+            fallen: Vec::new(),
             bonds: HashMap::new(),
             stats: Stats::default(),
             next_id: 0,
@@ -174,7 +173,7 @@ impl World {
 
     fn spawn(&mut self, pos: Hex) {
         let id = self.fresh_id();
-        self.settlers.push(Settler::new(self.seed, id, pos));
+        self.settlers.push(Settler { since: self.tick, ..Settler::new(self.seed, id, pos) });
     }
 
     pub(crate) fn fresh_id(&mut self) -> u32 {
@@ -191,7 +190,7 @@ impl World {
             self.live(i);
         }
         self.haunt();
-        self.bury();
+        self.part();
         self.welcome();
         self.relight();
         self.forget();
@@ -295,8 +294,11 @@ impl World {
 
     fn forget(&mut self) {
         let now = self.tick;
-        self.tiles
-            .retain(|_, t| t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS));
+        // Гекс с именем тьма стереть не может.
+        let named: HexSet = self.fallen.iter().filter_map(|f| f.grave).collect();
+        self.tiles.retain(|h, t| {
+            named.contains(h) || t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS)
+        });
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
@@ -363,6 +365,9 @@ impl World {
 
         for g in &mut s.garments {
             // Во тьме вещи рвутся быстрее.
+            if g.memory.is_some() {
+                continue;
+            }
             g.state -= if safe { 1.0 / 30_000.0 } else { 1.0 / 8_000.0 };
         }
         s.garments.retain(|g| g.state > 0.0);
@@ -378,35 +383,6 @@ impl World {
             self.decide(i);
         }
         self.act(i);
-    }
-
-    fn bury(&mut self) {
-        let mut news = Vec::new();
-        let lost = &mut self.lost;
-        self.settlers.retain(|s| {
-            if s.fear >= FEAR_MAX || s.health <= 0.0 {
-                lost.push(s.name);
-            }
-            if s.fear >= FEAR_MAX {
-                news.push(format!("{}: тьма больше не помнит это имя", s.name));
-            } else if s.health <= 0.0 {
-                news.push(format!("{}: смерть", s.name));
-            }
-            s.fear < FEAR_MAX && s.health > 0.0
-        });
-        if !news.is_empty() {
-            let people = &self.settlers;
-            for f in &mut self.furniture {
-                f.owner = f.owner.filter(|&id| people.iter().any(|s| s.id == id));
-            }
-        }
-        for line in news {
-            self.stats.deaths += 1;
-            for s in &mut self.settlers {
-                s.feel(("утрата", -22.0), self.tick + 4_000);
-            }
-            self.log(line);
-        }
     }
 
     /// На рассвете на свет выходят люди, если поселению есть чем их кормить.
@@ -451,7 +427,8 @@ impl World {
         let removed = self.sites.len() + self.lamps.len() < before;
         let buildable = self.is_safe(hex)
             && self.tiles[&hex].terrain.passable()
-            && self.furniture_at(hex).is_none();
+            && self.furniture_at(hex).is_none()
+            && self.grave_at(hex).is_none();
         if !removed && buildable {
             self.sites.push(hex);
         }
@@ -546,6 +523,8 @@ mod tests {
     use super::*;
     use crate::settler::Side;
     use crate::{Action, Goal, Phase, Piece, Slots};
+
+    use crate::settler::FEAR_MAX;
 
     const ENDLESS: f32 = 1e6;
 
@@ -937,6 +916,66 @@ mod tests {
         let (dark, lit) = (night(1), night(2));
         assert_eq!(dark.stats.snuffed, 1, "{:?}", dark.log);
         assert_eq!(lit.stats.snuffed, 0, "{:?}", lit.log);
+    }
+
+    fn until(world: &mut World, ticks: u64, what: &str, done: impl Fn(&World) -> bool) {
+        for _ in 0..ticks {
+            if done(world) {
+                return;
+            }
+            world.tick();
+        }
+        panic!("не дождались: {what}; {:?} {:?}", world.fallen, world.log);
+    }
+
+    #[test]
+    fn the_dead_are_named_mourned_and_inherited() {
+        let mut world = World::new(1);
+        run(&mut world, 300);
+        world.change_bond(0, 1, 60.0);
+        world.settlers[0].health = -5.0;
+        (world.settlers[0].hunger, world.settlers[0].chill) = (0.0, 0.0);
+        world.settlers[0].pos = Hex::new(1, 0);
+        let name = world.settlers[0].name;
+        world.tick();
+        assert_eq!((world.fallen[0].cause, world.fallen[0].taken), ("раны", false));
+        assert_eq!(world.restless(), Some(name));
+        until(&mut world, 1_500, "столбик", |w| w.fallen[0].grave.is_some());
+        let heir = world.settlers.iter().find(|s| s.garments.iter().any(|g| g.memory == Some(name)));
+        assert_eq!(heir.map(|s| s.id), Some(1));
+        until(&mut world, 3_000, "поминки", |w| w.fallen[0].mourned);
+        assert_eq!(world.restless(), None);
+    }
+
+    #[test]
+    fn shades_keep_what_the_dark_took() {
+        let mut world = World::new(1);
+        world.settlers[0].pos = Hex::new(25, 0);
+        world.settlers[0].fear = FEAR_MAX;
+        world.tick();
+        assert!(world.fallen[0].taken && world.fallen[0].cause == "тьма");
+        world.fallen[0].mourned = true;
+        assert!(world.restless().is_some());
+        let pos = world.settlers[0].pos;
+        world.shades.push(Shade { health: 1.0, ..Shade::new(99, pos) });
+        assert!(world.strike(0, 99));
+        assert!(world.restless().is_none());
+        assert!(world.settlers.iter().any(|s| s.garments.iter().any(|g| g.memory.is_some())));
+    }
+
+    #[test]
+    fn darkness_cannot_erase_a_name() {
+        let (mut world, _, outside, _) = abandoned_outpost();
+        let grave = outside[0];
+        let mut dead = Settler::new(1, 50, grave);
+        dead.health = -1.0;
+        world.settlers.push(dead);
+        world.part();
+        world.fallen[0].grave = Some(grave);
+        let terrain = world.tile(grave).unwrap().terrain;
+        run(&mut world, MEMORY_TICKS * 3);
+        assert_eq!(world.tile(grave).map(|t| t.terrain), Some(terrain));
+        assert!(outside[1..].iter().all(|&h| world.tile(h).is_none()));
     }
 
     /// Главное обещание игры: люди справляются без игрока.

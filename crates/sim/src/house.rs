@@ -35,7 +35,7 @@ impl Piece {
 }
 
 /// Этот круг костёр освещает, даже догорая.
-const HOME_RADIUS: u32 = 4;
+pub(crate) const HOME_RADIUS: u32 = 4;
 /// Травы на набивку одной постели.
 pub const BED_FIBER: u32 = 4;
 /// Дрова, которые мастера не трогают: они для костра.
@@ -161,6 +161,7 @@ impl World {
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)
             && self.furniture_at(hex).is_none()
+            && self.grave_at(hex).is_none()
             && !self.sites.contains(&hex)
             && self.lamps.iter().all(|l| l.pos != hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))

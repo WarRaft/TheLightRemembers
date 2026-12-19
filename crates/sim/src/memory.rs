@@ -1,0 +1,248 @@
+//! Память о погибших: столбик с именем, поминки и вещь, которая досталась близким.
+//!
+//! Тьма забывает всё, но гекс с именем ей не стереть. Пока по человеку не
+//! справили поминки или пока его вещь у теней, они зовут живых его голосом.
+
+use crate::house::HOME_RADIUS;
+use crate::settler::{FEAR_MAX, Garment};
+use crate::{Goal, Hex, Phase, Settler, World};
+
+/// Столько дров уходит на столбик.
+pub(crate) const POST_WOOD: u32 = 2;
+const VISIT_TICKS: u64 = 2_400;
+const FEELING_TICKS: u64 = 1_500;
+const GRIEF: &str = "утрата";
+
+/// Что говорят у столбика: новая строка — новые слова.
+const WORDS: &[&str] = &["Свет помнит тебя", "Нам тебя не хватает", "У нас всё хорошо. Спи", "Я помню твой смех"];
+
+#[derive(Clone, Debug)]
+pub struct Fallen {
+    pub id: u32,
+    pub name: &'static str,
+    /// Сколько тиков прожито у этого костра.
+    pub lived: u64,
+    pub cause: &'static str,
+    pub grave: Option<Hex>,
+    /// Справлены ли поминки.
+    pub mourned: bool,
+    /// Вещь, которая ещё никому не досталась.
+    pub keepsake: Option<Garment>,
+    /// Вещь осталась во тьме, у теней.
+    pub taken: bool,
+}
+
+impl Fallen {
+    /// Отпущенного тьма больше не изобразит.
+    pub fn at_peace(&self) -> bool {
+        self.mourned && self.keepsake.is_none()
+    }
+}
+
+impl World {
+    pub fn fallen(&self) -> &[Fallen] {
+        &self.fallen
+    }
+
+    pub fn grave_at(&self, hex: Hex) -> Option<&Fallen> {
+        self.fallen.iter().find(|f| f.grave == Some(hex))
+    }
+
+    pub(crate) fn fallen_by_id(&self, id: u32) -> Option<&Fallen> {
+        self.fallen.iter().find(|f| f.id == id)
+    }
+
+    /// Провожает тех, кого не стало за этот тик.
+    pub(crate) fn part(&mut self) {
+        let gone = |s: &Settler| s.fear >= FEAR_MAX || s.health <= 0.0;
+        if !self.settlers.iter().any(gone) {
+            return;
+        }
+        let (dead, alive) = std::mem::take(&mut self.settlers).into_iter().partition(gone);
+        self.settlers = alive;
+        let people = &self.settlers;
+        for f in &mut self.furniture {
+            f.owner = f.owner.filter(|&id| people.iter().any(|s| s.id == id));
+        }
+        let dead: Vec<Settler> = dead;
+        for s in dead {
+            self.mourn(s);
+        }
+    }
+
+    fn mourn(&mut self, dead: Settler) {
+        let (cause, news) = match &dead {
+            s if s.fear >= FEAR_MAX => ("тьма", "тьма больше не помнит это имя"),
+            s if s.hunger >= 100.0 => ("голод", "смерть от голода"),
+            s if s.chill >= 100.0 => ("холод", "смерть от холода"),
+            _ => ("раны", "смерть от ран"),
+        };
+        self.stats.deaths += 1;
+        self.log(format!("{}: {news}", dead.name));
+        for i in 0..self.settlers.len() {
+            let bond = self.bond(self.settlers[i].id, dead.id);
+            // По близким горюют сильнее, но пусто становится всем.
+            let pain = -(14.0 + 0.16 * bond).max(6.0);
+            self.settlers[i].feel((GRIEF, pain), self.tick + 4_000);
+        }
+        // В память остаётся самая крепкая вещь.
+        let mut garments = dead.garments;
+        garments.sort_by(|a, b| b.state.total_cmp(&a.state));
+        let keepsake = garments.into_iter().next().map(|g| Garment { memory: g.memory.or(Some(dead.name)), ..g });
+        self.fallen.push(Fallen {
+            id: dead.id,
+            name: dead.name,
+            lived: self.tick - dead.since,
+            cause,
+            grave: None,
+            mourned: false,
+            taken: keepsake.is_some() && !self.is_safe(dead.pos),
+            keepsake,
+        });
+    }
+
+    /// Чьим голосом тьма ещё может говорить.
+    pub(crate) fn restless(&self) -> Option<&'static str> {
+        self.fallen.iter().rev().find(|f| !f.at_peace()).map(|f| f.name)
+    }
+
+    /// Столбики ставят рядом друг с другом, в стороне от постелей, но на свету.
+    pub(crate) fn grave_spot(&self) -> Option<Hex> {
+        let lonely = |h: Hex| self.fallen.iter().filter_map(|f| f.grave).map(|g| g.distance(h)).min().unwrap_or(0);
+        let crowded = |h: Hex| self.furniture.iter().any(|f| f.pos.distance(h) <= 1);
+        self.around_fire(HOME_RADIUS + 1)
+            .into_iter()
+            .filter(|&h| h.distance(Hex::ORIGIN) >= HOME_RADIUS && self.vacant(h))
+            .min_by_key(|&h| (crowded(h), lonely(h), HOME_RADIUS + 1 - h.distance(Hex::ORIGIN), h.q, h.r))
+    }
+
+    pub(crate) fn weigh_memory(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        match s.goal {
+            Goal::Bury(id, _) if self.fallen_by_id(id).is_some_and(|f| f.grave.is_none()) => {
+                return options.push((s.goal, 1.0));
+            }
+            // Начатые поминки досиживают вместе.
+            Goal::Mourn(_) => return options.push((s.goal, 1.1)),
+            _ => {}
+        }
+        if self.is_night() {
+            return;
+        }
+        let unmarked = self.fallen.iter().find(|f| f.grave.is_none());
+        let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Bury(..)));
+        if let Some(f) = unmarked
+            && !busy
+            && let Some(spot) = self.grave_spot()
+        {
+            options.push((Goal::Bury(f.id, spot), 0.8 + self.bond(s.id, f.id) / 400.0));
+        }
+        let wake = self.fallen.iter().find(|f| f.grave.is_some() && !f.mourned);
+        if let Some(f) = wake {
+            if self.phase() == Phase::Evening {
+                options.push((Goal::Mourn(f.id), 1.1));
+            }
+            return;
+        }
+        // Позже приходят поодиночке, к тем, кто был дорог.
+        let dear = self
+            .fallen
+            .iter()
+            .filter(|f| f.grave.is_some() && self.bond(s.id, f.id) > 10.0)
+            .max_by(|a, b| self.bond(s.id, a.id).total_cmp(&self.bond(s.id, b.id)));
+        if let Some(f) = dear
+            && s.visited_at.is_none_or(|at| self.tick - at > VISIT_TICKS)
+        {
+            options.push((Goal::Mourn(f.id), 0.3 + self.bond(s.id, f.id) / 500.0));
+        }
+    }
+
+    pub(crate) fn raise_post(&mut self, i: usize, id: u32, hex: Hex) -> bool {
+        let Some(k) = self.fallen.iter().position(|f| f.id == id && f.grave.is_none()) else { return false };
+        self.fallen[k].grave = Some(hex);
+        let (who, name) = (self.settlers[i].name, self.fallen[k].name);
+        self.settlers[i].feel(("последний долг", 6.0), self.tick + FEELING_TICKS);
+        self.log(format!("{who} вырезает имя: {name}"));
+        if !self.fallen[k].taken {
+            self.hand_down(k);
+        }
+        true
+    }
+
+    /// Рассеянная тень роняет то, что тьма отняла у людей.
+    pub(crate) fn recover(&mut self) {
+        if let Some(k) = self.fallen.iter().position(|f| f.taken) {
+            self.fallen[k].taken = false;
+            self.log(format!("Тьма вернула вещь, которая помнит имя: {}", self.fallen[k].name));
+            self.hand_down(k);
+        }
+    }
+
+    /// Вещь надевает самый близкий из живых; чужую память ею не заменяют.
+    fn hand_down(&mut self, k: usize) {
+        let Some(thing) = self.fallen[k].keepsake.take() else { return };
+        let dead = self.fallen[k].id;
+        let free = |s: &&Settler| s.wears(thing.kind).is_none_or(|g| g.memory.is_none());
+        let heir = self
+            .settlers
+            .iter()
+            .filter(free)
+            .max_by(|a, b| self.bond(a.id, dead).total_cmp(&self.bond(b.id, dead)))
+            .map(|s| s.id);
+        // Если носить некому, вещь остаётся висеть на столбике.
+        let Some(i) = heir.and_then(|id| self.settlers.iter().position(|s| s.id == id)) else { return };
+        let until = self.tick + 2 * FEELING_TICKS;
+        let s = &mut self.settlers[i];
+        let line = format!("{}: {} на память ({})", s.name, thing.kind.label(), self.fallen[k].name);
+        s.garments.retain(|g| g.kind != thing.kind);
+        s.garments.push(thing);
+        s.feel(("вещь, которая помнит", 8.0), until);
+        self.log(line);
+    }
+
+    /// Своё место у столбика: каждому другое, чтобы встать вокруг, а не толпой.
+    pub(crate) fn place_by(&self, s: &Settler, grave: Hex) -> Option<Hex> {
+        let home = self.around_fire(u32::MAX);
+        let mut places: Vec<Hex> = grave
+            .neighbors()
+            .into_iter()
+            .filter(|&h| home.contains(&h) && self.furniture_at(h).is_none() && self.grave_at(h).is_none())
+            .collect();
+        // Сперва те, откуда лицо освещено огнём.
+        places.sort_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));
+        let rank = self.settlers.iter().position(|o| o.id == s.id)?;
+        places.get(rank % places.len().max(1)).copied()
+    }
+
+    pub(crate) fn words_for(&self, i: usize) -> &'static str {
+        WORDS[(i + self.day() as usize) % WORDS.len()]
+    }
+
+    /// Вспомнить: горе легчает, а тех, кто пришёл вместе, сближает.
+    pub(crate) fn remember_fallen(&mut self, i: usize, id: u32) -> bool {
+        let Some(k) = self.fallen.iter().position(|f| f.id == id) else { return false };
+        let (me, now) = (self.settlers[i].id, self.tick);
+        let company: Vec<u32> = self
+            .settlers
+            .iter()
+            .filter(|o| o.id != me && o.goal == Goal::Mourn(id) && o.work > 0)
+            .map(|o| o.id)
+            .collect();
+        if !self.fallen[k].mourned {
+            self.fallen[k].mourned = true;
+            self.log(format!("Поминки у огня: {}", self.fallen[k].name));
+        }
+        for &other in &company {
+            self.change_bond(me, other, 4.0);
+        }
+        let s = &mut self.settlers[i];
+        for m in s.moodlets.iter_mut().filter(|m| m.label == GRIEF) {
+            m.value *= 0.5;
+        }
+        s.loneliness = (s.loneliness - if company.is_empty() { 15.0 } else { 40.0 }).max(0.0);
+        let feeling = if company.is_empty() { ("светлая память", 6.0) } else { ("поминки вместе", 9.0) };
+        s.feel(feeling, now + FEELING_TICKS);
+        s.visited_at = Some(now);
+        true
+    }
+}

@@ -157,7 +157,7 @@ impl World {
         };
         let post = near
             .into_keys()
-            .filter(|&h| self.furniture_at(h).is_none() && !self.occupied(h, s.id))
+            .filter(|&h| self.furniture_at(h).is_none() && self.grave_at(h).is_none() && !self.occupied(h, s.id))
             .min_by(|a, b| off(a).total_cmp(&off(b)).then((a.q, a.r).cmp(&(b.q, b.r))))?;
         Some(if drunk.is_some() { (Goal::Drive(post), 1.5) } else { (Goal::Watch(post), 0.75) })
     }
@@ -263,8 +263,8 @@ impl World {
             .filter(|o| o.id != id)
             .max_by(|a, b| self.bond(id, a.id).total_cmp(&self.bond(id, b.id)))
             .map(|o| o.name);
-        // Голоса погибших тьма помнит лучше всего.
-        let Some(voice) = self.lost.last().copied().or(dear) else { return };
+        // Голосами неотпущенных погибших тьма говорит охотнее всего.
+        let Some(voice) = self.restless().or(dear) else { return };
         let Some(shade) = self.shades.iter_mut().filter(near).min_by_key(|x| (x.pos.distance(pos), x.id)) else {
             return;
         };
@@ -273,8 +273,10 @@ impl World {
 
         let s = &self.settlers[i];
         let wits = if s.asleep() { 0.0 } else { 0.2 };
+        // Вещь погибшего на плечах напоминает, что тьма лжёт.
+        let keepsake = if s.garments.iter().any(|g| g.memory.is_some()) { 0.25 } else { 0.0 };
         let careful = if s.is(Trait::Careful) { 0.25 } else { 0.0 };
-        let resists = noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < 0.25 * s.courage() + wits + careful;
+        let resists = noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < 0.25 * s.courage() + wits + careful + keepsake;
         if resists {
             let s = &mut self.settlers[i];
             s.feel(("голос из тьмы", -5.0), now + FEELING_TICKS);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use tlr_sim::{Action, Furniture, Hex, HexMap, Piece, Settler, Shade, Terrain, Tile, World, noise, world};
+use tlr_sim::{Action, Fallen, Furniture, Hex, HexMap, Piece, Settler, Shade, Terrain, Tile, World, noise, world};
 
 use crate::figure::{self, Motion, Rest, darker};
 use crate::pen::Pen;
@@ -335,6 +335,7 @@ impl View {
             Plant(Hex, &'a Tile),
             Light(usize),
             Furniture(&'a Furniture),
+            Grave(Hex, &'a Fallen),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -351,6 +352,11 @@ impl View {
         }
         for f in world.furniture() {
             things.push((place(world, f.pos), Thing::Furniture(f)));
+        }
+        for f in world.fallen() {
+            if let Some(hex) = f.grave {
+                things.push((hex.to_plane().into(), Thing::Grave(hex, f)));
+            }
         }
         for s in world.shades() {
             things.push((self.shade(s), Thing::Shade(s)));
@@ -373,6 +379,7 @@ impl View {
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
+                Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
@@ -584,6 +591,38 @@ impl View {
         }
     }
 
+    /// Столбик с кровлей и именем. Огонёк под ней виден и тогда, когда вокруг всё забыто.
+    fn draw_grave(&self, p: Vec2, z: f32, hex: Hex, fallen: &Fallen) {
+        let under = self.look(hex);
+        let look = Look { brightness: under.brightness.max(0.14), warmth: under.warmth.max(0.5), ..under };
+        let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+        let (wood, lit, dark) = (paint(0.42, 0.32, 0.23), paint(0.56, 0.43, 0.30), paint(0.24, 0.18, 0.15));
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        shadow(p, z * 0.42);
+        // Камни у подножия.
+        for (x, y, r) in [(-0.27, 0.02, 0.10), (-0.10, -0.06, 0.12), (0.12, -0.05, 0.11), (0.28, 0.03, 0.09)] {
+            pen.oval(vec2(x, y), vec2(r, r * 0.7), paint(0.36, 0.35, 0.38));
+            pen.oval(vec2(x - 0.01, y + 0.02), vec2(r * 0.75, r * 0.45), paint(0.48, 0.47, 0.49));
+        }
+        // Столб в две плоскости: светлая и теневая.
+        pen.shape(&[vec2(-0.11, 0.0), vec2(0.03, 0.0), vec2(0.03, 1.02), vec2(-0.11, 1.02)], lit);
+        pen.shape(&[vec2(0.03, 0.0), vec2(0.12, 0.03), vec2(0.12, 1.02), vec2(0.03, 1.02)], wood);
+        // Зарубки вместо букв: у каждого имени свой узор.
+        for k in 0..5u64 {
+            let tilt = noise::hash01(83, fallen.id as i64, k as i64, 0) * 0.10 - 0.05;
+            let y = 0.28 + 0.085 * k as f32;
+            pen.limb(vec2(-0.085, y - tilt), vec2(0.005, y + tilt), 0.022, dark);
+        }
+        pen.shape(&[vec2(-0.32, 0.92), vec2(-0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], lit);
+        pen.shape(&[vec2(0.32, 0.92), vec2(0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], wood);
+        // Поминки зажигают огонёк.
+        if fallen.mourned {
+            let at = pen.to_screen(vec2(-0.04, 0.80));
+            draw_circle(at.x, at.y, z * 0.20 * self.flicker(fallen.id as f32), FLAME.with_alpha(0.14));
+            self.flame(at, z * 0.085, fallen.id as f32);
+        }
+    }
+
     /// Что стоит на столе: перед каждым — то, чем он занят.
     fn lay_table(&self, world: &World, pen: Pen, look: Look, table: Hex) {
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
@@ -680,6 +719,11 @@ impl View {
         }
         match *s.plan.front()? {
             Action::Chop(h) | Action::Pick(h) | Action::Craft(_, h) | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Remember(id) => {
+                let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;
+                Some(camera.to_screen(grave.to_plane()).x)
+            }
             Action::Strike(id) => {
                 let shade = world.shades().iter().find(|x| x.id == id)?;
                 Some(camera.to_screen(shade.pos.to_plane()).x)
