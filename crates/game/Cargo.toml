@@ -1,0 +1,8 @@
+[package]
+name = "the-light-remembers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tlr-sim = { path = "../sim" }
+macroquad = "0.4.16"
