@@ -15,6 +15,10 @@ const STUN_TICKS: u32 = 16;
 const WARY_DISTANCE: u32 = 5;
 /// А ночью подбирается к самой кромке.
 const NIGHT_DISTANCE: u32 = 2;
+/// Сколько дров тень высасывает из фонаря за тик: сытого хватает на полночи.
+const SIP: f32 = 1.0 / 40.0;
+/// Издалека ли тень чует фонарь.
+const THIRST_RANGE: u32 = 24;
 const LOSE_INTEREST: u32 = 26;
 pub const SHADE_HEALTH: f32 = 2.0;
 
@@ -29,6 +33,18 @@ pub struct Shade {
     pub windup: u32,
     /// Сколько тиков ещё оглушена ударом.
     pub stun: u32,
+    /// Сколько тиков ещё бежит от стука колотушки.
+    pub scare: u32,
+    /// Фонарь, из которого пьёт свет.
+    pub drinks: Option<Hex>,
+    /// Кого зовёт чужим голосом и до какого тика.
+    pub calls: Option<(u32, u64)>,
+}
+
+impl Shade {
+    pub(crate) fn new(id: u32, pos: Hex) -> Self {
+        Self { id, pos, health: SHADE_HEALTH, nerve: 0.0, windup: 0, stun: 0, scare: 0, drinks: None, calls: None }
+    }
 }
 
 impl World {
@@ -61,11 +77,14 @@ impl World {
             return;
         }
         let id = self.fresh_id();
-        self.shades.push(Shade { id, pos, health: SHADE_HEALTH, nerve: 0.0, windup: 0, stun: 0 });
+        self.shades.push(Shade::new(id, pos));
     }
 
     fn stalk(&mut self, k: usize) {
         let pos = self.shades[k].pos;
+        self.shades[k].drinks = None;
+        self.shades[k].scare = self.shades[k].scare.saturating_sub(1);
+        self.shades[k].calls = self.shades[k].calls.filter(|c| c.1 > self.tick);
         if self.shades[k].stun > 0 {
             self.shades[k].stun -= 1;
             return;
@@ -89,6 +108,7 @@ impl World {
             (true, true) => 0.8,
             (true, false) => 2.0,
         };
+        let gain = if self.shades[k].scare > 0 { -1.0 } else { gain };
         let gain = if gain > 0.0 && self.is_night() { gain * 1.8 } else { gain };
         let near = target.pos.distance(pos) < 10;
         let goal = target.pos;
@@ -106,10 +126,51 @@ impl World {
             return;
         }
         shade.windup = 0;
+        let lamp = self.lamp_to_drink(k);
+        if let Some(lamp) = lamp {
+            self.sip(k, lamp);
+        }
         if (self.tick + k as u64).is_multiple_of(STEP_TICKS) {
-            self.creep(k, goal, attacking);
+            let wanted = match (attacking, self.is_night()) {
+                (true, _) => 0,
+                (false, true) => NIGHT_DISTANCE,
+                (false, false) => WARY_DISTANCE,
+            };
+            // Живая добыча во тьме дороже света.
+            match lamp.filter(|_| !reachable) {
+                Some((at, radius)) => self.creep(k, at, radius + 1),
+                None => self.creep(k, goal, wanted),
+            }
         }
         self.stare(k);
+    }
+
+    /// Фонарь, к которому тянет эту тень, и круг его света.
+    /// Костёр тени не по зубам, а жажда бывает у каждой второй и только ночью.
+    fn lamp_to_drink(&self, k: usize) -> Option<(Hex, u32)> {
+        let Shade { id, pos, scare, calls, .. } = self.shades[k];
+        if !self.is_night() || scare > 0 || calls.is_some() || !id.is_multiple_of(2) {
+            return None;
+        }
+        let gloom = self.gloom();
+        self.lamps[1..]
+            .iter()
+            .filter(|l| l.pos.distance(pos) <= THIRST_RANGE)
+            .filter_map(|l| Some((l.pos, l.radius(gloom)?)))
+            .min_by_key(|(h, _)| (h.distance(pos), h.q, h.r))
+    }
+
+    fn sip(&mut self, k: usize, (at, radius): (Hex, u32)) {
+        if self.shades[k].pos.distance(at) > radius + 2 {
+            return;
+        }
+        self.shades[k].drinks = Some(at);
+        let Some(lamp) = self.lamps.iter_mut().find(|l| l.pos == at) else { return };
+        lamp.fuel = (lamp.fuel - SIP).max(0.0);
+        if lamp.fuel == 0.0 {
+            self.stats.snuffed += 1;
+            self.log("Тень выпила фонарь".into());
+        }
     }
 
     /// Ночью глаза на кромке света видны всем, кто не спит.
@@ -123,18 +184,14 @@ impl World {
         }
     }
 
-    fn creep(&mut self, k: usize, goal: Hex, attacking: bool) {
-        let Shade { id, pos, nerve, .. } = self.shades[k];
+    fn creep(&mut self, k: usize, goal: Hex, wanted: u32) {
+        let Shade { id, pos, nerve, scare, .. } = self.shades[k];
         let bearable = 0.10 + nerve * 0.009;
         let hurts = self.light(pos) > bearable || self.is_safe(pos);
-        let wanted = match (attacking, self.is_night()) {
-            (true, _) => 0,
-            (false, true) => NIGHT_DISTANCE,
-            (false, false) => WARY_DISTANCE,
-        };
+        let away = hurts || scare > 0;
         let drift = |h: Hex| noise::hash01(id as u64, h.q as i64, h.r as i64, (self.tick / 30) as i64);
         let cost = |h: Hex| {
-            if hurts {
+            if away {
                 self.light(h) * 10.0 + self.is_safe(h) as i32 as f32 * 10.0 - h.distance(goal) as f32
             } else {
                 h.distance(goal).abs_diff(wanted) as f32 + drift(h) * 0.9
@@ -147,7 +204,7 @@ impl World {
             .filter(|&h| hurts || (!self.is_safe(h) && self.light(h) <= bearable))
             .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
         if let Some(next) = next
-            && (hurts || cost(next) < cost(pos))
+            && (away || cost(next) < cost(pos))
         {
             self.shades[k].pos = next;
         }
@@ -167,6 +224,7 @@ impl World {
         let line = format!("{}: укус тени", s.name);
         self.stats.bites += 1;
         self.log(line);
+        self.break_spell(i);
     }
 
     /// Удар человека по тени.

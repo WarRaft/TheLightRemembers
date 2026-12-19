@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Settler, Slots, Wear};
+use tlr_sim::{Action, Item, Settler, Slots, Spell, Wear};
 
 use crate::pen::Pen;
 use crate::view::Look;
@@ -205,10 +205,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
 
     // Глаза смотрят туда же, куда и лицо.
     let blink = (t * 0.9).fract() > 0.96;
-    let wide = if s.fear > 20 || s.health < 40.0 { 1.3 } else { 1.0 };
+    let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
+    let dreaming = matches!(s.spell, Some((Spell::Dream, _)));
     for x in [-0.015, 0.125] {
         let eye = vec2(x, 0.015);
-        if blink || s.asleep() {
+        if blink || s.asleep() || dreaming {
             pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, ink);
         } else {
             pen.oval(eye, vec2(0.033, 0.042) * wide, look.paint(Color::new(0.97, 0.96, 0.93, 1.0)));
@@ -336,6 +337,15 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
+        // Руки перед собой, как у всех, кто ходит во сне.
+        Some(Action::Stray(Spell::Dream, _)) => {
+            let grope = (t * 2.0).sin() * 0.04;
+            (vec2(0.44, 0.92 + grope), vec2(0.50, 0.84 - grope))
+        }
+        // Тянется к тому, кто зовёт.
+        Some(Action::Stray(Spell::Voice(_), _)) => (idle.0, vec2(0.48, 0.98 + (t * 2.5).sin() * 0.05)),
+        Some(Action::Knock) if working => (vec2(0.24, 0.80), vec2(0.40, 0.86 + (t * 16.0).sin() * 0.10)),
+        Some(Action::Rouse(_)) if working => (vec2(0.38, 0.84), vec2(0.46 + (t * 14.0).sin() * 0.04, 0.90)),
         Some(Action::WarmUp) if working => {
             let rub = (t * 10.0).sin() * 0.03;
             (vec2(0.30, 0.72 + rub), vec2(0.36, 0.76 - rub))
@@ -365,6 +375,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
                 (vec2(-0.30, 0.74 - wave), vec2(0.36, 0.86 + wave))
             }
         },
+        // Ладонь козырьком.
+        _ if working && s.doing(Slots::HEAD) == Some(Action::Peer) => (idle.0, vec2(0.20, 1.34)),
         _ if s.carry.is_some() => (vec2(0.10, 0.68), vec2(0.26, 0.66)),
         _ if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) => {
             (idle.0, vec2(0.18, 0.95 + (t * 5.0).sin() * 0.07))
@@ -437,6 +449,13 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
                 &[tip + side * 0.02, tip - side * 0.14 + dir * 0.06, tip - side * 0.14 - dir * 0.10, tip - dir * 0.07],
                 steel,
             );
+        }
+        Some(Action::Knock) => {
+            // Колотушка: дощечка в одной руке, било в другой.
+            let board = [vec2(0.20, 0.96), vec2(0.30, 0.98), vec2(0.32, 0.70), vec2(0.22, 0.68)];
+            pen.shape(&board, look.paint(Color::new(0.66, 0.46, 0.27, 1.0)));
+            pen.limb(hand, hand + vec2(-0.08, 0.10), 0.04, wood);
+            pen.dot(hand + vec2(-0.08, 0.10), 0.055, wood);
         }
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..)) => {

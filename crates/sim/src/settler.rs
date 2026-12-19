@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::{Action, Hex, Piece, Slots, noise};
+use crate::{Action, Hex, Piece, Slots, Spell, noise};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
@@ -184,6 +184,16 @@ pub enum Goal {
     Fight(u32),
     Help(u32),
     Shout,
+    /// Обойти ночью кромку света.
+    Watch(Hex),
+    /// Отогнать стуком тень от фонаря; место, откуда слышно.
+    Drive(Hex),
+    /// Удержать того, кто уходит во тьму.
+    Rouse(u32),
+    /// Разбудить себе смену.
+    Relieve(u32),
+    /// Не своя воля: сон или голос ведёт прочь от света.
+    Stray(Spell),
     /// Факела нет, вокруг тьма.
     Flee,
 }
@@ -205,6 +215,8 @@ impl Goal {
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
+            (Goal::Watch(_), Goal::Watch(_)) => true,
+            (Goal::Drive(_), Goal::Drive(_)) => true,
             _ => self == other,
         }
     }
@@ -222,6 +234,7 @@ impl Goal {
                 | Goal::Furnish(..)
                 | Goal::Gathering
                 | Goal::Gather(..)
+                | Goal::Watch(_)
         )
     }
 
@@ -252,6 +265,12 @@ impl Goal {
             Goal::Fight(_) => "прогнать тень",
             Goal::Help(_) => "прийти на помощь",
             Goal::Shout => "позвать на помощь",
+            Goal::Watch(_) => "стеречь ночь",
+            Goal::Drive(_) => "отогнать тень от света",
+            Goal::Rouse(_) => "не отдать тьме",
+            Goal::Relieve(_) => "сдать дозор",
+            Goal::Stray(Spell::Dream) => "дойти до солнца",
+            Goal::Stray(Spell::Voice(_)) => "идти на голос",
             Goal::Flee => "бежать к свету",
         }
     }
@@ -298,6 +317,10 @@ pub struct Settler {
     pub listening: Option<(u32, u64)>,
     /// Когда в последний раз звал на помощь.
     pub called_at: Option<u64>,
+    /// Чары и место, куда они ведут.
+    pub spell: Option<(Spell, Hex)>,
+    /// Когда в последний раз заступал в дозор.
+    pub(crate) watched_at: u64,
     /// Последнее взвешивание целей, от лучшей к худшей.
     pub options: Vec<(Goal, f32)>,
     pub(crate) path: Vec<Hex>,
@@ -341,6 +364,8 @@ impl Settler {
             speech: None,
             listening: None,
             called_at: None,
+            spell: None,
+            watched_at: 0,
             options: Vec::new(),
             path: Vec::new(),
             given_up: Vec::new(),

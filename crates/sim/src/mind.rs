@@ -22,6 +22,17 @@ const CALL_TICKS: u64 = 80;
 
 impl World {
     pub(crate) fn decide(&mut self, i: usize) {
+        // Под чарами не выбирают.
+        if let Some((spell, _)) = self.settlers[i].spell {
+            let goal = Goal::Stray(spell);
+            if self.settlers[i].goal != goal
+                && let Some(plan) = self.plan(&self.settlers[i], goal)
+            {
+                self.start(i, goal, plan);
+            }
+            self.settlers[i].options = vec![(goal, 10.0)];
+            return;
+        }
         let mut options = self.weigh(i);
         let current = self.settlers[i].goal;
         let now = self.tick;
@@ -29,7 +40,7 @@ impl World {
         given_up.retain(|g| g.1 > now);
         // Бежать и отдыхать можно всегда, от остального иногда отступаются.
         options.retain(|(goal, _)| {
-            matches!(goal, Goal::Idle | Goal::Flee) || given_up.iter().all(|g| g.0 != *goal)
+            matches!(goal, Goal::Idle | Goal::Flee | Goal::Rouse(_)) || given_up.iter().all(|g| g.0 != *goal)
         });
         for (goal, score) in &mut options {
             if goal.same_kind(current) {
@@ -87,6 +98,9 @@ impl World {
                 self.stats.trips += 1;
                 self.log(format!("{name}: во тьму {what}"));
             }
+            Goal::Sleep if self.on_watch(self.settlers[i].id) => {
+                self.log(format!("{name}: сон на посту"));
+            }
             Goal::Help(id) if self.is_safe(pos) => {
                 let friend = self.person(id).map_or("", |p| p.name);
                 self.log(format!("{name}: на помощь! ({friend})"));
@@ -126,6 +140,8 @@ impl World {
             options.push((Goal::Eat, hunger.powf(1.5) * appetite));
         }
 
+        // Хватит ли факела на дорогу домой, с запасом на обходы.
+        let way_home = s.pos.distance(Hex::ORIGIN) * STEP_TICKS as u32;
         if let Some(shade) = threat {
             let allies = self
                 .settlers
@@ -134,14 +150,13 @@ impl World {
                 .count() as f32;
             let health = s.health / 100.0;
             options.push((Goal::Return, 1.5 * (1.5 - s.courage()) + (1.0 - health) * 2.5));
-            if health > 0.35 {
+            // Победа не в радость, если факел догорит раньше, чем покажется дом.
+            if health > 0.35 && s.torch > way_home * 8 / 5 {
                 options.push((Goal::Fight(shade.id), 1.5 * s.courage() * health + 0.4 * allies));
             }
             return options;
         }
 
-        // Хватит ли факела на дорогу домой, с запасом на обходы.
-        let way_home = s.pos.distance(Hex::ORIGIN) * STEP_TICKS as u32;
         if !safe && (s.torch < way_home * 8 / 5 + 80 || s.health < 40.0 || chill > 0.8) {
             options.push((Goal::Return, 5.0));
             return options;
@@ -151,6 +166,7 @@ impl World {
             options.push((Goal::Return, 1.0));
         }
         self.weigh_help(i, &mut options);
+        self.weigh_rescue(i, &mut options);
 
         if let Some((_, amount)) = s.carry {
             let full = amount >= CARRY_LIMIT;
@@ -167,7 +183,21 @@ impl World {
             let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
             // Спят по ночам, а днём — только свалившись с ног.
             let night = self.is_night();
-            if sleeping || fatigue > if night { 0.25 } else { 0.8 } {
+            let limit = match (self.on_watch(s.id), night) {
+                // На посту держатся до последнего, но не все одинаково.
+                (true, _) => if s.is(Trait::Sleepy) { 0.65 } else { 0.85 },
+                (false, true) => 0.25,
+                // После дозора можно прилечь и днём.
+                (false, false) if s.watched_at > 0 && self.tick - s.watched_at < 2_000 => 0.6,
+                (false, false) => 0.8,
+            };
+            if self.on_watch(s.id) {
+                if let Some(next) = self.relief(s.id) {
+                    options.push((Goal::Relieve(next), 1.4));
+                }
+                options.extend(self.duty(s));
+            }
+            if sleeping || fatigue > limit {
                 // Начав спать, досыпает, а не вскакивает на полпути.
                 let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
                 let pull = if night { depth.sqrt() } else { depth.powf(2.0) };
@@ -361,6 +391,7 @@ impl World {
             o.id != s.id
                 && self.is_safe(o.pos)
                 && !o.asleep()
+                && o.spell.is_none()
                 && o.listening.is_none()
                 && !matches!(o.goal, Goal::Talk(..))
                 && o.pos.distance(s.pos) <= 14

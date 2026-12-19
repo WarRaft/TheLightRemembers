@@ -76,7 +76,7 @@ impl World {
     /// Сидит на лавке, а не проходит мимо неё.
     pub fn sitting(&self, s: &Settler) -> bool {
         let leaving = s.plan.front().is_some_and(|a| {
-            *a != Action::Linger && (a.slots() == Slots::LEGS || matches!(a, Action::Search(..)))
+            *a != Action::Linger && (a.slots() == Slots::LEGS || matches!(a, Action::Search(..) | Action::Stray(..)))
         });
         !leaving && s.path.is_empty() && self.is_bench(s.pos)
     }

@@ -128,6 +128,10 @@ impl View {
         self.bodies.get(&s.id).map_or_else(|| stand(s.id, s.pos), |b| b.at)
     }
 
+    pub fn shade(&self, s: &Shade) -> Vec2 {
+        self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into())
+    }
+
     /// `pace` — во сколько раз время мира быстрее обычного.
     pub fn update(&mut self, world: &World, dt: f32, pace: f32) {
         self.time += dt;
@@ -211,7 +215,9 @@ impl View {
             draw_poly_lines(at.x, at.y, 6, camera.zoom, 30.0, 1.5, WHITE.with_alpha(0.25));
         }
 
+        self.draw_knocks(world, camera);
         self.draw_standing(world, camera, selected);
+        self.draw_sips(world, camera);
 
         for s in &self.sparks {
             let at = camera.to_screen(s.at);
@@ -296,6 +302,33 @@ impl View {
         }
     }
 
+    /// Круги от стука колотушки.
+    fn draw_knocks(&self, world: &World, camera: &Camera) {
+        for s in world.settlers().iter().filter(|s| s.work > 0 && s.plan.front() == Some(&Action::Knock)) {
+            let at = camera.to_screen(self.body(s));
+            for k in 0..3 {
+                let t = (self.time * 1.1 + k as f32 / 3.0).fract();
+                let r = camera.zoom * (0.5 + 3.5 * t);
+                draw_ellipse_lines(at.x, at.y, r, r * 0.5, 0.0, 2.5, FLAME.with_alpha(0.45 * (1.0 - t)));
+            }
+        }
+    }
+
+    /// Свет, который тени тянут из фонарей.
+    fn draw_sips(&self, world: &World, camera: &Camera) {
+        for s in world.shades() {
+            let Some(lamp) = s.drinks else { continue };
+            let from = Vec2::from(lamp.to_plane()) - vec2(0.0, 1.2);
+            let to = self.shade(s) - vec2(0.0, 0.7);
+            for k in 0..16 {
+                let t = (self.time * 0.35 + k as f32 / 16.0).fract();
+                let wave = ((t * 9.0 + self.time * 2.0).sin() * 0.22 - (t * std::f32::consts::PI).sin() * 0.8) * (1.0 - t * t);
+                let at = camera.to_screen(from.lerp(to, t) + vec2(0.0, wave * t.sqrt()));
+                draw_circle(at.x, at.y, camera.zoom * (0.085 - 0.05 * t), FLAME.with_alpha(0.9 - 0.4 * t));
+            }
+        }
+    }
+
     /// Всё, что стоит на земле, рисуется сверху вниз, чтобы ближнее закрывало дальнее.
     fn draw_standing(&self, world: &World, camera: &Camera, selected: Option<u32>) {
         enum Thing<'a> {
@@ -320,7 +353,7 @@ impl View {
             things.push((place(world, f.pos), Thing::Furniture(f)));
         }
         for s in world.shades() {
-            things.push((self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into()), Thing::Shade(s)));
+            things.push((self.shade(s), Thing::Shade(s)));
         }
         for s in world.settlers() {
             things.push((self.body(s), Thing::Person(s)));
@@ -635,7 +668,7 @@ impl View {
     /// Куда человеку смотреть: x на экране.
     fn gaze(&self, world: &World, s: &Settler) -> Option<f32> {
         let other = match s.plan.front() {
-            Some(Action::Talk(_, id)) if s.work > 0 => Some(*id),
+            Some(Action::Talk(_, id) | Action::Rouse(id)) if s.work > 0 => Some(*id),
             _ => s.listening.map(|l| l.0),
         };
         let camera = &self.camera;
@@ -650,6 +683,11 @@ impl View {
             Action::Strike(id) => {
                 let shade = world.shades().iter().find(|x| x.id == id)?;
                 Some(camera.to_screen(shade.pos.to_plane()).x)
+            }
+            // Дозорный стоит спиной к огню.
+            Action::Peer | Action::Knock => {
+                let at = self.body(s);
+                Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
             Action::Cook | Action::WarmUp | Action::Pastime(_) => {
                 Some(camera.to_screen(Vec2::ZERO).x)

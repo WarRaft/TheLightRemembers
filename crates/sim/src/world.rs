@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::day::DAY_TICKS;
+use crate::night::Watch;
 use crate::settler::{FEAR_MAX, Garment, Trait};
 use crate::{Furniture, Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
 
@@ -84,6 +85,11 @@ pub struct Stats {
     pub sewn: u32,
     pub bites: u32,
     pub kills: u32,
+    /// Удержанные на краю и всё-таки ушедшие во тьму под чарами.
+    pub saved: u32,
+    pub lured: u32,
+    /// Фонари, выпитые тенями.
+    pub snuffed: u32,
     pub deaths: u32,
 }
 
@@ -108,6 +114,9 @@ pub struct World {
     pub(crate) wardrobe: Vec<Garment>,
     pub(crate) furniture: Vec<Furniture>,
     pub(crate) shades: Vec<Shade>,
+    pub(crate) watch: Option<Watch>,
+    /// Имена погибших: тьма зовёт их голосами.
+    pub(crate) lost: Vec<&'static str>,
     /// Отношения пар, от -100 до 100; ключ — номера по возрастанию.
     bonds: HashMap<(u32, u32), f32>,
     pub(crate) stats: Stats,
@@ -148,6 +157,8 @@ impl World {
             wardrobe: Vec::new(),
             furniture: Vec::new(),
             shades: Vec::new(),
+            watch: None,
+            lost: Vec::new(),
             bonds: HashMap::new(),
             stats: Stats::default(),
             next_id: 0,
@@ -175,6 +186,7 @@ impl World {
         self.tick += 1;
         self.turn_of_day();
         self.burn();
+        self.night();
         for i in 0..self.settlers.len() {
             self.live(i);
         }
@@ -370,7 +382,11 @@ impl World {
 
     fn bury(&mut self) {
         let mut news = Vec::new();
+        let lost = &mut self.lost;
         self.settlers.retain(|s| {
+            if s.fear >= FEAR_MAX || s.health <= 0.0 {
+                lost.push(s.name);
+            }
             if s.fear >= FEAR_MAX {
                 news.push(format!("{}: тьма больше не помнит это имя", s.name));
             } else if s.health <= 0.0 {
@@ -687,8 +703,7 @@ mod tests {
             world.remember(h);
             world.tiles.get_mut(&h).unwrap().terrain = Terrain::Water;
         }
-        let shade = Shade { id: 99, pos: den, health: 2.0, nerve: 0.0, windup: 0, stun: 0 };
-        world.shades.push(shade);
+        world.shades.push(Shade::new(99, den));
         let goal = Goal::Fight(99);
         world.settlers[0].goal = goal;
         world.settlers[0].plan = [Action::Approach(crate::plan::Who::Shade(99))].into();
@@ -851,6 +866,79 @@ mod tests {
         assert_eq!(world.settlers[0].side.unwrap().work, 2);
     }
 
+    /// Ночь, все спят у костра, теней нет.
+    fn midnight(people: usize, time: f32) -> World {
+        let mut world = World::new(1);
+        world.settlers.truncate(people);
+        world.tick = (DAY_TICKS as f32 * time) as u64;
+        world.lamps[0].fuel = ENDLESS;
+        world.relight();
+        for s in &mut world.settlers {
+            (s.hunger, s.loneliness, s.fatigue) = (0.0, 0.0, 60.0);
+            s.goal = Goal::Sleep;
+            s.plan = [Action::Sleep].into();
+            s.work = 1;
+        }
+        world
+    }
+
+    #[test]
+    fn sentinel_holds_the_sleepwalker() {
+        let mut world = midnight(2, 0.8);
+        world.tick();
+        let guard = world.watch.unwrap().who;
+        let other = world.settlers.iter().position(|s| s.id != guard).unwrap();
+        assert!(world.settlers[other].asleep());
+        world.sleepwalk(other);
+        run(&mut world, 150);
+        assert_eq!((world.stats.saved, world.stats.lured), (1, 0), "{:?}", world.log);
+    }
+
+    #[test]
+    fn nobody_holds_the_lonely_sleepwalker() {
+        let mut world = midnight(1, 0.8);
+        world.tick();
+        assert!(world.watch.is_none());
+        world.sleepwalk(0);
+        run(&mut world, 300);
+        assert_eq!((world.stats.saved, world.stats.lured), (0, 1), "{:?}", world.log);
+        // Проснуться успевают раньше, чем потеряться насовсем.
+        assert!(world.settlers.len() == 1 && world.is_safe(world.settlers[0].pos));
+    }
+
+    #[test]
+    fn watch_is_handed_over() {
+        let mut world = midnight(3, 0.75);
+        world.tick();
+        let first = world.watch.unwrap().who;
+        run(&mut world, 500);
+        assert_ne!(world.watch.unwrap().who, first);
+        run(&mut world, 300);
+        assert!(world.watch.is_none());
+    }
+
+    #[test]
+    fn shades_drink_lanterns_until_the_knock() {
+        // Одному сторожить некого ставить, а вдвоём кто-то не спит.
+        let night = |people: usize| {
+            let mut world = midnight(people, 0.8);
+            let post = world
+                .reachable(Hex::new(1, 0), false)
+                .into_keys()
+                .filter(|h| h.distance(Hex::ORIGIN) == 6)
+                .min_by_key(|h| (h.q, h.r))
+                .unwrap();
+            world.lamps.push(Lamp { pos: post, fuel: 10.0 });
+            let (x, y) = post.to_plane();
+            world.shades.push(Shade::new(100, Hex::from_plane(x * 2.0, y * 2.0)));
+            run(&mut world, 550);
+            world
+        };
+        let (dark, lit) = (night(1), night(2));
+        assert_eq!(dark.stats.snuffed, 1, "{:?}", dark.log);
+        assert_eq!(lit.stats.snuffed, 0, "{:?}", lit.log);
+    }
+
     /// Главное обещание игры: люди справляются без игрока.
     /// Полчаса игрового времени, восемь разных миров.
     #[test]
@@ -869,6 +957,7 @@ mod tests {
         assert!(results.iter().all(|r| r.1.trips < 400), "люди мечутся");
         assert!(total(|s| s.trips) > 80, "во тьму незачем ходить");
         assert!(alive >= 7, "выжило поселений: {alive} из 8");
+        assert!(total(|s| s.saved) > total(|s| s.lured), "дозор никого не бережёт");
         let homes = results.iter().filter(|r| r.3).count();
         assert!(homes >= 6, "обжились поселений: {homes} из 8");
     }
@@ -904,7 +993,8 @@ mod tests {
         let wearing: usize = world.settlers.iter().map(|s| s.garments.len()).sum();
         println!("спят ночью {night_sleep:.2}, днём {day_sleep:.2}, вечером за столом {evenings:.2}");
         if world.settlers.len() > 2 {
-            assert!(night_sleep > 0.5 && day_sleep < 0.2 && evenings > 0.2, "сутки без ритма");
+            // Кто-то один всегда в дозоре, а при трёх это треть поселения.
+            assert!(night_sleep > 0.4 && day_sleep < 0.2 && evenings > 0.2, "сутки без ритма");
         }
         let reachable = world.reachable(Hex::new(1, 0), true);
         for f in world.furniture.iter().filter(|f| f.piece != Piece::Table) {

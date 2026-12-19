@@ -12,7 +12,7 @@ use crate::settler::{CARRY_LIMIT, TORCH_TICKS, Wear};
 use crate::house::BED_FIBER;
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE};
-use crate::{Goal, Hex, Item, Piece, Settler, Slots, World};
+use crate::{Goal, Hex, Item, Piece, Settler, Slots, Spell, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Into {
@@ -58,6 +58,13 @@ pub enum Action {
     Linger,
     Strike(u32),
     Shout,
+    /// Вглядываться во тьму.
+    Peer,
+    /// Стучать в колотушку.
+    Knock,
+    Rouse(u32),
+    /// Идти под чарами.
+    Stray(Spell, Hex),
 }
 
 /// Состояние, которое может понадобиться действию или цели.
@@ -151,7 +158,11 @@ impl Action {
     fn needs(self) -> Vec<Fact> {
         const BY_FIRE: Fact = Fact::Near(Hex::ORIGIN, 1);
         match self {
-            Action::Go { .. } | Action::Approach(_) | Action::Shout | Action::Linger => vec![],
+            Action::Go { .. } | Action::Approach(_) | Action::Shout | Action::Linger | Action::Peer | Action::Stray(..) => {
+                vec![]
+            }
+            Action::Knock => vec![Fact::HandsFree],
+            Action::Rouse(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
                 let place = if let Into::Lamp(hex) = into { hex } else { Hex::ORIGIN };
@@ -211,7 +222,8 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].slots,
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
-            Action::Sleep => Slots::ALL,
+            Action::Peer => Slots::LEGS.and(Slots::HEAD),
+            Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
 
@@ -250,6 +262,10 @@ impl Action {
             Action::Linger => "коротать",
             Action::Strike(_) => "бить",
             Action::Shout => "кричать",
+            Action::Peer => "вглядываться",
+            Action::Knock => "стучать",
+            Action::Rouse(_) => "будить",
+            Action::Stray(..) => "брести",
         }
     }
 
@@ -282,7 +298,7 @@ impl Action {
             Action::Build(_) => "фонарь".into(),
             Action::Craft(piece, _) => piece.object().into(),
             Action::Stuff(_) => "постель".into(),
-            Action::Approach(Who::Person(id)) | Action::Talk(_, id) => name(id),
+            Action::Approach(Who::Person(id)) | Action::Talk(_, id) | Action::Rouse(id) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) => "тень".into(),
             Action::Mow(_) => "траву".into(),
             Action::PickUp(_) => "мех".into(),
@@ -291,6 +307,10 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "вечер".into(),
             Action::Shout => "«помогите!»".into(),
+            Action::Peer => "во тьму".into(),
+            Action::Knock => "в колотушку".into(),
+            Action::Stray(Spell::Dream, _) => "за сном".into(),
+            Action::Stray(Spell::Voice(_), _) => "на голос".into(),
         }
     }
 }
@@ -363,6 +383,19 @@ impl World {
             Goal::Fight(id) => vec![Fact::Done(Action::Strike(id))],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
+            Goal::Watch(post) => {
+                vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]
+            }
+            Goal::Drive(post) => vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Knock)],
+            // За ушедшим во тьму — только с огнём.
+            Goal::Rouse(id) if !self.is_safe(self.person(id)?.pos) => {
+                vec![Fact::TorchLit, Fact::Done(Action::Rouse(id))]
+            }
+            Goal::Rouse(id) | Goal::Relieve(id) => vec![Fact::Done(Action::Rouse(id))],
+            Goal::Stray(_) => {
+                let (spell, to) = s.spell?;
+                vec![Fact::Done(Action::Stray(spell, to))]
+            }
             Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
             Goal::Refuel(hex) => {
                 let lamp = self.lamps.iter().find(|l| l.pos == hex)?;

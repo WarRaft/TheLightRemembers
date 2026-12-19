@@ -170,7 +170,9 @@ impl Hud {
 
     /// Какой день и далеко ли до ночи.
     fn clock(&mut self, world: &World) {
-        let r = Rect::new(MARGIN + 222.0, 62.0, 160.0, 44.0);
+        let guard = world.watch().and_then(|w| world.person(w.who));
+        let height = if guard.is_some() { 66.0 } else { 44.0 };
+        let r = Rect::new(MARGIN + 222.0, 62.0, 160.0, height);
         self.card(r, FLAME.with_alpha(0.25));
         // Уголёк дня, который заслоняет тьма.
         let sky = vec2(r.x + 22.0, r.y + 22.0);
@@ -193,6 +195,14 @@ impl Hud {
         // Ночь на шкале занимает последнюю четверть.
         draw_rectangle(bar.x + bar.w * 0.75, bar.y, bar.w * 0.25, bar.h, pale.with_alpha(0.35));
         draw_circle(bar.x + bar.w * world.time_of_day(), bar.y + 2.5, 4.0, ember);
+        if let Some(s) = guard {
+            let (line, color) = if s.asleep() {
+                (format!("Дозор спит: {}", s.name), BAD)
+            } else {
+                (format!("В дозоре: {}", s.name), DIM)
+            };
+            self.text(&line, r.x + 14.0, r.y + 55.0, 14.0, color);
+        }
     }
 
     /// Портреты слева: кто здесь живёт, как настроение и что делает.
@@ -240,24 +250,36 @@ impl Hud {
 
     fn bubbles(&self, world: &World, view: &View, camera: &Camera) {
         let mut placed: Vec<Rect> = Vec::new();
+        let (paper, ink) = (Color::new(0.97, 0.94, 0.87, 1.0), Color::new(0.16, 0.12, 0.12, 1.0));
         for s in world.settlers() {
-            let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
             if let Some((line, _)) = s.speech {
-                let size = 16.0;
-                let w = self.width(line, size) + 22.0;
-                let mut r = Rect::new(head.x - w / 2.0, head.y - 38.0, w, 28.0);
-                // Занято — реплика всплывает выше.
-                while placed.iter().any(|p| p.overlaps(&r)) {
-                    r.y -= 32.0;
-                }
-                placed.push(r);
-                let paper = Color::new(0.97, 0.94, 0.87, 1.0);
-                rounded(r, 12.0, paper);
-                let (x, y) = (head.x, r.y + r.h - 1.0);
-                draw_triangle(vec2(x - 6.0, y), vec2(x + 6.0, y), vec2(x, y + 9.0), paper);
-                self.text(line, r.x + 11.0, r.y + 19.0, size, Color::new(0.16, 0.12, 0.12, 1.0));
+                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
+                self.bubble(line, head, (paper, ink), &mut placed);
             }
         }
+        // Голос из тьмы сам тёмный.
+        let (paper, ink) = (Color::new(0.16, 0.13, 0.24, 1.0), Color::new(0.80, 0.76, 0.95, 1.0));
+        for s in world.shades() {
+            if let Some(name) = s.calls.and_then(|(id, _)| world.person(id)).map(|p| p.name) {
+                let head = camera.to_screen(view.shade(s) - vec2(0.0, 1.35));
+                self.bubble(&format!("{name}… иди ко мне…"), head, (paper, ink), &mut placed);
+            }
+        }
+    }
+
+    fn bubble(&self, line: &str, head: Vec2, (paper, ink): (Color, Color), placed: &mut Vec<Rect>) {
+        let size = 16.0;
+        let w = self.width(line, size) + 22.0;
+        let mut r = Rect::new(head.x - w / 2.0, head.y - 38.0, w, 28.0);
+        // Занято — реплика всплывает выше.
+        while placed.iter().any(|p| p.overlaps(&r)) {
+            r.y -= 32.0;
+        }
+        placed.push(r);
+        rounded(r, 12.0, paper);
+        let (x, y) = (head.x, r.y + r.h - 1.0);
+        draw_triangle(vec2(x - 6.0, y), vec2(x + 6.0, y), vec2(x, y + 9.0), paper);
+        self.text(line, r.x + 11.0, r.y + 19.0, size, ink);
     }
 
     /// Под курсором мебель: чья она.
@@ -282,8 +304,8 @@ impl Hud {
         let stats = world.stats();
         let minutes = world.now() / (60 * world::TICKS_PER_SECOND as u64);
         let line = format!(
-            "Прожито минут: {minutes}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.",
-            stats.talks, stats.trips, stats.kills
+            "Прожито минут: {minutes}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
+            stats.talks, stats.trips, stats.kills, stats.saved
         );
         self.centered(&line, x, 162.0, 18.0, DIM);
         self.centered("R: зажечь новый костёр", x, 192.0, 18.0, FLAME);

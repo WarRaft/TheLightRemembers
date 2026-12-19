@@ -19,6 +19,9 @@ const SEW_TICKS: u32 = 90;
 const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
+const PEER_TICKS: u32 = 35;
+const KNOCK_TICKS: u32 = 16;
+const ROUSE_TICKS: u32 = 8;
 const GIVE_UP_TICKS: u64 = 60;
 const FEELING_TICKS: u64 = 1_500;
 
@@ -94,7 +97,7 @@ impl World {
     }
 
     /// Бросить план; в следующий тик цель выбирается заново.
-    fn rethink(&mut self, i: usize) {
+    pub(crate) fn rethink(&mut self, i: usize) {
         let s = &mut self.settlers[i];
         s.goal = Goal::Idle;
         s.plan.clear();
@@ -304,6 +307,45 @@ impl World {
                 }
                 if labour(work, 12) { Done } else { Going }
             }
+            Action::Peer => {
+                if !labour(work, PEER_TICKS) {
+                    return Going;
+                }
+                self.sight(i);
+                Done
+            }
+            Action::Knock => {
+                if !labour(work, KNOCK_TICKS) {
+                    return Going;
+                }
+                self.knock(i);
+                Done
+            }
+            Action::Rouse(id) => {
+                let at = self.whereabouts(Who::Person(id));
+                if at.is_none_or(|at| at.distance(self.settlers[i].pos) > 2) {
+                    return Failed;
+                }
+                if *work == 0 {
+                    self.settlers[i].speech = Some((self.wake_call(id), self.tick + 20));
+                }
+                if !labour(work, ROUSE_TICKS) {
+                    return Going;
+                }
+                if self.rouse(i, id) { Done } else { Failed }
+            }
+            Action::Stray(_, to) => {
+                *work += 1;
+                // Ноги под чарами еле идут: вдвое медленнее обычного.
+                if !((self.tick + i as u64) / STEP_TICKS).is_multiple_of(2) {
+                    return Going;
+                }
+                let progress = self.go(i, to, 2);
+                if !matches!(progress, Going) {
+                    self.settlers[i].spell = None;
+                }
+                progress
+            }
             Action::Craft(piece, hex) => self.craft(i, piece, hex, work),
             Action::Stuff(hex) => self.stuff(i, hex, work),
             Action::Build(hex) => {
@@ -409,7 +451,7 @@ impl World {
         let talk = &TALKS[talk as usize];
         let Some(j) = self.settlers.iter().position(|o| o.id == id) else { return Failed };
         let (a, b) = (&self.settlers[i], &self.settlers[j]);
-        if a.pos.distance(b.pos) > 2 || b.asleep() || !self.is_safe(b.pos) {
+        if a.pos.distance(b.pos) > 2 || b.asleep() || b.spell.is_some() || !self.is_safe(b.pos) {
             return Failed;
         }
         let (me, now) = (a.id, self.tick);
@@ -496,7 +538,7 @@ impl World {
             return Going;
         }
         let s = &self.settlers[i];
-        let bold = s.torch > 0 || !self.is_safe(pos) || s.goal == Goal::Flee;
+        let bold = s.torch > 0 || !self.is_safe(pos) || matches!(s.goal, Goal::Flee | Goal::Stray(_));
         let mut path = std::mem::take(&mut self.settlers[i].path);
         // Во тьме карта меняется на ходу, поэтому там путь ищется каждый шаг.
         if path.is_empty() || bold {
