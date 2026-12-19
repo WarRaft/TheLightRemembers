@@ -7,6 +7,9 @@ use std::collections::{BinaryHeap, VecDeque};
 use crate::{Hex, HexMap, HexSet, Settler, Terrain, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
+/// Цена шага по виденному и в черноту.
+const KNOWN: u32 = 2;
+const UNSEEN: u32 = 3;
 
 impl World {
     /// `bold` — готов ступать за пределы света.
@@ -23,12 +26,13 @@ impl World {
         self.settlers.iter().any(|s| s.id != me && s.pos == hex)
     }
 
-    /// A* до любого свободного гекса не дальше `reach` от цели.
+    /// A* до любого свободного гекса не дальше `reach` от цели. Люди знают о земле то же, что
+    /// видит игрок: о черноте неизвестно ничего, и виденный обход лучше шага наугад.
     /// Шаги лежат в обратном порядке: следующий — последний.
     pub(crate) fn find_path(&self, me: &Settler, goal: Hex, reach: u32, bold: bool) -> Option<Vec<Hex>> {
         let from = me.pos;
         let mut came_from = HexMap::from_iter([(from, (from, 0u32))]);
-        let mut heap = BinaryHeap::from([Reverse((from.distance(goal), from.distance(goal), from.q, from.r))]);
+        let mut heap = BinaryHeap::from([Reverse((KNOWN * from.distance(goal), from.distance(goal), from.q, from.r))]);
         let mut expansions = 0;
         while let Some(Reverse((_, _, q, r))) = heap.pop() {
             let hex = Hex::new(q, r);
@@ -53,10 +57,15 @@ impl World {
                     continue;
                 }
                 // По постелям и лавкам не топчутся, если можно обойти.
-                let next_cost = cost + if self.furniture_at(next).is_some() || self.hallowed(next) { 3 } else { 1 };
+                let step = match self.tiles.contains_key(&next) {
+                    true if self.furniture_at(next).is_some() || self.hallowed(next) => 3 * KNOWN,
+                    true => KNOWN,
+                    false => UNSEEN,
+                };
+                let next_cost = cost + step;
                 if came_from.get(&next).is_none_or(|&(_, c)| next_cost < c) {
                     came_from.insert(next, (hex, next_cost));
-                    let estimate = next_cost + next.distance(goal);
+                    let estimate = next_cost + KNOWN * next.distance(goal);
                     heap.push(Reverse((estimate, next.distance(goal), next.q, next.r)));
                 }
             }

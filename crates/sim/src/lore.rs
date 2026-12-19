@@ -39,7 +39,7 @@ pub enum Tool {
     Flake,
     /// Скол, привязанный к палке верёвкой.
     Axe,
-    /// Тесло: медное лезвие на палке.
+    /// Тесло: металлическое лезвие на палке.
     Adze,
 }
 
@@ -89,7 +89,7 @@ pub enum Thing {
     Rock,
     Water,
     Clay,
-    /// Жила самородной меди в скале.
+    /// Жила руды в скале.
     Vein,
 }
 
@@ -107,7 +107,7 @@ impl Thing {
             Terrain::Tree if tile.sticks > 0 => Some(Thing::Tree),
             Terrain::Tree => Some(Thing::Trunk),
             Terrain::Grass if tile.lush() => Some(Thing::Grass),
-            Terrain::Rock if tile.vein => Some(Thing::Vein),
+            Terrain::Rock if tile.vein.is_some() => Some(Thing::Vein),
             Terrain::Rock => Some(Thing::Rock),
             Terrain::Water => Some(Thing::Water),
             Terrain::Clay => Some(Thing::Clay),
@@ -232,7 +232,7 @@ pub enum Truth {
     Yields(Tool, Thing),
     /// Палка, скол и верёвка, связанные вместе.
     Axe,
-    /// Самородок, огонь и камень.
+    /// Руда, огонь и камень.
     Blade,
     /// Лезвие, палка и верёвка.
     Adze,
@@ -295,7 +295,7 @@ impl Truth {
             Truth::DarkTakes => ("тьма", "исчезновение"),
             Truth::Yields(Tool::Hand, Thing::Tree) => ("дерево", "даёт палки"),
             Truth::Axe => ("палка, скол, верёвка", "топор"),
-            Truth::Blade => ("самородок, огонь, камень", "лезвие"),
+            Truth::Blade => ("руда, огонь, камень", "лезвие"),
             Truth::Adze => ("лезвие, палка, верёвка", "тесло"),
             Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
             Truth::Yields(Tool::Hand, Thing::Clay) => ("глина", "мнётся в руках"),
@@ -313,7 +313,7 @@ impl Truth {
                     (Tool::Axe, Thing::Trunk) => "брёвна",
                     (Tool::Axe, Thing::Log) => "поленья",
                     (Tool::Adze, Thing::Billet) => "доска",
-                    (Tool::Stone, Thing::Vein) => "самородок меди",
+                    (Tool::Stone, Thing::Vein) => "кусок руды",
                     _ => "ничего не выходит",
                 };
                 return (format!("{} {}", tool.label(), thing.struck()), how);

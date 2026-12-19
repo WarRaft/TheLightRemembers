@@ -432,6 +432,7 @@ impl Hud {
                 let known = s.truths.iter().filter(|t| t.0.of_craft()).count();
                 148.0
                     + part(known, TRUTH_ROW)
+                    + part(s.assays.len(), WOOD_ROW)
                     + Craft::ALL.iter().map(|c| 33.0 + 36.0 * c.aspects().len() as f32).sum::<f32>()
             }
             Tab::Food => {
@@ -709,6 +710,19 @@ impl Hud {
                 self.text(&format!("{what} = {how}"), x, y, 13.0, PALE);
                 y += TRUTH_ROW;
             }
+            y += 11.0;
+        }
+        if !s.assays.is_empty() {
+            self.text("Знает о рудах", x, y, 14.0, DIM);
+            y += 22.0;
+            for a in &s.assays {
+                let pen = Pen { at: vec2(x + 10.0, y + 5.0), scale: 100.0, flip: 1.0, turn: 0.0 };
+                produce::chunk(&pen, vec2(0.0, 0.06), 0.085, a.ore, BRIGHT);
+                let line = format!("= {}", a.label());
+                self.text(&line, x + 28.0, y + 4.0, 13.0, PALE);
+                self.text(&source(world, a.told_by), x + 38.0 + self.width(&line, 13.0), y + 4.0, 11.0, DIM);
+                y += WOOD_ROW;
+            }
         }
     }
 
@@ -793,9 +807,9 @@ impl Hud {
         };
         let things = [
             (s.has_axe, "топор"),
-            (s.has_adze, "тесло"),
-            (s.has_blade, "лезвие"),
-            (s.has_nugget, "самородок"),
+            (s.adze.is_some(), "тесло"),
+            (s.blade.is_some(), "лезвие"),
+            (s.ore.is_some(), "руда"),
             (s.has_rope, "верёвка"),
             (s.has_flake, "скол"),
             (s.has_stone, "камень"),

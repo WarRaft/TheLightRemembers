@@ -7,7 +7,7 @@ use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
-use crate::{Knack, Pursuit};
+use crate::{Assay, Knack, Ore, Pursuit};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
@@ -245,6 +245,8 @@ pub enum Goal {
     /// Выковать лезвие и насадить его на палку.
     Forge,
     Haft,
+    /// Накормить костёр горючей рудой.
+    Stoke,
     /// Перебрать грубую вещь в доски.
     Refit(Piece, Hex),
     /// Слепить горшок.
@@ -356,6 +358,7 @@ impl Goal {
                 | Goal::Bind
                 | Goal::Mould
                 | Goal::Forge
+                | Goal::Stoke
                 | Goal::Haft
                 | Goal::Refit(..)
                 | Goal::Watch(_)
@@ -383,7 +386,8 @@ impl Goal {
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
             Goal::Mould => "слепить горшок",
-            Goal::Forge => "выковать лезвие",
+            Goal::Forge => "испытать руду огнём",
+            Goal::Stoke => "подбросить горючей руды",
             Goal::Haft => "насадить тесло",
             Goal::Refit(..) => "перебрать в доски",
             Goal::Harden => "обжечь горшок",
@@ -480,6 +484,8 @@ pub struct Settler {
     pub lore: Vec<Belief>,
     pub truths: Vec<(Truth, Source)>,
     pub embers: Vec<Ember>,
+    /// И о рудах.
+    pub assays: Vec<Assay>,
     /// Какие знаки на резных досках уже прочитаны.
     pub(crate) read: Vec<u32>,
     /// Каких пород дрова в руках.
@@ -490,10 +496,10 @@ pub struct Settler {
     pub has_flake: bool,
     pub has_rope: bool,
     pub has_axe: bool,
-    /// Самородок меди, лезвие из него и тесло.
-    pub has_nugget: bool,
-    pub has_blade: bool,
-    pub has_adze: bool,
+    /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
+    pub ore: Option<Ore>,
+    pub blade: Option<Ore>,
+    pub adze: Option<Ore>,
     /// Износ, 0..1. Новый ещё надо суметь сделать.
     pub axe_wear: f32,
     pub adze_wear: f32,
@@ -571,6 +577,7 @@ impl Settler {
             lore: Vec::new(),
             truths: Truth::INBORN.map(|t| (t, Source::Before)).to_vec(),
             embers: Vec::new(),
+            assays: Vec::new(),
             read: Vec::new(),
             logs: Logs::default(),
             has_stick: false,
@@ -578,9 +585,9 @@ impl Settler {
             has_flake: false,
             has_rope: false,
             has_axe: false,
-            has_nugget: false,
-            has_blade: false,
-            has_adze: false,
+            ore: None,
+            blade: None,
+            adze: None,
             axe_wear: 0.0,
             adze_wear: 0.0,
             knacks: Vec::new(),
@@ -639,7 +646,7 @@ impl Settler {
             Tool::Stone => self.has_stone,
             Tool::Flake => self.has_flake,
             Tool::Axe => self.has_axe,
-            Tool::Adze => self.has_adze,
+            Tool::Adze => self.adze.is_some(),
         }
     }
 

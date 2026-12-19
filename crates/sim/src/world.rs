@@ -3,11 +3,12 @@ use std::collections::{HashMap, VecDeque};
 use crate::clay::{Earth, Ware};
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
+use crate::ore::Ores;
 use crate::settler::{Garment, NAMES, Trait};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Pursuit};
+use crate::{Aspect, Lode, Pursuit};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -50,8 +51,8 @@ pub struct Tile {
     pub logs: u32,
     /// Кора со ствола снята.
     pub bare: bool,
-    /// В скале видна медная жила.
-    pub vein: bool,
+    /// Жила в скале: блестит, поэтому её видно сразу.
+    pub vein: Option<Lode>,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -130,6 +131,8 @@ pub struct Stats {
     /// Сколько узнали по случаю и сколько опытом.
     pub by_chance: u32,
     pub by_trial: u32,
+    /// Сколько горючей руды ушло в костёр.
+    pub smouldered: u32,
     /// Неудачи в ремёслах и утраченные секреты.
     pub flops: u32,
     pub forgotten: u32,
@@ -144,6 +147,8 @@ pub struct Stats {
 
 pub struct World {
     pub(crate) seed: u64,
+    /// Что родит тьма. Законы мира от этого не зависят, а решения людей — тем более.
+    abyss: u64,
     pub(crate) tick: u64,
     /// Только освещённое и ещё не забытое. Всего остального не существует.
     pub(crate) tiles: HexMap<Tile>,
@@ -170,6 +175,9 @@ pub struct World {
     pub(crate) laws: [Law; Kind::COUNT],
     /// Законы о породах, по `Breed::index`.
     pub(crate) heats: [Heat; Breed::COUNT],
+    pub(crate) ores: Ores,
+    /// До какого тика костёр раскалён горючей рудой.
+    pub(crate) swelter_until: u64,
     /// Запас дров по породам.
     pub(crate) woodpile: [Logs; Cut::ALL.len()],
     /// Сшитое, но ещё никем не надетое.
@@ -217,12 +225,13 @@ impl World {
                 sticks: 0,
                 logs: 0,
                 bare: false,
-                vein: false,
+                vein: None,
             };
             tiles.insert(h, tile);
         }
         let mut world = Self {
             seed,
+            abyss: seed,
             tick: 0,
             tiles,
             light: HexMap::default(),
@@ -238,6 +247,8 @@ impl World {
             pot: None,
             laws: Law::all(seed),
             heats: Heat::all(seed),
+            ores: Ores::new(seed),
+            swelter_until: 0,
             woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
@@ -402,20 +413,20 @@ impl World {
     }
 
     pub(crate) fn remember(&mut self, hex: Hex) -> Terrain {
-        let (seed, tick) = (self.seed, self.tick);
-        let laws = &self.laws;
+        let (seed, dark, tick) = (self.seed, self.abyss, self.tick);
+        let (laws, ores) = (&self.laws, &self.ores);
         self.tiles
             .entry(hex)
             .or_insert_with(|| {
-                let terrain = terrain::generate(seed, hex, tick as f32 / MEMORY_TICKS as f32);
-                let roll = noise::hash(seed, hex.q as i64, hex.r as i64, tick as i64);
+                let terrain = terrain::generate(dark, hex, tick as f32 / MEMORY_TICKS as f32);
+                let roll = noise::hash(dark, hex.q as i64, hex.r as i64, tick as i64);
                 // Земля у костра отдала своё ещё в первый день: богатства — дальше, во тьме.
                 let spent = tick > MEMORY_TICKS && hex.distance(Hex::ORIGIN) <= HOME_RANGE;
                 let rich = matches!(terrain, Terrain::Tree | Terrain::Bush);
                 let terrain = if spent && rich && roll % 7 > 1 { Terrain::Grass } else { terrain };
                 // Вид плода решает, где ему расти, а не наоборот.
                 let crop = (terrain == Terrain::Bush).then(|| {
-                    let luck = noise::hash(seed ^ 197, hex.q as i64, hex.r as i64, tick as i64);
+                    let luck = noise::hash(dark ^ 197, hex.q as i64, hex.r as i64, tick as i64);
                     let kind = fruit::pick_kind(seed, noise::hash01(luck, 0, 0, 0));
                     let nature = laws[kind.index()].nature;
                     let mut crop = Crop { kind, place: nature.place, left: [0; 3] };
@@ -434,8 +445,7 @@ impl World {
                 let share = 0.01 + 0.03 * noise::hash01(seed ^ 269, 0, 0, 0);
                 let fallen = open && hex.distance(Hex::ORIGIN) > 3 && noise::hash01(roll, 2, 0, 0) < share;
                 let (sticks, logs) = (branches(roll), fallen as u32);
-                let ore = 0.06 + 0.12 * noise::hash01(seed ^ 307, 0, 0, 0);
-                let vein = terrain == Terrain::Rock && noise::hash01(roll, 3, 0, 0) < ore;
+                let vein = ores.sprout(roll).filter(|_| terrain == Terrain::Rock);
                 Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks, logs, bare: false, vein }
             })
             .terrain
@@ -693,6 +703,7 @@ mod tests {
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
     use crate::{Action, Belief, Deed, Food, Fuel, Goal, Note, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
+    use crate::{Fate, Ore};
 
     const ENDLESS: f32 = 1e6;
     const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
@@ -1467,9 +1478,11 @@ mod tests {
         world.extract(0, tree, Tool::Axe, Thing::Log);
         assert_eq!(world.settlers[0].carried(billet), 4);
         assert!(4.0 * Cut::Billet.fire() < Cut::Log.fire(), "колют с потерями");
-        // Доску берёт только металл: медь куют, насаживают на палку и тешут.
-        world.settlers[0].has_nugget = true;
-        assert!(world.forge(0) && world.settlers[0].has_blade);
+        // Доску берёт только металл: его куют, насаживают на палку и тешут.
+        let metal = world.ores.kinds().find(|k| matches!(k.1, Fate::Metal { .. })).unwrap().0;
+        world.settlers[0].ore = Some(metal);
+        (world.lamps[0].fuel, world.swelter_until) = (40.0, world.tick + 100);
+        assert!(world.forge(0) && world.settlers[0].blade == Some(metal));
         (world.settlers[0].has_stick, world.settlers[0].has_rope) = (true, true);
         assert!(world.haft(0) && world.settlers[0].wields(Tool::Adze));
         world.hew(0);
@@ -1478,6 +1491,124 @@ mod tests {
         world.extract(0, tree, Tool::Hand, Thing::Log);
         assert_eq!((world.settlers[0].carried(log), world.settlers[0].room(log)), (1, 0));
         assert_eq!(world.tiles[&tree].logs, 0);
+    }
+
+    #[test]
+    fn ore_is_a_law_of_the_world() {
+        let mut burning = 0;
+        for seed in 0..200 {
+            let (a, b) = (Ores::new(seed), Ores::new(seed));
+            assert!(a.kinds().eq(b.kinds()), "закон бросают один раз");
+            assert!((3..=6).contains(&a.kinds().count()));
+            assert!(a.kinds().any(|k| matches!(k.1, Fate::Metal { .. })));
+            burning += a.kinds().any(|k| matches!(k.1, Fate::Burns(_))) as u32;
+        }
+        assert!((60..195).contains(&burning), "горючая руда есть не везде: {burning}");
+
+        // Горючая руда в горне вспыхивает, лезвия из неё не выйдет, а в огонь она годится.
+        let seed = (0..).find(|&n| Ores::new(n).kinds().any(|k| matches!(k.1, Fate::Burns(_)))).unwrap();
+        let mut world = wise(1);
+        world.ores = Ores::new(seed);
+        let coal = world.ores.kinds().find(|k| matches!(k.1, Fate::Burns(_))).unwrap().0;
+        let fuel = world.lamps[0].fuel;
+        (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(coal), true);
+        assert!(!world.forge(0) && world.settlers[0].blade.is_none() && world.settlers[0].ore.is_none());
+        assert!(world.lamps[0].fuel > fuel && world.settlers[0].knows_burning(coal));
+        world.settlers[0].ore = Some(coal);
+        let plan = world.plan(&world.settlers[0], Goal::Stoke).unwrap();
+        assert_eq!(plan.back(), Some(&Action::Stoke));
+    }
+
+    #[test]
+    fn a_lasting_metal_asks_for_a_hotter_fire() {
+        // Стойкость и жар идут рука об руку, но не шаг в шаг.
+        let metals: Vec<_> = (0..300)
+            .flat_map(|n| Ores::new(n).kinds().collect::<Vec<_>>())
+            .filter_map(|k| if let Fate::Metal { wear, heat } = k.1 { Some((wear, heat)) } else { None })
+            .collect();
+        let n = metals.len() as f32;
+        let (w, h) = (metals.iter().map(|m| m.0).sum::<f32>() / n, metals.iter().map(|m| m.1).sum::<f32>() / n);
+        let cov: f32 = metals.iter().map(|m| (m.0 - w) * (m.1 - h)).sum();
+        let (vw, vh): (f32, f32) =
+            (metals.iter().map(|m| (m.0 - w).powi(2)).sum(), metals.iter().map(|m| (m.1 - h).powi(2)).sum());
+        let tie = cov / (vw * vh).sqrt();
+        assert!((0.75..0.99).contains(&tie), "{tie}");
+
+        let mut world = wise(1);
+        let ore = Ore::all()[0];
+        world.ores = Ores::only(ore, Fate::Metal { wear: 1.5, heat: 1.6 });
+        world.lamps[0].fuel = 25.0;
+        (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
+        assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "костру не хватает жара, но руда цела");
+        assert!(!world.settlers[0].assay(ore).unwrap().worked && !world.hot_enough(&world.settlers[0], ore));
+        // Горючая руда раскаляет тот же костёр.
+        world.swelter_until = world.tick + 100;
+        assert!(world.hot_enough(&world.settlers[0], ore));
+        assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
+        assert!(world.settlers[0].assay(ore).unwrap().worked);
+    }
+
+    #[test]
+    fn a_stronger_metal_lasts_longer() {
+        let mut world = wise(1);
+        let mut lasts = |strength: f32| {
+            let ore = Ore::all()[0];
+            world.ores = Ores::only(ore, Fate::Metal { wear: strength, heat: 1.0 });
+            world.settlers[0].adze = Some(ore);
+            let mut n = 0;
+            while world.settlers[0].adze.is_some() {
+                world.wear_adze(0);
+                n += 1;
+            }
+            n
+        };
+        assert!(lasts(1.5) > 2 * lasts(0.5));
+    }
+
+    /// Люди знают о местности то же, что игрок. Если подменить скрытое во тьме,
+    /// ни одно решение не изменится.
+    #[test]
+    fn nobody_peeks_into_the_dark() {
+        for seed in [3, 8, 21] {
+            let (mut a, mut b) = (wise(seed), wise(seed));
+            for _ in 0..4 {
+                run(&mut a, 700);
+                run(&mut b, 700);
+                let kept = b.abyss;
+                b.abyss ^= 0xDEAD;
+                for i in 0..a.settlers.len() {
+                    let (x, y) = (a.weigh(i), b.weigh(i));
+                    assert_eq!(format!("{x:?}"), format!("{y:?}"));
+                    for (goal, _) in x {
+                        assert_eq!(a.plan(&a.settlers[i], goal), b.plan(&b.settlers[i], goal), "{goal:?}");
+                    }
+                    let far = Hex::new(30, -12);
+                    let path = |w: &World| w.find_path(&w.settlers[i], far, 0, true);
+                    assert_eq!(path(&a), path(&b));
+                }
+                b.abyss = kept;
+            }
+        }
+    }
+
+    #[test]
+    fn a_visible_way_round_beats_a_step_into_the_dark() {
+        let mut world = World::new(1);
+        world.tiles.clear();
+        world.safe.clear();
+        // Короткий путь лежит через черноту, а чуть длиннее — по виденной земле.
+        let (from, to) = (Hex::new(10, 0), Hex::new(14, 0));
+        let around = [(10, 0), (10, 1), (11, 1), (12, 1), (13, 1), (14, 0)].map(|(q, r)| Hex::new(q, r));
+        let sample = World::new(1).tiles[&Hex::ORIGIN].clone();
+        for hex in around {
+            world.tiles.insert(hex, sample.clone());
+        }
+        world.settlers[0].pos = from;
+        let path = world.find_path(&world.settlers[0], to, 0, true).unwrap();
+        assert!(path.iter().all(|h| around.contains(h)), "{path:?}");
+        // Совсем далеко в обход не пойдут.
+        world.tiles.retain(|h, _| *h == from || *h == to);
+        assert_eq!(world.find_path(&world.settlers[0], to, 0, true).unwrap().len(), 4);
     }
 
     #[test]
@@ -1524,7 +1655,7 @@ mod tests {
     #[test]
     fn a_board_unfolds_down_to_a_vein_in_the_rock() {
         let mut world = wise(1);
-        for (hex, vein) in [(Hex::new(0, 4), false), (Hex::new(1, 4), true)] {
+        for (hex, vein) in [(Hex::new(0, 4), None), (Hex::new(1, 4), Some(Lode { ore: Ore::all()[4], left: 1 }))] {
             let tile = world.tiles.get_mut(&hex).unwrap();
             (tile.terrain, tile.crop, tile.logs, tile.vein) = (Terrain::Rock, None, 0, vein);
         }

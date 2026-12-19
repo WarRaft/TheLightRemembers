@@ -421,6 +421,22 @@ impl World {
         let fell = knows(Tool::Axe, Thing::Trunk) && axe && s.carry.is_none();
         push(fell, fuel.max(boards) * 1.05, Thing::Trunk, Goal::Fell);
 
+        // Горючая руда жарче дров, но сперва надо узнать, какая горит.
+        let held = s.ore.map(|o| s.knows_burning(o));
+        let coal = || {
+            let dug = knows(Tool::Stone, Thing::Vein) && self.can_arm(s, Tool::Stone, true) && held.is_none();
+            held == Some(true) || (dug && self.nearest_lode(s, s.pos, true).is_some())
+        };
+        let low = 1.0 - self.lamps[0].fuel / self.lamps[0].capacity();
+        let wants = s.assays.iter().any(|a| s.knows_burning(a.ore)) && safe && s.carry.is_none();
+        // Раскалить костёр хотят и ради металла, который иначе не взять.
+        let smelt = !self.sweltering() && self.lacks_heat(s);
+        if wants && (low > 0.35 || smelt) && coal() {
+            let begun = if s.goal == Goal::Stoke { 0.1 } else { 0.0 };
+            let eager = if smelt { 0.4 } else { 0.0 };
+            options.push((Goal::Stoke, (0.75 * low.max(fuel)).max(eager) + begun));
+        }
+
         if burns || knows(Tool::Hand, Thing::Tree) {
             let dire = burns && self.firewood() == 0.0;
             let desperate = dire && self.lamps[0].fuel < 18.0;
@@ -455,13 +471,12 @@ impl World {
 
     /// Есть ли лезвие или из чего его выковать.
     fn can_blade(&self, s: &Settler, rock: bool) -> bool {
-        let vein =
-            || s.holds(Truth::Yields(Tool::Stone, Thing::Vein)) && self.nearest_cliff(s.pos, Thing::Vein).is_some();
-        s.has_blade
+        let vein = || s.holds(Truth::Yields(Tool::Stone, Thing::Vein)) && self.nearest_lode(s, s.pos, false).is_some();
+        s.blade.is_some()
             || (s.holds(Truth::Blade)
                 && self.makes(s, Craft::Smithing)
                 && self.can_arm(s, Tool::Stone, rock)
-                && (s.has_nugget || vein()))
+                && (s.ore.is_some_and(|o| !s.knows_burning(o) && self.hot_enough(s, o)) || vein()))
     }
 
     /// Ближний голый ствол, с которого ещё не сняли кору.
@@ -771,6 +786,7 @@ impl World {
                         self.truth_for(s, o).is_some()
                             || self.news_for(s, o).is_some()
                             || self.ember_for(s, o).is_some()
+                            || self.assay_for(s, o).is_some()
                             || self.trifle_for(s, o).is_some()
                     }
                     Some(Lore::Ask) => self.puzzled(s),
@@ -849,7 +865,7 @@ impl World {
         let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
         let missing = [Piece::Table, Piece::Bench].into_iter().find(|&p| lacks(p));
         // С теслом нужны поленья и на доски.
-        let adze = self.settlers.iter().any(|s| s.has_adze);
+        let adze = self.settlers.iter().any(|s| s.adze.is_some());
         let missing = missing.or_else(|| self.rough().map(|r| r.0).filter(|_| adze));
         let ready = self.stock(Item::Wood(Cut::Billet)).max(self.stock(Item::Wood(Cut::Plank)));
         (missing.map_or(0, |p| p.wood().1), ready)

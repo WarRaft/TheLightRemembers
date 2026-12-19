@@ -56,8 +56,10 @@ pub enum Action {
     Twist,
     /// Привязать скол к палке.
     Bind,
-    /// Ковать медь.
+    /// Ковать руду.
     Forge,
+    /// Бросить горючую руду в костёр.
+    Stoke,
     /// Насадить лезвие на палку.
     Haft,
     /// Переделать грубый стол или лавку из досок.
@@ -125,7 +127,8 @@ enum Fact {
     Armed(Tool),
     /// За поясом есть верёвка.
     Roped,
-    /// При себе самородок или лезвие.
+    /// При себе горючая руда, любая другая или лезвие.
+    Coal,
     Nugget,
     Bladed,
     TorchLit,
@@ -140,7 +143,8 @@ enum Fact {
 }
 
 /// Мир глазами планировщика: что изменится, когда план дойдёт до этого места.
-struct Sketch {
+struct Sketch<'a> {
+    who: &'a Settler,
     pos: Hex,
     /// Насколько `pos` неточна: «где-то в стольких шагах отсюда».
     slack: u32,
@@ -168,17 +172,18 @@ struct Sketch {
     flake: bool,
     rope: bool,
     axe: bool,
-    /// Знает, где взять медь, что из неё куют и куда потом лезвие.
+    /// Знает, где взять руду, что из неё куют и куда потом лезвие.
     prospector: bool,
     smith: bool,
     hafter: bool,
     nugget: bool,
+    coal: bool,
     blade: bool,
     adze: bool,
     plan: VecDeque<Action>,
 }
 
-impl Sketch {
+impl Sketch<'_> {
     fn holds(&self, fact: Fact) -> bool {
         match fact {
             Fact::Near(hex, reach) => self.pos.distance(hex) + self.slack <= reach,
@@ -193,6 +198,7 @@ impl Sketch {
             Fact::Armed(Tool::Axe) => self.axe,
             Fact::Armed(Tool::Adze) => self.adze,
             Fact::Nugget => self.nugget,
+            Fact::Coal => self.coal,
             Fact::Bladed => self.blade,
             Fact::Roped => self.rope,
             Fact::PotFilled => self.pot,
@@ -230,7 +236,8 @@ impl Sketch {
             }
             Action::Extract(Tool::Hand, Thing::Rock, _) => self.stone = true,
             Action::Extract(Tool::Stone, Thing::Rock, _) => self.flake = true,
-            Action::Extract(Tool::Stone, Thing::Vein, _) => self.nugget = true,
+            Action::Extract(Tool::Stone, Thing::Vein, _) => (self.nugget, self.coal) = (true, true),
+            Action::Stoke => self.coal = false,
             Action::Forge => (self.nugget, self.blade) = (false, true),
             Action::Haft => (self.blade, self.stick, self.rope, self.adze) = (false, false, false, true),
             Action::Refit(piece, _) => self.spend(piece.wood().1),
@@ -290,11 +297,12 @@ impl Action {
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(tool, thing, hex) => vec![Fact::Armed(tool), Fact::Near(hex, thing.reach())],
-            // Сперва тесло, потом поленья: за медью с охапкой не ходят.
+            // Сперва тесло, потом поленья: за рудой с охапкой не ходят.
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Stoke => vec![Fact::Coal, BY_FIRE],
             Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, BY_FIRE],
             Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Refit(piece, hex) => {
@@ -348,6 +356,7 @@ impl Action {
             | Action::Bind
             | Action::Mould
             | Action::Forge
+            | Action::Stoke
             | Action::Haft
             | Action::Refit(..)
             | Action::Harden
@@ -398,6 +407,7 @@ impl Action {
             Action::Bind => "вязать",
             Action::Mould => "лепить",
             Action::Forge => "ковать",
+            Action::Stoke => "подбросить",
             Action::Haft => "насаживать",
             Action::Refit(..) => "перебирать",
             Action::Harden => "обжигать",
@@ -465,7 +475,7 @@ impl Action {
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
             Action::Mould | Action::Harden => "горшок".into(),
-            Action::Forge => "медь".into(),
+            Action::Forge | Action::Stoke => "руду".into(),
             Action::Haft => "лезвие на палку".into(),
             Action::Refit(piece, _) => format!("{} в доски", piece.object()),
             Action::Arm => "палку за пояс".into(),
@@ -539,9 +549,11 @@ impl World {
             prospector: s.holds(Truth::Yields(Tool::Stone, Thing::Vein)),
             smith: s.holds(Truth::Blade) && self.makes(s, Craft::Smithing),
             hafter: s.holds(Truth::Adze),
-            nugget: s.has_nugget,
-            blade: s.has_blade,
-            adze: s.has_adze,
+            nugget: s.ore.is_some_and(|o| !s.knows_burning(o)),
+            coal: s.ore.is_some_and(|o| s.knows_burning(o)),
+            blade: s.blade.is_some(),
+            adze: s.adze.is_some(),
+            who: s,
             chipper: s.holds(Truth::Yields(Tool::Stone, Thing::Rock)),
             twister: s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)),
             binder: s.holds(Truth::Axe) && self.makes(s, Craft::Binding),
@@ -605,6 +617,7 @@ impl World {
             Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Mould => vec![Fact::Done(Action::Mould)],
             Goal::Forge => vec![Fact::Done(Action::Forge)],
+            Goal::Stoke => vec![Fact::Done(Action::Stoke)],
             Goal::Haft => vec![Fact::Done(Action::Haft)],
             Goal::Refit(piece, hex) => vec![Fact::Done(Action::Refit(piece, hex))],
             Goal::Harden => vec![Fact::Done(Action::Harden)],
@@ -740,8 +753,12 @@ impl World {
             Fact::Bladed if sketch.smith => Action::Forge,
             Fact::Bladed => return None,
             Fact::Nugget if sketch.prospector => {
-                Action::Extract(Tool::Stone, Thing::Vein, self.nearest_cliff(sketch.pos, Thing::Vein)?)
+                Action::Extract(Tool::Stone, Thing::Vein, self.nearest_lode(sketch.who, sketch.pos, false)?)
             }
+            Fact::Coal if sketch.prospector => {
+                Action::Extract(Tool::Stone, Thing::Vein, self.nearest_lode(sketch.who, sketch.pos, true)?)
+            }
+            Fact::Coal => return None,
             Fact::Nugget => return None,
             Fact::Armed(Tool::Stick) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
             Fact::Armed(_) => return None,

@@ -11,7 +11,7 @@ use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Fruit, Goal, Hex, Item, Outburst, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
 const PICK_TICKS: u32 = 25;
 /// Копать дольше, чем срывать.
@@ -26,6 +26,7 @@ const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
+const STOKE_TICKS: u32 = 15;
 const HARDEN_TICKS: u32 = 120;
 /// Столько волокна уходит на верёвку.
 pub(crate) const ROPE_FIBER: u32 = 3;
@@ -216,7 +217,7 @@ impl World {
             }
             Action::Hew(n) => {
                 let s = &self.settlers[i];
-                if !s.has_adze || s.carried(Item::Wood(Cut::Billet)) < n {
+                if s.adze.is_none() || s.carried(Item::Wood(Cut::Billet)) < n {
                     return Failed;
                 }
                 if !labour(work, 20 + HEW_TICKS * n) {
@@ -235,7 +236,7 @@ impl World {
                 if self.twist(i) { Done } else { Failed }
             }
             Action::Forge => {
-                if !self.settlers[i].has_nugget || self.lamps[0].fuel < 4.0 {
+                if self.settlers[i].ore.is_none() || self.lamps[0].fuel < 4.0 {
                     return Failed;
                 }
                 if !labour(work, FORGE_TICKS) {
@@ -243,8 +244,14 @@ impl World {
                 }
                 if self.forge(i) { Done } else { Failed }
             }
+            Action::Stoke => {
+                if !labour(work, STOKE_TICKS) {
+                    return Going;
+                }
+                if self.stoke(i) { Done } else { Failed }
+            }
             Action::Haft => {
-                if !self.settlers[i].has_blade {
+                if self.settlers[i].blade.is_none() {
                     return Failed;
                 }
                 if !labour(work, BIND_TICKS) {
@@ -930,6 +937,7 @@ impl World {
         let truth = self.truth_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let ember = self.ember_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let trifle = self.trifle_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
+        let assay = self.assay_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let knack = self.knack_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         if let Some(truth) = truth.filter(|_| good) {
             self.teach_truth(i, j, truth);
@@ -937,6 +945,8 @@ impl World {
             self.teach(from, to, belief);
         } else if let Some(ember) = ember.filter(|_| good) {
             self.teach_wood(i, j, ember);
+        } else if let Some(assay) = assay.filter(|_| good) {
+            self.teach_ore(i, j, assay);
         } else if let Some(truth) = trifle.filter(|_| good) {
             self.teach_truth(i, j, truth);
         } else if let Some(aspect) = knack.filter(|_| good) {
@@ -957,7 +967,7 @@ impl World {
         }
         self.stats.talks += 1;
         let (a, b) = (self.settlers[i].name, self.settlers[j].name);
-        if (lesson.is_none() && ember.is_none() && trifle.is_none() && knack.is_none()) || !good {
+        if (lesson.is_none() && ember.is_none() && assay.is_none() && trifle.is_none() && knack.is_none()) || !good {
             self.log(format!("{a} и {b}: {}", talk.event));
         }
         Done
@@ -1034,7 +1044,10 @@ impl World {
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         match (tool, thing) {
-            (Tool::Stone, Thing::Vein) => (s.has_nugget, tile.vein) = (true, false),
+            (Tool::Stone, Thing::Vein) => {
+                s.ore = tile.vein.map(|v| v.ore);
+                tile.vein = tile.vein.filter(|v| v.left > 1).map(|v| Lode { left: v.left - 1, ..v });
+            }
             (Tool::Stone, Thing::Rock) => s.has_flake = true,
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {

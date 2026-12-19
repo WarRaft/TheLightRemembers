@@ -88,13 +88,19 @@ impl World {
         let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
         let rock = around[Thing::Rock as usize].is_some();
         let bind = ripe && !rival && self.makes(s, Craft::Binding) && self.has_parts(s, rock);
-        // Тяжёлый рыжий камешек не бьётся, а мнётся. Что будет, если его нагреть? А если привязать?
-        let smith = s.has_nugget
+        // Тяжёлый блестящий камень не бьётся, а мнётся. Что будет, если его нагреть? А если привязать?
+        let smith = s.ore.is_some_and(|o| s.assay(o).is_none_or(|a| !a.worked) && self.hot_enough(s, o))
             && s.has_stone
             && self.makes(s, Craft::Smithing)
-            && !s.holds(Truth::Blade)
+            && s.blade.is_none()
             && self.lamps[0].fuel > 12.0;
-        let haft = s.has_blade && !s.holds(Truth::Adze) && s.holds(Truth::Axe) && self.can_haft(s, rock);
+        let haft = s.blade.is_some() && !s.holds(Truth::Adze) && s.holds(Truth::Axe) && self.can_haft(s, rock);
+
+        // Незнакомую руду тянет испытать огнём.
+        let idle_smith = s.blade.is_none() && s.ore.is_none() && self.makes(s, Craft::Smithing);
+        if idle_smith && self.others_after(i, |g| g == Goal::Forge) == 0.0 && self.strange_lode(s) {
+            ideas.push(Goal::Forge);
+        }
 
         // Начатый доводят до конца, даже если в голове уже новый.
         let free = s.carry.is_none() || s.goal.experiment();
@@ -170,7 +176,7 @@ impl World {
         let beside = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Rock));
         let vein = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Vein));
         let (truth, line) = match at(s.pos) {
-            _ if vein && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Vein), "Рыжий камень! Тяжёлый какой!"),
+            _ if vein && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Vein), "Блестит! Тяжёлый какой!"),
             _ if beside && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Rock), "Камень упал и раскололся!"),
             _ if beside => (Truth::Yields(Tool::Hand, Thing::Rock), "От скалы отвалился камень!"),
             Some((Thing::Tree, _)) => (Truth::Yields(Tool::Hand, Thing::Tree), "Ветка сама сломалась!"),

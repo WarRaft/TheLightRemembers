@@ -70,7 +70,8 @@ impl Look {
             }
             Some(since) => {
                 let left = 1.0 - (world.now() - since) as f32 / world::MEMORY_TICKS as f32;
-                Self { brightness: 0.22 * left.clamp(0.0, 1.0), warmth: 0.0, tide: 0.0 }
+                // Пока место помнят люди, его различает и игрок: тайного знания у них нет.
+                Self { brightness: 0.11 + 0.12 * left.clamp(0.0, 1.0), warmth: 0.0, tide: 0.0 }
             }
         }
     }
@@ -388,7 +389,7 @@ impl View {
                 Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
-                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity());
+                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.sweltering());
                     self.draw_crockery(world, p, camera.zoom);
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
@@ -491,15 +492,9 @@ impl View {
                     let color = if (3..6).contains(&k) { shine } else { face };
                     draw_triangle(center, top[k], top[(k + 1) % 7], color);
                 }
-                if tile.vein {
-                    // Рыжая жила с прозеленью: такую скалу не спутать с пустой.
-                    let at = |x: f32, y: f32| center + vec2(x, y) * z;
-                    let vein = [at(-0.42, 0.10), at(-0.14, -0.06), at(0.10, 0.12), at(0.40, -0.04)];
-                    for (color, w) in [(produce::PATINA, 0.16), (produce::COPPER, 0.08)] {
-                        for ends in vein.windows(2) {
-                            draw_line(ends[0].x, ends[0].y, ends[1].x, ends[1].y, z * w, look.paint(color));
-                        }
-                    }
+                if let Some(lode) = tile.vein {
+                    let pen = Pen { at: center, scale: z, flip: 1.0, turn: 0.0 };
+                    produce::druse(&pen, vec2(0.0, -0.14), 0.26, lode.ore, lode.left, look);
                 }
             }
             Terrain::Grass if tile.growth > 30 => {
@@ -570,7 +565,7 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, level: f32) {
+    fn draw_fire(&self, p: Vec2, z: f32, level: f32, sweltering: bool) {
         for k in 0..8 {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
             let stone = p + vec2(a.cos() * 0.58, a.sin() * 0.42) * z;
@@ -580,7 +575,17 @@ impl View {
         draw_line(p.x - z * 0.4, p.y + z * 0.12, p.x + z * 0.4, p.y - z * 0.1, z * 0.16, log);
         draw_line(p.x - z * 0.4, p.y - z * 0.1, p.x + z * 0.4, p.y + z * 0.12, z * 0.16, log);
         if level > 0.0 {
-            self.flame(p, z * (0.45 + 0.6 * level.min(1.0)), 0.0);
+            let size = z * (0.45 + 0.6 * level.min(1.0));
+            self.flame(p, size, 0.0);
+            if sweltering {
+                // Горючая руда раскаляет костёр добела.
+                for (k, c) in [(0.62, Color::new(1.0, 0.97, 0.86, 1.0)), (0.34, Color::new(0.62, 0.82, 1.0, 1.0))] {
+                    let tip = vec2(p.x + (self.time * 11.0).sin() * size * 0.04, p.y - size * 1.5 * k);
+                    let half = size * 0.42 * k;
+                    draw_triangle(vec2(p.x - half, p.y), vec2(p.x + half, p.y), tip, c);
+                    draw_ellipse(p.x, p.y, half, half * 0.6, 0.0, c);
+                }
+            }
         }
     }
 

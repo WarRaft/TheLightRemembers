@@ -8,7 +8,7 @@
 //! он утрачен: инструменты износятся, и путь к новым придётся искать заново.
 
 use crate::lore::Source;
-use crate::{Note, Pursuit, Settler, Truth, World, noise};
+use crate::{Fate, Note, Pursuit, Settler, Truth, World, noise};
 
 const SIGHT: u32 = 4;
 /// Частая ошибка: о ней рассказывают и пишут.
@@ -91,7 +91,7 @@ impl Aspect {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Craft {
-    /// Привязать скол или медь к палке.
+    /// Привязать скол или лезвие к палке.
     Binding,
     Pottery,
     Smithing,
@@ -104,7 +104,7 @@ impl Craft {
         match self {
             Craft::Binding => "Вязать инструмент",
             Craft::Pottery => "Обжигать горшки",
-            Craft::Smithing => "Ковать медь",
+            Craft::Smithing => "Ковать руду",
         }
     }
 
@@ -318,30 +318,47 @@ impl World {
         }
     }
 
-    /// Медь крепче камня: сдаёт не лезвие, а обмотка. Перевязать можно, если помнят как.
+    /// Металл стачивается тем медленнее, чем он износостойче. Пока цело лезвие, обмотку подтягивают.
     pub(crate) fn wear_adze(&mut self, i: usize) {
-        let wear = self.axe_wear() * 0.7;
+        let Some(ore) = self.settlers[i].adze else { return };
+        let lasting = match self.ores.nature(ore) {
+            Fate::Metal { wear, .. } => wear,
+            Fate::Burns(_) => 1.0,
+        };
+        let wear = self.axe_wear() * 0.5 / lasting;
         let s = &mut self.settlers[i];
         s.adze_wear += wear;
         if s.adze_wear >= 1.0 {
-            (s.has_adze, s.has_blade, s.adze_wear) = (false, true, 0.0);
+            (s.adze, s.adze_wear) = (None, 0.0);
             let name = s.name;
-            self.log(format!("{name}: обмотка тесла лопнула, лезвие цело"));
+            self.log(format!("{name}: тесло сточилось до обуха"));
         }
     }
 
-    /// Медь в огне и под камнем становится лезвием. Неудачную заготовку переплавить нечем,
-    /// но перековать можно.
+    /// Руда в огне показывает себя: горючая вспыхивает, из остальных куют лезвие.
+    /// Неудачную заготовку можно перековать.
     pub(crate) fn forge(&mut self, i: usize) -> bool {
-        if !self.settlers[i].has_nugget || !self.settlers[i].has_stone {
-            return false;
+        let Some(ore) = self.settlers[i].ore.filter(|_| self.settlers[i].has_stone) else { return false };
+        match self.ores.nature(ore) {
+            Fate::Burns(_) => {
+                self.stoke(i);
+                self.settlers[i].speech = Some(("Камень горит!", self.tick + 40));
+                return false;
+            }
+            Fate::Metal { heat, .. } if heat > self.heat() => {
+                self.assess(i, ore, false);
+                self.settlers[i].speech = Some(("Жару мало!", self.tick + 40));
+                return false;
+            }
+            Fate::Metal { .. } => {}
         }
         self.lamps[0].fuel = (self.lamps[0].fuel - 1.0).max(0.0);
         if !self.attempt(i, Craft::Smithing) {
             return false;
         }
+        self.assess(i, ore, true);
         let s = &mut self.settlers[i];
-        (s.has_nugget, s.has_blade) = (false, true);
+        (s.ore, s.blade) = (None, Some(ore));
         self.witness(i, Truth::Blade);
         true
     }
@@ -349,7 +366,7 @@ impl World {
     /// Лезвие, палка и верёвка становятся теслом.
     pub(crate) fn haft(&mut self, i: usize) -> bool {
         let s = &mut self.settlers[i];
-        if !(s.has_blade && s.has_stick && s.has_rope) {
+        if !(s.blade.is_some() && s.has_stick && s.has_rope) {
             return false;
         }
         s.has_rope = false;
@@ -357,7 +374,7 @@ impl World {
             return false;
         }
         let s = &mut self.settlers[i];
-        (s.has_blade, s.has_stick, s.has_adze, s.adze_wear) = (false, false, true, 0.0);
+        (s.adze, s.adze_wear, s.has_stick) = (s.blade.take(), 0.0, false);
         self.witness(i, Truth::Adze);
         true
     }

@@ -523,8 +523,11 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
                 // Бьют тем, что под рукой.
                 _ => [Tool::Axe, Tool::Stone, Tool::Stick].into_iter().find(|&t| s.wields(t)).unwrap_or(Tool::Hand),
             };
-            let wear = if tool == Tool::Adze { s.adze_wear } else { s.axe_wear };
-            produce::tool(pen, hand, Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8), tool, wear, look);
+            let swing = Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8);
+            if let Some(ore) = s.adze.filter(|_| tool == Tool::Adze) {
+                produce::adze(pen, hand - swing * 0.10, swing, 1.0, ore, s.adze_wear, look);
+            }
+            produce::tool(pen, hand, swing, tool, s.axe_wear, look);
         }
         Some(Action::Knock) => {
             // Колотушка: дощечка в одной руке, било в другой.
@@ -537,7 +540,11 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
             pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
         }
         Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
-        Some(Action::Haft) => produce::adze(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
+        Some(Action::Haft) => {
+            if let Some(ore) = s.blade {
+                produce::adze(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, ore, 0.0, look);
+            }
+        }
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         // Горшок в огне двигают палкой.
         Some(Action::Harden) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
