@@ -57,9 +57,15 @@ impl Pursuit {
             Goal::Gather(Item::Wood(_), _) | Goal::Fell(_) => Pursuit::Wood,
             Goal::Gather(..) => Pursuit::Forage,
             Goal::Cook => Pursuit::Cooking,
-            Goal::Furnish(..) | Goal::Twist | Goal::Dress(_) | Goal::Mould | Goal::Harden | Goal::Build(_) => {
-                Pursuit::Making
-            }
+            Goal::Furnish(..)
+            | Goal::Twist
+            | Goal::Dress(_)
+            | Goal::Mould
+            | Goal::Harden
+            | Goal::Build(_)
+            | Goal::Forge
+            | Goal::Haft
+            | Goal::Refit(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
             Goal::Talk(..) | Goal::Gathering => Pursuit::Company,
             Goal::Pastime(_) => Pursuit::Leisure,
@@ -126,17 +132,50 @@ impl Settler {
     }
 }
 
+impl Settler {
+    /// Чем человек занят, когда ему нечего делать: любимым, хотя бы понарошку.
+    pub fn dabbling(&self) -> Option<Pursuit> {
+        let free = self.goal == Goal::Idle
+            && self.plan.is_empty()
+            && self.carry.is_none()
+            && self.torch == 0
+            && self.listening.is_none();
+        self.favourite.filter(|_| free && !self.asleep())
+    }
+}
+
+impl Pursuit {
+    /// Как это выглядит в свободную минуту.
+    pub fn idling(self) -> &'static str {
+        match self {
+            Pursuit::Wood => "поигрывать поленцем",
+            Pursuit::Forage => "нюхать травинку",
+            Pursuit::Cooking => "крутиться у горшка",
+            Pursuit::Making => "строгать деревяшку",
+            Pursuit::Trials => "разглядывать камешек",
+            Pursuit::Company => "махать своим",
+            Pursuit::Leisure => "подбрасывать камешек",
+            Pursuit::Records => "чертить на коре",
+            Pursuit::Roaming => "всматриваться в край",
+        }
+    }
+}
+
 impl World {
     /// Дело сделано: к нему привыкают, а давно заброшенное отпускает.
     pub(crate) fn practise(&mut self, i: usize, goal: Goal) {
         let Some(done) = Pursuit::of(goal) else { return };
         let now = self.tick;
+        // Редкое дело запоминается сильнее: иначе болтовня, которой больше всего, забила бы остальное.
+        self.deeds[done as usize] += 1;
+        let mean = self.deeds.iter().sum::<u32>() as f32 / Pursuit::COUNT as f32;
+        let rarity = (mean / self.deeds[done as usize] as f32).clamp(0.2, 3.0);
         let s = &mut self.settlers[i];
         for p in Pursuit::ALL {
             let habit = &mut s.practice[p as usize];
             if p == done {
                 // Кто-то втягивается с первого раза, а кому-то всё равно.
-                *habit += (1.0 - *habit) * (0.02 + 0.08 * noise::hash01(s.face, 13, p as i64, 0));
+                *habit += (1.0 - *habit) * (0.02 + 0.08 * noise::hash01(s.face, 13, p as i64, 0)) * rarity;
             } else {
                 *habit *= 0.998;
             }

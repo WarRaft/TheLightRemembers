@@ -7,7 +7,7 @@ use crate::fruit::Savour;
 use crate::house::HOME_RADIUS;
 use crate::lore::{Belief, Source, Truth};
 use crate::society::Value;
-use crate::{Cut, Food, Goal, Hex, Item, Settler, World};
+use crate::{Aspect, Cut, Food, Goal, Hex, Item, Settler, World};
 
 /// Сколько знаков помещается на одном месте.
 pub const SIGNS: usize = 8;
@@ -19,6 +19,8 @@ const FEELING_TICKS: u64 = 1_500;
 pub enum Note {
     Truth(Truth),
     Food(Food, Savour),
+    /// Предостережение мастера: чего не делать. Сам секрет словами не передать.
+    Way(Aspect),
 }
 
 impl Note {
@@ -27,6 +29,7 @@ impl Note {
         match (self, other) {
             (Note::Truth(a), Note::Truth(b)) => a == b,
             (Note::Food(a, _), Note::Food(b, _)) => a == b,
+            (Note::Way(a), Note::Way(b)) => a == b,
             _ => false,
         }
     }
@@ -38,6 +41,7 @@ impl Note {
                 format!("{what} = {how}")
             }
             Note::Food(food, savour) => format!("{} = {}", food.label(), savour.gist()),
+            Note::Way(aspect) => aspect.warning(),
         }
     }
 }
@@ -101,7 +105,8 @@ impl World {
         }
         let fresh = |note: &Note| !carved().any(|n| n.same_subject(note));
         let learnt = Truth::VITAL.into_iter().filter(|t| !Truth::INBORN.contains(t) && s.holds(*t));
-        learnt.map(Note::Truth).find(fresh).or_else(|| {
+        let ways = Aspect::ALL.into_iter().filter(|&a| s.knows_how(a)).map(Note::Way);
+        learnt.map(Note::Truth).chain(ways).find(fresh).or_else(|| {
             let strong = s.lore.iter().filter(|b| b.savour.force.abs() > NOTEWORTHY);
             let strong = strong.filter(|b| fresh(&Note::Food(b.food, b.savour)));
             let best = strong.max_by(|a, b| a.savour.force.abs().total_cmp(&b.savour.force.abs()))?;
@@ -188,6 +193,13 @@ impl World {
         let mut learnt = Vec::new();
         let mut lie = false;
         for sign in fresh {
+            if let Note::Way(aspect) = sign.note {
+                self.settlers[i].read.push(sign.id);
+                if self.read_knack(i, aspect, sign.by) {
+                    learnt.push(sign);
+                }
+                continue;
+            }
             let s = &mut self.settlers[i];
             s.read.push(sign.id);
             lie |= s.disproves(&sign.note);
@@ -197,6 +209,7 @@ impl World {
                     s.realize(truth, Source::Carved(sign.by));
                     news
                 }
+                Note::Way(_) => false,
                 Note::Food(food, savour) => {
                     // Исправленный знак переубеждает того, кто знал это с доски.
                     let news = s.belief(food).is_none_or(|b| b.carved && b.savour.gist() != savour.gist());

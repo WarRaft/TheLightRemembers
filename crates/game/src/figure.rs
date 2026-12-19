@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{Action, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -178,7 +178,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     produce::belt(&pen, s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17, 0.93), hands.1, darker(shirt, 0.92), skin);
-    held(&pen, s, look, hands.1, t);
+    held(&pen, s, look, hands.1, motion.pace < 0.2, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
     let bowed = grieving
@@ -314,8 +314,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let working = s.work > 0;
     let pose = match s.doing(Slots::HANDS) {
         Some(
-            Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock, _)
+            Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein, _)
             | Action::Hew(_)
+            | Action::Forge
             | Action::Strike(_),
         ) if working => {
             let blow = (t * 9.0).sin();
@@ -336,12 +337,14 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             (vec2(0.10 + press, 0.64), vec2(0.36 - press, 0.66))
         }
         Some(Action::Harden) if working => (vec2(0.20, 0.60), vec2(0.42, 0.58 + 0.03 * (t * 3.0).sin())),
-        Some(Action::Craft(..)) if working => (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin())),
+        Some(Action::Craft(..) | Action::Refit(..)) if working => {
+            (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin()))
+        }
         Some(Action::Stuff(_)) if working => {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
         }
-        Some(Action::Sew(_) | Action::Twist | Action::Bind) if working => {
+        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Haft) if working => {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
@@ -412,6 +415,21 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) => {
             (idle.0, vec2(0.18, 0.95 + (t * 5.0).sin() * 0.07))
         }
+        _ if motion.pace < 0.2 => match s.dabbling() {
+            Some(Pursuit::Making) => (vec2(0.12, 0.66), vec2(0.24 + (t * 6.0).sin() * 0.05, 0.74)),
+            Some(Pursuit::Wood) => (vec2(0.10, 0.60), vec2(0.30, 0.66 + 0.05 * (t * 4.0).sin())),
+            Some(Pursuit::Forage) => (idle.0, vec2(0.20, 0.98 + 0.04 * (t * 1.5).sin())),
+            Some(Pursuit::Cooking) => {
+                let (sin, cos) = (t * 2.5).sin_cos();
+                (vec2(0.06, 0.60), vec2(0.32 + cos * 0.05, 0.74 + sin * 0.03))
+            }
+            Some(Pursuit::Trials) => (vec2(0.14, 0.70), vec2(0.32, 1.04 + 0.03 * (t * 2.0).sin())),
+            Some(Pursuit::Company) => (idle.0, vec2(0.40 + 0.08 * (t * 5.0).sin(), 1.22)),
+            Some(Pursuit::Leisure) => (idle.0, vec2(0.30, 0.64 + 0.03 * (t * 4.0).sin())),
+            Some(Pursuit::Records) => (vec2(0.16, 0.66), vec2(0.28 + 0.04 * (t * 5.0).sin(), 0.76)),
+            Some(Pursuit::Roaming) => (idle.0, vec2(0.20, 1.34)),
+            None => idle,
+        },
         _ => idle,
     };
     // Факел держат на отлёте, даже если вторая рука занята.
@@ -440,25 +458,73 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
     }
 }
 
+/// Чем занимают руки в свободную минуту: по этому видно, кто что любит.
+fn trinket(pen: &Pen, pursuit: Pursuit, look: Look, hand: Vec2, t: f32) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    let wood = paint(0.46, 0.30, 0.17);
+    match pursuit {
+        Pursuit::Making => {
+            // Фигурка и стружка из-под скола.
+            pen.limb(vec2(0.12, 0.64), vec2(0.12, 0.84), 0.07, paint(0.72, 0.54, 0.34));
+            pen.dot(vec2(0.12, 0.87), 0.045, paint(0.72, 0.54, 0.34));
+            pen.limb(hand, hand + vec2(-0.07, 0.05), 0.028, paint(0.72, 0.74, 0.82));
+            let fall = (t * 1.2).fract();
+            pen.dot(vec2(0.18, 0.66 - 0.5 * fall), 0.022, paint(0.86, 0.70, 0.46));
+        }
+        Pursuit::Wood => {
+            let turn = Vec2::from_angle(t * 1.5) * 0.16;
+            pen.limb(hand - turn, hand + turn, 0.075, wood);
+            pen.dot(hand + turn, 0.038, paint(0.82, 0.64, 0.40));
+        }
+        Pursuit::Forage => {
+            pen.limb(hand - vec2(0.02, 0.10), hand + vec2(0.0, 0.13), 0.022, paint(0.36, 0.58, 0.24));
+            for x in [-0.045, 0.045] {
+                pen.oval(hand + vec2(x, 0.08), vec2(0.045, 0.022), paint(0.46, 0.70, 0.30));
+            }
+        }
+        Pursuit::Cooking => pen.limb(hand, hand + vec2(0.14, -0.26), 0.035, wood),
+        Pursuit::Trials => produce::stone(pen, hand + vec2(0.03, 0.06), 0.06, look),
+        Pursuit::Leisure => {
+            let up = (t * 1.1).fract();
+            produce::stone(pen, hand + vec2(0.0, 0.06 + 1.6 * up * (1.0 - up)), 0.042, look);
+        }
+        Pursuit::Records => {
+            let strip = [vec2(0.04, 0.64), vec2(0.30, 0.64), vec2(0.28, 0.84), vec2(0.06, 0.84)];
+            pen.shape(&strip, paint(0.78, 0.62, 0.42));
+            for k in 0..3 {
+                let x = 0.10 + 0.05 * k as f32;
+                pen.limb(vec2(x, 0.70), vec2(x + 0.02, 0.78), 0.012, paint(0.30, 0.19, 0.12));
+            }
+            pen.limb(hand, hand + vec2(-0.05, 0.02), 0.022, paint(0.20, 0.18, 0.20));
+        }
+        Pursuit::Company | Pursuit::Roaming => {}
+    }
+}
+
 /// Инструмент по делу: его видно в ближней руке.
-fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
+fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
     let flint = look.paint(Color::new(0.58, 0.58, 0.64, 1.0));
     if s.torch > 0 {
         pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood);
     }
+    if let Some(p) = s.dabbling().filter(|_| still) {
+        return trinket(pen, p, look, hand, t);
+    }
     if s.work == 0 {
         return;
     }
     match s.doing(Slots::HANDS) {
-        Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Strike(_))) => {
+        Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Strike(_))) => {
             let tool = match a {
                 Action::Extract(tool, ..) => tool,
-                Action::Hew(_) => Tool::Axe,
+                Action::Hew(_) => Tool::Adze,
+                Action::Forge => Tool::Stone,
                 // Бьют тем, что под рукой.
                 _ => [Tool::Axe, Tool::Stone, Tool::Stick].into_iter().find(|&t| s.wields(t)).unwrap_or(Tool::Hand),
             };
-            produce::tool(pen, hand, Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8), tool, look);
+            let wear = if tool == Tool::Adze { s.adze_wear } else { s.axe_wear };
+            produce::tool(pen, hand, Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8), tool, wear, look);
         }
         Some(Action::Knock) => {
             // Колотушка: дощечка в одной руке, било в другой.
@@ -470,12 +536,13 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
         Some(Action::Twist) => {
             pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
         }
-        Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, look),
+        Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
+        Some(Action::Haft) => produce::adze(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         // Горшок в огне двигают палкой.
         Some(Action::Harden) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
-        Some(Action::Craft(..)) => {
+        Some(Action::Craft(..) | Action::Refit(..)) => {
             // Камнем, как молотком.
             let head = hand + vec2(0.20, 0.05);
             pen.limb(hand - vec2(0.05, 0.01), head, 0.04, wood);

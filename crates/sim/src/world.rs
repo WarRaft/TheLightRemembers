@@ -7,6 +7,7 @@ use crate::settler::{Garment, NAMES, Trait};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
+use crate::{Aspect, Pursuit};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -49,6 +50,8 @@ pub struct Tile {
     pub logs: u32,
     /// Кора со ствола снята.
     pub bare: bool,
+    /// В скале видна медная жила.
+    pub vein: bool,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -127,6 +130,9 @@ pub struct Stats {
     /// Сколько узнали по случаю и сколько опытом.
     pub by_chance: u32,
     pub by_trial: u32,
+    /// Неудачи в ремёслах и утраченные секреты.
+    pub flops: u32,
+    pub forgotten: u32,
     /// Горшки готовые и треснувшие в огне, и сколько раз варили.
     pub pots: u32,
     pub cracked: u32,
@@ -154,6 +160,10 @@ pub struct World {
     /// Законы глины и всё, что из неё вылепили.
     pub(crate) earth: Earth,
     pub(crate) ware: Ware,
+    /// Какие секреты ремёсел помнит хоть кто-то, по `Aspect`.
+    pub(crate) secrets: [bool; Aspect::COUNT],
+    /// Сколько раз кто-либо занимался каждым занятием.
+    pub(crate) deeds: [u32; Pursuit::COUNT],
     /// Что засыпано в горшок.
     pub(crate) pot: Option<Kind>,
     /// Законы о плодах, по `Kind::index`.
@@ -207,6 +217,7 @@ impl World {
                 sticks: 0,
                 logs: 0,
                 bare: false,
+                vein: false,
             };
             tiles.insert(h, tile);
         }
@@ -222,6 +233,8 @@ impl World {
             stock: [0; Item::COUNT],
             earth: Earth::new(seed),
             ware: Ware::default(),
+            secrets: [false; Aspect::COUNT],
+            deeds: [0; Pursuit::COUNT],
             pot: None,
             laws: Law::all(seed),
             heats: Heat::all(seed),
@@ -290,6 +303,11 @@ impl World {
                 s.realize(truth, Source::Seen);
             }
         }
+        for s in &mut self.settlers {
+            for aspect in Aspect::ALL {
+                s.retain(aspect, 0, Source::Seen, self.tick, true);
+            }
+        }
     }
 
     pub(crate) fn fresh_id(&mut self) -> u32 {
@@ -302,6 +320,7 @@ impl World {
         self.breathe();
         self.burn();
         self.dry();
+        self.fade();
         self.besiege();
         for i in 0..self.settlers.len() {
             self.live(i);
@@ -415,7 +434,9 @@ impl World {
                 let share = 0.01 + 0.03 * noise::hash01(seed ^ 269, 0, 0, 0);
                 let fallen = open && hex.distance(Hex::ORIGIN) > 3 && noise::hash01(roll, 2, 0, 0) < share;
                 let (sticks, logs) = (branches(roll), fallen as u32);
-                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks, logs, bare: false }
+                let ore = 0.06 + 0.12 * noise::hash01(seed ^ 307, 0, 0, 0);
+                let vein = terrain == Terrain::Rock && noise::hash01(roll, 3, 0, 0) < ore;
+                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks, logs, bare: false, vein }
             })
             .terrain
     }
@@ -667,6 +688,7 @@ mod tests {
     use super::*;
     use crate::act::ROPE_FIBER;
     use crate::clay::POT_CLAY;
+    use crate::craft::Craft;
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
@@ -947,7 +969,7 @@ mod tests {
     }
 
     fn furnish(world: &mut World, piece: Piece, pos: Hex, owner: Option<u32>) {
-        world.furniture.push(Furniture { pos, piece, owner, done: true });
+        world.furniture.push(Furniture { pos, piece, owner, done: true, fine: false });
     }
 
     #[test]
@@ -1356,6 +1378,7 @@ mod tests {
         let savour = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
         for s in &mut world.settlers {
             s.truths.clear();
+            s.knacks.clear();
         }
         // Первый верит слуху и вырезает его, второй читает.
         world.settlers[0].lore.push(Belief { food, savour, told_by: Some(9), sure: false, carved: false });
@@ -1435,6 +1458,7 @@ mod tests {
         assert!(world.bind(0) && !world.bind(0), "на второй топор нужно всё заново");
         let s = &world.settlers[0];
         assert!(s.has_axe && !s.has_stick && !s.has_flake && !s.has_rope);
+        assert!(!s.wields(Tool::Adze), "доску каменным топором не вытесать");
         world.extract(0, tree, Tool::Axe, Thing::Trunk);
         world.tiles.get_mut(&tree).unwrap().logs = 2;
         // С факелом бревна не поднять, зато можно расколоть на месте.
@@ -1443,12 +1467,81 @@ mod tests {
         world.extract(0, tree, Tool::Axe, Thing::Log);
         assert_eq!(world.settlers[0].carried(billet), 4);
         assert!(4.0 * Cut::Billet.fire() < Cut::Log.fire(), "колют с потерями");
+        // Доску берёт только металл: медь куют, насаживают на палку и тешут.
+        world.settlers[0].has_nugget = true;
+        assert!(world.forge(0) && world.settlers[0].has_blade);
+        (world.settlers[0].has_stick, world.settlers[0].has_rope) = (true, true);
+        assert!(world.haft(0) && world.settlers[0].wields(Tool::Adze));
         world.hew(0);
         assert_eq!(world.settlers[0].carried(plank), 4);
         (world.settlers[0].torch, world.settlers[0].carry) = (0, None);
         world.extract(0, tree, Tool::Hand, Thing::Log);
         assert_eq!((world.settlers[0].carried(log), world.settlers[0].room(log)), (1, 0));
         assert_eq!(world.tiles[&tree].logs, 0);
+    }
+
+    #[test]
+    fn a_lost_secret_throws_the_colony_back() {
+        let mut world = World::new(1);
+        world.settlers.truncate(2);
+        world.settlers[1].pos = world.settlers[0].pos;
+        let mut tries = 0;
+        while !world.settlers[0].has_axe {
+            (world.settlers[0].has_stick, world.settlers[0].has_flake, world.settlers[0].has_rope) = (true, true, true);
+            world.tick += 1;
+            world.bind(0);
+            // Верёвка пропадает и при неудаче.
+            assert!(!world.settlers[0].has_rope);
+            tries += 1;
+            assert!(tries <= 5, "отвергнутое не повторяют");
+        }
+        assert!(world.settlers[0].master_of(Craft::Binding));
+        // Кто смотрел со стороны, за раз подметил не больше одного, а слова лишь предостерегают.
+        assert!(!world.settlers[1].master_of(Craft::Binding));
+        let knows = |w: &World| w.settlers[1].knacks.iter().filter(|k| k.right()).count();
+        assert!(knows(&world) <= 1);
+        while let Some(aspect) = world.knack_for(&world.settlers[0], &world.settlers[1]) {
+            world.teach_knack(0, 1, aspect);
+        }
+        assert!(knows(&world) <= 1 && !world.makes(&world.settlers[1], Craft::Binding));
+        // Мастер вяжет и для того, кто не умеет.
+        (world.settlers[0].has_stick, world.settlers[0].has_flake, world.settlers[0].has_rope) = (true, true, true);
+        assert!(world.bind(0) && world.settlers.iter().all(|s| s.has_axe));
+        // Работа стирает топор, и однажды он разваливается.
+        while world.settlers[0].has_axe {
+            world.wear_axe(0);
+        }
+        // Без дела секрет забывается: сперва тем, кто лишь видел, потом и мастером.
+        assert!(world.secrets[Aspect::Soak as usize]);
+        world.tick = 50 * 2_000;
+        world.fade();
+        assert!(world.settlers.iter().all(|s| s.knacks.is_empty()) && !world.secrets[Aspect::Soak as usize]);
+        assert_eq!(world.stats.forgotten, 2);
+        // Что топор бывает, ещё помнят. Как его вязать — уже нет.
+        assert!(world.settlers[0].holds(Truth::Axe) && !world.settlers[0].master_of(Craft::Binding));
+    }
+
+    #[test]
+    fn a_board_unfolds_down_to_a_vein_in_the_rock() {
+        let mut world = wise(1);
+        for (hex, vein) in [(Hex::new(0, 4), false), (Hex::new(1, 4), true)] {
+            let tile = world.tiles.get_mut(&hex).unwrap();
+            (tile.terrain, tile.crop, tile.logs, tile.vein) = (Terrain::Rock, None, 0, vein);
+        }
+        *world.stock_mut(Item::Fiber) = ROPE_FIBER;
+        world.woodpile[Cut::Billet as usize][0] = 4;
+        let table = Hex::new(3, 0);
+        furnish(&mut world, Piece::Table, table, None);
+        let plan = world.plan(&world.settlers[0], Goal::Refit(Piece::Table, table)).unwrap();
+        let at = |want: &dyn Fn(&Action) -> bool| plan.iter().position(want).unwrap_or_else(|| panic!("{plan:?}"));
+        let steps = [
+            at(&|a| matches!(a, Action::Extract(Tool::Stone, Thing::Vein, _))),
+            at(&|a| *a == Action::Forge),
+            at(&|a| *a == Action::Haft),
+            at(&|a| matches!(a, Action::Hew(_))),
+            at(&|a| matches!(a, Action::Refit(..))),
+        ];
+        assert!(steps.is_sorted(), "{plan:?}");
     }
 
     #[test]

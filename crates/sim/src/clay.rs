@@ -1,6 +1,7 @@
 //! Глина: у воды мнётся, у огня сохнет, в огне твердеет. Сырая в огне трескается.
 //! Горшок над костром один на всех. Вечного горшка нет, и по трещинам видно, сколько ему осталось.
 
+use crate::craft::Craft;
 use crate::settler::Trait;
 use crate::{Goal, Hex, Item, Settler, Thing, Tool, Truth, World, noise};
 
@@ -80,6 +81,9 @@ impl World {
             self.stats.cracked += 1;
             self.settlers[i].speech = Some(("Треснул!", self.tick + 40));
             self.log(format!("{name}: сырой горшок треснул в огне"));
+        } else if !self.attempt(i, Craft::Pottery) {
+            self.ware.shards_until = self.tick + SHARD_TICKS;
+            self.stats.cracked += 1;
         } else {
             self.witness(i, Truth::DryHardens);
             (self.ware.crock, self.ware.shards_until) = (Some(0), 0);
@@ -124,11 +128,11 @@ impl World {
             return options.push((s.goal, 0.6));
         }
         let busy = self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Mould | Goal::Harden));
-        if busy || self.is_high() || s.carry.is_some_and(|c| c.0 != Item::Clay) {
+        if busy || self.is_high() || !self.makes(s, Craft::Pottery) || s.carry.is_some_and(|c| c.0 != Item::Clay) {
             return;
         }
         // Кто не знает, что выйдет, берётся за это только из любопытства.
-        let Some(eager) = (if s.holds(Truth::DryHardens) { Some(0.45) } else { s.leisure(self.tick) }) else {
+        let Some(eager) = (if s.holds(Truth::DryHardens) { Some(0.45) } else { self.urge(s, Craft::Pottery) }) else {
             return;
         };
         match self.drying() {

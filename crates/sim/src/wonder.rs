@@ -5,9 +5,10 @@
 //! - **Опыт.** Действие и предмет, которые ещё не сводили вместе. Этим занимаются на досуге: любознательные чаще, остальные реже.
 
 use crate::act::ROPE_FIBER;
+use crate::craft::Craft;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
-use crate::{Action, Cut, Goal, Hex, Item, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Settler, World, noise};
 
 const FEELING_TICKS: u64 = 1_500;
 /// Дальше этого ради опыта не ходят.
@@ -18,7 +19,10 @@ type Spot = Option<(u32, i32, i32)>;
 impl Goal {
     /// Затея ради ответа, а не ради пользы.
     pub(crate) fn experiment(self) -> bool {
-        matches!(self, Goal::Probe(..) | Goal::Burn(_) | Goal::Bind | Goal::Mould | Goal::Harden)
+        matches!(
+            self,
+            Goal::Probe(..) | Goal::Burn(_) | Goal::Bind | Goal::Mould | Goal::Harden | Goal::Forge | Goal::Haft
+        )
     }
 }
 
@@ -46,8 +50,8 @@ impl World {
             let Goal::Probe(tool, thing, _) = goal else { continue };
             let woody = if matches!(thing, Thing::Tree | Thing::Trunk | Thing::Log) { want } else { 0.0 };
             let mut need = if safe { 0.6 * woody } else { 0.85 * woody };
-            if safe && tool == Tool::Axe && s.has_axe {
-                // Новый топор в руках — сам по себе повод.
+            if safe && matches!(tool, Tool::Axe | Tool::Adze) && s.wields(tool) {
+                // Новый инструмент в руках — сам по себе повод.
                 need = need.max(0.4);
             }
             let score = need - 0.01 * steps as f32;
@@ -83,18 +87,42 @@ impl World {
         let ripe = hint.into_iter().all(|(a, b)| s.holds(Truth::Yields(a, b))) && !s.holds(Truth::Axe);
         let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
         let rock = around[Thing::Rock as usize].is_some();
-        let bind = ripe && !rival && self.has_parts(s, rock);
+        let bind = ripe && !rival && self.makes(s, Craft::Binding) && self.has_parts(s, rock);
+        // Тяжёлый рыжий камешек не бьётся, а мнётся. Что будет, если его нагреть? А если привязать?
+        let smith = s.has_nugget
+            && s.has_stone
+            && self.makes(s, Craft::Smithing)
+            && !s.holds(Truth::Blade)
+            && self.lamps[0].fuel > 12.0;
+        let haft = s.has_blade && !s.holds(Truth::Adze) && s.holds(Truth::Axe) && self.can_haft(s, rock);
 
         // Начатый доводят до конца, даже если в голове уже новый.
         let free = s.carry.is_none() || s.goal.experiment();
-        let Some(score) = s.leisure(self.tick).filter(|_| free && !self.is_high()) else { return };
+        if !free || self.is_high() {
+            return;
+        }
+        let works = [
+            (bind, Goal::Bind, Craft::Binding),
+            (smith, Goal::Forge, Craft::Smithing),
+            (haft, Goal::Haft, Craft::Binding),
+        ];
+        if let Some((_, goal, craft)) = works.into_iter().find(|w| w.0) {
+            if let Some(score) = self.urge(s, craft) {
+                options.push((goal, score + 0.05));
+            }
+            return;
+        }
+        let Some(score) = s.leisure(self.tick) else { return };
         let begun = ideas.iter().copied().find(|g| g.same_kind(s.goal));
-        if bind && begun.is_none() {
-            options.push((Goal::Bind, score + 0.05));
-        } else if !ideas.is_empty() {
+        if !ideas.is_empty() {
             let idea = begun.unwrap_or_else(|| ideas[self.whim(s, 67, ideas.len())]);
             options.push((idea, score));
         }
+    }
+
+    /// Тянет ли взяться за дело, в котором ещё не мастер. Неудача раззадоривает: ждать новой затеи не нужно.
+    pub(crate) fn urge(&self, s: &Settler, craft: Craft) -> Option<f32> {
+        s.leisure(self.tick).or_else(|| s.stung_by(craft).then(|| 0.15 + 0.2 * s.curiosity()))
     }
 
     /// Чего человек ещё не пробовал, но мог бы: инструмент, вещь и сколько до неё шагов.
@@ -125,7 +153,7 @@ impl World {
         }
         // А это пробуют у костра, с тем, что уже принесли.
         let billet = Item::Wood(Cut::Billet);
-        let crafts = [(Tool::Hand, Thing::Fiber, Item::Fiber, ROPE_FIBER), (Tool::Axe, Thing::Billet, billet, 1)];
+        let crafts = [(Tool::Hand, Thing::Fiber, Item::Fiber, ROPE_FIBER), (Tool::Adze, Thing::Billet, billet, 1)];
         for (tool, thing, item, n) in crafts {
             let free = s.carry.is_none_or(|c| c.0 == item);
             if safe && free && at_hand(tool) && self.stock(item) + s.carried(item) >= n && news(tool, thing) {
@@ -140,7 +168,9 @@ impl World {
         let s = &self.settlers[i];
         let at = |h: Hex| self.tiles.get(&h).and_then(|t| Thing::at(t).map(|thing| (thing, t.bare)));
         let beside = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Rock));
+        let vein = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Vein));
         let (truth, line) = match at(s.pos) {
+            _ if vein && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Vein), "Рыжий камень! Тяжёлый какой!"),
             _ if beside && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Rock), "Камень упал и раскололся!"),
             _ if beside => (Truth::Yields(Tool::Hand, Thing::Rock), "От скалы отвалился камень!"),
             Some((Thing::Tree, _)) => (Truth::Yields(Tool::Hand, Thing::Tree), "Ветка сама сломалась!"),

@@ -4,7 +4,7 @@
 use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Shape, Size};
 use tlr_sim::wood::{Bark, Crown};
-use tlr_sim::{Breed, Cut, Fruit, Fuel, Kind, Note, Settler, Thing, Tool, Truth};
+use tlr_sim::{Aspect, Breed, Cut, Fruit, Fuel, Kind, Note, Settler, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -245,7 +245,7 @@ pub fn bundle(pen: &Pen, cut: Cut, n: u32, s: &Settler, look: Look) {
 }
 
 /// Камень или палка в кисти; `dir` — куда замахнулись.
-pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, look: Look) {
+pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, wear: f32, look: Look) {
     match tool {
         Tool::Hand => {}
         Tool::Stick => {
@@ -253,7 +253,8 @@ pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, look: Look) {
         }
         Tool::Stone => stone(pen, hand + dir * 0.06, 0.10, look),
         Tool::Flake => flake(pen, hand + dir * 0.07, dir, 0.11, look),
-        Tool::Axe => axe(pen, hand - dir * 0.10, dir, 1.0, look),
+        Tool::Axe => axe(pen, hand - dir * 0.10, dir, 1.0, wear, look),
+        Tool::Adze => adze(pen, hand - dir * 0.10, dir, 1.0, wear, look),
     }
 }
 
@@ -268,16 +269,55 @@ pub fn flake(pen: &Pen, at: Vec2, dir: Vec2, r: f32, look: Look) {
     pen.shape(&shine, look.paint(Color::new(0.80, 0.83, 0.90, 1.0)));
 }
 
-/// Топор: видно всё, из чего он связан, — палку, скол и верёвку.
-pub fn axe(pen: &Pen, butt: Vec2, dir: Vec2, k: f32, look: Look) {
+/// Обмотка: чем больше износ, тем сильнее она разлохмачена.
+fn lashing(pen: &Pen, head: Vec2, dir: Vec2, k: f32, wear: f32, look: Look) {
     let side = vec2(dir.y, -dir.x);
-    let head = butt + dir * 0.44 * k;
-    pen.limb(butt, butt + dir * 0.52 * k, 0.05 * k, look.paint(Color::new(0.46, 0.30, 0.17, 1.0)));
-    flake(pen, head + side * 0.07 * k, side, 0.13 * k, look);
     for t in [-0.035, 0.0, 0.035] {
         let c = head + dir * t * k;
         pen.limb(c - side * 0.035 * k, c + side * 0.035 * k, 0.018 * k, look.paint(CORD));
     }
+    for n in 0..(wear * 5.0) as u32 {
+        let c = head + dir * (0.02 * n as f32 - 0.04) * k - side * 0.03 * k;
+        pen.limb(c, c - side * (0.05 + 0.02 * n as f32) * k - dir * 0.05 * k, 0.012 * k, look.paint(CORD));
+    }
+}
+
+/// Топор: видно всё, из чего он связан, — палку, скол и верёвку. Скол от работы крошится.
+pub fn axe(pen: &Pen, butt: Vec2, dir: Vec2, k: f32, wear: f32, look: Look) {
+    let side = vec2(dir.y, -dir.x);
+    let head = butt + dir * 0.44 * k;
+    pen.limb(butt, butt + dir * 0.52 * k, 0.05 * k, look.paint(Color::new(0.46, 0.30, 0.17, 1.0)));
+    flake(pen, head + side * 0.07 * k, side, (0.13 - 0.05 * wear) * k, look);
+    lashing(pen, head, dir, k, wear, look);
+}
+
+pub const COPPER: Color = Color::new(0.84, 0.46, 0.26, 1.0);
+/// Прозелень на меди: по ней жилу и узнают в скале.
+pub const PATINA: Color = Color::new(0.28, 0.62, 0.52, 1.0);
+
+/// Медное лезвие.
+pub fn blade(pen: &Pen, at: Vec2, dir: Vec2, r: f32, look: Look) {
+    let side = vec2(-dir.y, dir.x);
+    let edge = [at - dir * r - side * r * 0.35, at - dir * r + side * r * 0.35];
+    let tip = [at + dir * r + side * r * 0.75, at + dir * r - side * r * 0.75];
+    pen.shape(&[edge[0], edge[1], tip[0], tip[1]], look.paint(COPPER));
+    pen.limb(tip[0], tip[1], 0.22 * r, look.paint(Color::new(1.0, 0.76, 0.55, 1.0)));
+}
+
+/// Самородок.
+pub fn nugget(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    pen.dot(at, r, look.paint(darker(COPPER, 0.7)));
+    pen.dot(at + vec2(-0.2, 0.2) * r, r * 0.7, look.paint(COPPER));
+    pen.dot(at + vec2(0.45, -0.35) * r, r * 0.35, look.paint(PATINA));
+}
+
+/// Тесло: медное лезвие поперёк палки.
+pub fn adze(pen: &Pen, butt: Vec2, dir: Vec2, k: f32, wear: f32, look: Look) {
+    let side = vec2(dir.y, -dir.x);
+    let head = butt + dir * 0.46 * k;
+    pen.limb(butt, butt + dir * 0.52 * k, 0.05 * k, look.paint(Color::new(0.46, 0.30, 0.17, 1.0)));
+    blade(pen, head + side * 0.10 * k, (side - dir * 0.45).normalize(), 0.11 * k, look);
+    lashing(pen, head, dir, k, wear, look);
 }
 
 /// Моток верёвки.
@@ -295,7 +335,16 @@ pub fn belt(pen: &Pen, s: &Settler, look: Look) {
         timber(pen, ends, 0.13, Cut::Stick, bark(Breed::all()[2]), look);
     }
     if s.has_axe {
-        axe(pen, vec2(-0.14, 0.26), vec2(-0.12, 0.99), 0.85, look);
+        axe(pen, vec2(-0.14, 0.26), vec2(-0.12, 0.99), 0.85, s.axe_wear, look);
+    }
+    if s.has_adze {
+        adze(pen, vec2(0.10, 0.24), vec2(0.12, 0.99), 0.70, s.adze_wear, look);
+    }
+    if s.has_nugget {
+        nugget(pen, vec2(0.21, 0.48), 0.05, look);
+    }
+    if s.has_blade {
+        blade(pen, vec2(0.20, 0.50), vec2(0.0, -1.0), 0.07, look);
     }
     if s.has_rope {
         rope(pen, vec2(-0.02, 0.52), 0.065, look);
@@ -360,13 +409,18 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Thing::Fiber => blades(pen, c, paint(0.62, 0.55, 0.25)),
                 Thing::Grass => blades(pen, c, paint(0.20, 0.48, 0.18)),
                 Thing::Rock => stone(pen, c, 0.075, look),
+                Thing::Vein => {
+                    stone(pen, c, 0.075, look);
+                    pen.limb(c - vec2(0.04, 0.02), c + vec2(0.04, 0.03), 0.022, look.paint(COPPER));
+                }
                 Thing::Clay => lump(pen, c, 0.07, look),
                 Thing::Water => pen.oval(c, vec2(0.07, 0.04), paint(0.20, 0.40, 0.75)),
             }
             match tool {
                 Tool::Stone => stone(pen, at, 0.038, look),
                 Tool::Flake => flake(pen, at, vec2(0.3, 0.95), 0.045, look),
-                Tool::Axe => axe(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, look),
+                Tool::Axe => axe(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, 0.0, look),
+                Tool::Adze => adze(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, 0.0, look),
                 Tool::Stick => pen.limb(at - vec2(0.02, 0.05), at + vec2(0.02, 0.05), 0.022, brown),
                 Tool::Hand => pen.dot(at, 0.026, paint(0.86, 0.62, 0.46)),
             }
@@ -374,7 +428,8 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 (_, Thing::Tree) => piece(right, Cut::Stick),
                 (Tool::Axe, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
                 (Tool::Axe, Thing::Log) => piece(right, Cut::Billet),
-                (Tool::Axe, Thing::Billet) => piece(right, Cut::Plank),
+                (Tool::Adze, Thing::Billet) => piece(right, Cut::Plank),
+                (Tool::Stone, Thing::Vein) => nugget(pen, at + vec2(right, 0.0), 0.05, look),
                 (Tool::Flake, Thing::Trunk) => piece(right, Cut::Bark),
                 // Вмятина от пальцев.
                 (_, Thing::Clay) => {
@@ -392,7 +447,40 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             piece(left - 0.02, Cut::Stick);
             flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
             rope(pen, at + vec2(0.02, 0.0), 0.04, look);
-            axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, look);
+            axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, 0.0, look);
+        }
+        Note::Truth(Truth::Blade) => {
+            nugget(pen, at + vec2(left - 0.02, 0.0), 0.045, look);
+            blaze(pen, at + vec2(-0.04, 0.0), look);
+            stone(pen, at + vec2(0.06, 0.0), 0.038, look);
+            blade(pen, at + vec2(right, 0.0), vec2(0.0, -1.0), 0.06, look);
+        }
+        Note::Truth(Truth::Adze) => {
+            blade(pen, at + vec2(left - 0.02, 0.0), vec2(0.0, -1.0), 0.05, look);
+            piece(-0.05, Cut::Stick);
+            rope(pen, at + vec2(0.06, 0.0), 0.035, look);
+            adze(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, 0.0, look);
+        }
+        // Предостережение: дело и красный крест.
+        Note::Way(aspect) => {
+            let c = at + vec2(left, 0.0);
+            match aspect {
+                Aspect::Soak => rope(pen, c, 0.06, look),
+                Aspect::Knot => axe(pen, c - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.34, 0.0, look),
+                Aspect::Temper => lump(pen, c, 0.07, look),
+                Aspect::Hearth => crock(pen, c - vec2(0.0, 0.06), 0.07, raw_clay(1.0), look),
+                Aspect::Heat => blaze(pen, c, look),
+                Aspect::Blow => nugget(pen, c, 0.055, look),
+                Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, look),
+            }
+            // Которая это тонкость, видно по числу зарубок.
+            for n in 0..=*aspect as u32 {
+                let x = -0.06 + 0.022 * n as f32;
+                pen.limb(at + vec2(x, -0.03), at + vec2(x, 0.03), 0.010, brown);
+            }
+            let (c, red) = (at + vec2(right, 0.0), paint(0.72, 0.12, 0.10));
+            pen.limb(c + vec2(-0.05, -0.05), c + vec2(0.05, 0.05), 0.026, red);
+            pen.limb(c + vec2(-0.05, 0.05), c + vec2(0.05, -0.05), 0.026, red);
         }
         Note::Truth(Truth::WetCracks | Truth::DryHardens) => {
             let wet = matches!(note, Note::Truth(Truth::WetCracks));

@@ -1,0 +1,364 @@
+//! Секреты ремёсел. Знать, что из палки, скола и верёвки выходит топор, мало:
+//! нужно ещё знать, как вязать. Верный ответ здесь тот же, что и в жизни.
+//!
+//! Секрет находят неудачами или подсматривают у мастера, если смотрят внимательно.
+//! Словами и знаками на коре ремеслу не научить: они предупреждают лишь о частой ошибке.
+//! Мастер делает и для других, поэтому сами они не учатся. Сделанное руками помнится долго,
+//! увиденное — вдвое меньше, а без дела забывается всё. Когда секрет не помнит никто,
+//! он утрачен: инструменты износятся, и путь к новым придётся искать заново.
+
+use crate::lore::Source;
+use crate::{Note, Pursuit, Settler, Truth, World, noise};
+
+const SIGHT: u32 = 4;
+/// Частая ошибка: о ней рассказывают и пишут.
+const PITFALL: u8 = 1;
+
+/// Одна тонкость ремесла.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aspect {
+    Soak,
+    Knot,
+    Temper,
+    Hearth,
+    Heat,
+    Blow,
+    Edge,
+}
+
+impl Aspect {
+    pub const COUNT: usize = 7;
+    pub const ALL: [Aspect; Self::COUNT] =
+        [Aspect::Soak, Aspect::Knot, Aspect::Temper, Aspect::Hearth, Aspect::Heat, Aspect::Blow, Aspect::Edge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Aspect::Soak => "верёвка",
+            Aspect::Knot => "обмотка",
+            Aspect::Temper => "глина",
+            Aspect::Hearth => "обжиг",
+            Aspect::Heat => "жар",
+            Aspect::Blow => "удар",
+            Aspect::Edge => "кромка",
+        }
+    }
+
+    /// Что можно попробовать и что из этого выходит. Первый ответ верный.
+    const fn ways(self) -> [(&'static str, &'static str); 3] {
+        match self {
+            Aspect::Soak => {
+                [("мокрая", "гнётся и ложится плотно"), ("сухая", "лопнула на изгибе"), ("жирная", "соскользнула")]
+            }
+            Aspect::Knot => {
+                [("крест-накрест", "не шелохнётся"), ("кольцом", "скол выпал"), ("одним узлом", "скол провернулся")]
+            }
+            Aspect::Temper => {
+                [("с песком", "сохнет ровно"), ("чистая", "пошла трещинами"), ("с галькой", "галька разорвала стенку")]
+            }
+            Aspect::Hearth => [
+                ("сперва у жара, потом в огонь", "прокалилась насквозь"),
+                ("сразу в пламя", "лопнула от жара"),
+                ("на остывших углях", "размокла, как сырая"),
+            ],
+            Aspect::Heat => [
+                ("до тёмно-красного", "мнётся, как воск"),
+                ("холодная", "треснула под камнем"),
+                ("добела", "потекла в золу"),
+            ],
+            Aspect::Blow => [
+                ("часто и легко, к краю", "вытянулось лезвие"),
+                ("сильно в середину", "вышла лепёшка"),
+                ("по самому краю", "край расслоился"),
+            ],
+            Aspect::Edge => [
+                ("отбить холодной", "кромка стала твёрдой"),
+                ("оставить калёной", "кромка смялась"),
+                ("только заточить", "кромка сразу затупилась"),
+            ],
+        }
+    }
+
+    /// Чего не делать: только это и можно передать словами.
+    pub fn warning(self) -> String {
+        format!("{}: не {}", self.label(), self.way(PITFALL).0)
+    }
+
+    /// Как делают и чем кончается.
+    pub fn way(self, choice: u8) -> (&'static str, &'static str) {
+        self.ways()[choice as usize % 3]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Craft {
+    /// Привязать скол или медь к палке.
+    Binding,
+    Pottery,
+    Smithing,
+}
+
+impl Craft {
+    pub const ALL: [Craft; 3] = [Craft::Binding, Craft::Pottery, Craft::Smithing];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Craft::Binding => "Вязать инструмент",
+            Craft::Pottery => "Обжигать горшки",
+            Craft::Smithing => "Ковать медь",
+        }
+    }
+
+    pub fn aspects(self) -> &'static [Aspect] {
+        match self {
+            Craft::Binding => &[Aspect::Soak, Aspect::Knot],
+            Craft::Pottery => &[Aspect::Temper, Aspect::Hearth],
+            Craft::Smithing => &[Aspect::Heat, Aspect::Blow, Aspect::Edge],
+        }
+    }
+}
+
+/// Что человек помнит об одной тонкости: верный способ или тот, который не годится.
+#[derive(Clone, Copy, Debug)]
+pub struct Knack {
+    pub aspect: Aspect,
+    pub choice: u8,
+    pub from: Source,
+    /// Когда вспоминал об этом в последний раз и сколько раз делал сам.
+    last: u64,
+    times: u32,
+}
+
+impl Knack {
+    pub fn right(&self) -> bool {
+        self.choice == 0
+    }
+}
+
+impl Settler {
+    pub fn knows_how(&self, aspect: Aspect) -> bool {
+        self.knacks.iter().any(|k| k.aspect == aspect && k.right())
+    }
+
+    fn warned(&self, aspect: Aspect) -> bool {
+        self.knacks.iter().any(|k| k.aspect == aspect && (k.right() || k.choice == PITFALL))
+    }
+
+    /// Знает ли ремесло целиком.
+    pub fn master_of(&self, craft: Craft) -> bool {
+        craft.aspects().iter().all(|&a| self.knows_how(a))
+    }
+
+    /// Сколько тиков это держится в памяти. Память у всех разная, а руки помнят дольше головы.
+    fn span(&self, k: &Knack) -> f32 {
+        let memory = 12_000.0 + 14_000.0 * noise::hash01(self.face, 19, 0, 0);
+        let hands = if k.times == 0 { 0.5 } else { 1.0 + 0.3 * k.times.min(5) as f32 };
+        memory * hands * (1.0 + 0.5 * self.practice[Pursuit::Making as usize])
+    }
+
+    /// Насколько свежо воспоминание: 1 — только что, 0 — забыто.
+    pub fn freshness(&self, k: &Knack, now: u64) -> f32 {
+        (1.0 - now.saturating_sub(k.last) as f32 / self.span(k)).max(0.0)
+    }
+
+    pub(crate) fn retain(&mut self, aspect: Aspect, choice: u8, from: Source, now: u64, by_hand: bool) {
+        if choice == 0 {
+            // Зная верное, о негодном не думают.
+            self.knacks.retain(|k| k.aspect != aspect || k.right());
+        } else if self.knows_how(aspect) {
+            return;
+        }
+        match self.knacks.iter_mut().find(|k| k.aspect == aspect && k.choice == choice) {
+            Some(k) => (k.last, k.times) = (now, k.times + by_hand as u32),
+            None => self.knacks.push(Knack { aspect, choice, from, last: now, times: by_hand as u32 }),
+        }
+    }
+
+    /// Брался ли уже за это ремесло. Неудача раззадоривает.
+    pub(crate) fn stung_by(&self, craft: Craft) -> bool {
+        self.knacks.iter().any(|k| craft.aspects().contains(&k.aspect))
+    }
+}
+
+impl World {
+    /// Браться ли самому. Пока жив мастер, это его дело, а без него пробуют все.
+    pub(crate) fn makes(&self, s: &Settler, craft: Craft) -> bool {
+        s.master_of(craft) || !self.settlers.iter().any(|o| o.master_of(craft))
+    }
+
+    /// Кому из своих не хватает топора.
+    pub(crate) fn axeless(&self, me: u32) -> Option<usize> {
+        let lacks = |o: &Settler| o.id != me && !o.has_axe && self.is_safe(o.pos);
+        (0..self.settlers.len()).find(|&j| lacks(&self.settlers[j]))
+    }
+
+    /// Довести дело до конца получается, только если верна каждая тонкость.
+    /// Чего человек не знает, то угадывает, а отвергнутое уже не повторяет.
+    pub(crate) fn attempt(&mut self, i: usize, craft: Craft) -> bool {
+        let (now, pos, name) = (self.tick, self.settlers[i].pos, self.settlers[i].name);
+        let near: Vec<usize> = (0..self.settlers.len())
+            .filter(|&j| j != i && self.settlers[j].pos.distance(pos) <= SIGHT && !self.settlers[j].asleep())
+            .collect();
+        for &aspect in craft.aspects() {
+            let s = &self.settlers[i];
+            let ruled_out = |c: u8| s.knacks.iter().any(|k| k.aspect == aspect && k.choice == c);
+            let choice = if s.knows_how(aspect) {
+                0
+            } else {
+                let open: Vec<u8> = (0..3).filter(|&c| !ruled_out(c)).collect();
+                let roll = noise::hash(self.seed ^ 283, s.id as i64, now as i64, aspect as i64);
+                open.get((roll % open.len().max(1) as u64) as usize).copied().unwrap_or(0)
+            };
+            if choice == 0 {
+                continue;
+            }
+            // Неудачу видят все, кто рядом.
+            self.settlers[i].retain(aspect, choice, Source::Seen, now, true);
+            for &j in &near {
+                self.settlers[j].retain(aspect, choice, Source::Seen, now, false);
+            }
+            let (how, end) = aspect.way(choice);
+            self.stats.flops += 1;
+            self.settlers[i].speech = Some(("Эх, не то!", now + 40));
+            self.log(format!("{name}, неудача: {} {how} — {end}", aspect.label()));
+            return false;
+        }
+        for &aspect in craft.aspects() {
+            self.settlers[i].retain(aspect, 0, Source::Seen, now, true);
+            if !self.secrets[aspect as usize] {
+                self.secrets[aspect as usize] = true;
+                let (how, end) = aspect.way(0);
+                self.log(format!("{name}, секрет: {} {how} — {end}", aspect.label()));
+            }
+        }
+        // Со стороны за раз подмечают что-то одно, и то если дело по душе.
+        for j in near {
+            let seed = self.seed;
+            let s = &mut self.settlers[j];
+            let heed = 0.10 + 0.40 * s.fondness(Pursuit::Making).clamp(0.0, 1.0);
+            if noise::hash01(seed ^ 311, s.id as i64, now as i64, 0) >= heed {
+                continue;
+            }
+            let unseen = craft.aspects().iter().copied().find(|&a| !s.knows_how(a));
+            if let Some(aspect) = unseen {
+                s.retain(aspect, 0, Source::Seen, now, false);
+            }
+        }
+        true
+    }
+
+    /// Тонкость, о которой первый может предупредить второго.
+    pub(crate) fn knack_for(&self, from: &Settler, to: &Settler) -> Option<Aspect> {
+        Aspect::ALL.into_iter().find(|&a| from.knows_how(a) && !to.warned(a))
+    }
+
+    pub(crate) fn teach_knack(&mut self, from: usize, to: usize, aspect: Aspect) {
+        let (teacher, name, pupil) = (self.settlers[from].id, self.settlers[from].name, self.settlers[to].name);
+        self.settlers[to].retain(aspect, PITFALL, Source::Told(teacher), self.tick, false);
+        self.stats.taught += 1;
+        self.log(format!("{name} и {pupil}, о ремесле: {}", aspect.warning()));
+    }
+
+    /// Прочитанное с коры тоже держится, только пока помнишь.
+    pub(crate) fn read_knack(&mut self, i: usize, aspect: Aspect, by: u32) -> bool {
+        let news = !self.settlers[i].warned(aspect);
+        self.settlers[i].retain(aspect, PITFALL, Source::Carved(by), self.tick, false);
+        news
+    }
+
+    /// Без дела забывается всё. Секрет, который не помнит никто, утрачен.
+    pub(crate) fn fade(&mut self) {
+        if !self.tick.is_multiple_of(50) {
+            return;
+        }
+        let now = self.tick;
+        for s in &mut self.settlers {
+            let old = std::mem::take(&mut s.knacks);
+            let (kept, gone): (Vec<_>, Vec<_>) = old.into_iter().partition(|k| s.freshness(k, now) > 0.0);
+            s.knacks = kept;
+            for k in &gone {
+                // Забытое захочется перечитать.
+                let about = |n: &Note| matches!(n, Note::Way(a) if *a == k.aspect);
+                let signs = self.tablets.iter().flat_map(|t| &t.signs).filter(|x| about(&x.note));
+                for sign in signs {
+                    s.read.retain(|&id| id != sign.id);
+                }
+            }
+        }
+        for aspect in Aspect::ALL {
+            let known = self.settlers.iter().any(|s| s.knows_how(aspect));
+            if self.secrets[aspect as usize] && !known {
+                self.stats.forgotten += 1;
+                let mut signs = self.tablets.iter().flat_map(|t| &t.signs);
+                let carved = signs.any(|s| matches!(s.note, Note::Way(a) if a == aspect));
+                let rest = if carved {
+                    "на коре лишь то, чего не делать"
+                } else {
+                    "никто больше не помнит"
+                };
+                self.log(format!("Секрет утрачен: {} {} — {rest}", aspect.label(), aspect.way(0).0));
+            }
+            self.secrets[aspect as usize] = known;
+        }
+    }
+
+    /// Насколько стирает топор одна работа. Закон мира, бросается один раз.
+    pub(crate) fn axe_wear(&self) -> f32 {
+        1.0 / (18.0 + 27.0 * noise::hash01(self.seed ^ 293, 0, 0, 0))
+    }
+
+    /// Инструмент поработал, и по нему это видно.
+    pub(crate) fn wear_axe(&mut self, i: usize) {
+        let wear = self.axe_wear();
+        let s = &mut self.settlers[i];
+        s.axe_wear += wear;
+        if s.axe_wear >= 1.0 {
+            (s.has_axe, s.axe_wear) = (false, 0.0);
+            let name = s.name;
+            self.log(format!("{name}: топор развалился"));
+        }
+    }
+
+    /// Медь крепче камня: сдаёт не лезвие, а обмотка. Перевязать можно, если помнят как.
+    pub(crate) fn wear_adze(&mut self, i: usize) {
+        let wear = self.axe_wear() * 0.7;
+        let s = &mut self.settlers[i];
+        s.adze_wear += wear;
+        if s.adze_wear >= 1.0 {
+            (s.has_adze, s.has_blade, s.adze_wear) = (false, true, 0.0);
+            let name = s.name;
+            self.log(format!("{name}: обмотка тесла лопнула, лезвие цело"));
+        }
+    }
+
+    /// Медь в огне и под камнем становится лезвием. Неудачную заготовку переплавить нечем,
+    /// но перековать можно.
+    pub(crate) fn forge(&mut self, i: usize) -> bool {
+        if !self.settlers[i].has_nugget || !self.settlers[i].has_stone {
+            return false;
+        }
+        self.lamps[0].fuel = (self.lamps[0].fuel - 1.0).max(0.0);
+        if !self.attempt(i, Craft::Smithing) {
+            return false;
+        }
+        let s = &mut self.settlers[i];
+        (s.has_nugget, s.has_blade) = (false, true);
+        self.witness(i, Truth::Blade);
+        true
+    }
+
+    /// Лезвие, палка и верёвка становятся теслом.
+    pub(crate) fn haft(&mut self, i: usize) -> bool {
+        let s = &mut self.settlers[i];
+        if !(s.has_blade && s.has_stick && s.has_rope) {
+            return false;
+        }
+        s.has_rope = false;
+        if !self.attempt(i, Craft::Binding) {
+            return false;
+        }
+        let s = &mut self.settlers[i];
+        (s.has_blade, s.has_stick, s.has_adze, s.adze_wear) = (false, false, true, 0.0);
+        self.witness(i, Truth::Adze);
+        true
+    }
+}

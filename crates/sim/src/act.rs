@@ -1,9 +1,10 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
 use crate::clay::POT_CLAY;
+use crate::craft::Craft;
 use crate::fruit::{Place, Size};
 use crate::house::{BED_FIBER, Furniture};
-use crate::lore::{Fuel, Thing, Tool, Truth};
+use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::plan::{Into, Who};
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
@@ -24,6 +25,7 @@ const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const MOULD_TICKS: u32 = 120;
+const FORGE_TICKS: u32 = 160;
 const HARDEN_TICKS: u32 = 120;
 /// Столько волокна уходит на верёвку.
 pub(crate) const ROPE_FIBER: u32 = 3;
@@ -214,7 +216,7 @@ impl World {
             }
             Action::Hew(n) => {
                 let s = &self.settlers[i];
-                if !s.has_axe || s.carried(Item::Wood(Cut::Billet)) < n {
+                if !s.has_adze || s.carried(Item::Wood(Cut::Billet)) < n {
                     return Failed;
                 }
                 if !labour(work, 20 + HEW_TICKS * n) {
@@ -231,6 +233,40 @@ impl World {
                     return Going;
                 }
                 if self.twist(i) { Done } else { Failed }
+            }
+            Action::Forge => {
+                if !self.settlers[i].has_nugget || self.lamps[0].fuel < 4.0 {
+                    return Failed;
+                }
+                if !labour(work, FORGE_TICKS) {
+                    return Going;
+                }
+                if self.forge(i) { Done } else { Failed }
+            }
+            Action::Haft => {
+                if !self.settlers[i].has_blade {
+                    return Failed;
+                }
+                if !labour(work, BIND_TICKS) {
+                    return Going;
+                }
+                if self.haft(i) { Done } else { Failed }
+            }
+            Action::Refit(piece, hex) => {
+                let n = piece.wood().1;
+                let rough = self.furniture.iter().position(|f| f.pos == hex && f.piece == piece && !f.fine);
+                let left = self.settlers[i].carried(Item::Wood(Cut::Plank)).checked_sub(n);
+                let (Some(at), Some(left)) = (rough, left) else { return Failed };
+                if !labour(work, CRAFT_TICKS) {
+                    return Going;
+                }
+                self.spend_logs(i, n, false);
+                self.settlers[i].carry = (left > 0).then_some((Item::Wood(Cut::Plank), left));
+                self.furniture[at].fine = true;
+                self.settlers[i].feel(("ровная доска", 8.0), self.tick + FEELING_TICKS);
+                let name = self.settlers[i].name;
+                self.log(format!("{name}: {} теперь из досок", piece.label()));
+                Done
             }
             Action::Mould => {
                 if self.settlers[i].carried(Item::Clay) < POT_CLAY || self.drying().is_some() {
@@ -288,9 +324,13 @@ impl World {
                     s.carry = (have > 1).then_some((item, have - 1));
                     self.mind_the_seat(i);
                 }
-                let s = &mut self.settlers[i];
                 if !labour(work, EAT_TICKS) {
                     return Going;
+                }
+                let seat = self.furniture_at(self.settlers[i].pos).is_some_and(|f| f.piece == Piece::Bench && f.fine);
+                let s = &mut self.settlers[i];
+                if seat {
+                    s.feel(("еда за ровным столом", 5.0), self.tick + FEELING_TICKS);
                 }
                 if matches!(item, Item::Stew(_)) {
                     s.feel(("горячая еда", 7.0), self.tick + FEELING_TICKS);
@@ -757,7 +797,7 @@ impl World {
             tile.logs = 0;
         }
         let owner = (piece != Piece::Table).then_some(me);
-        self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed });
+        self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed, fine: false });
         if piece != Piece::Bed {
             self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
             let what = if piece == Piece::Table {
@@ -890,6 +930,7 @@ impl World {
         let truth = self.truth_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let ember = self.ember_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let trifle = self.trifle_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
+        let knack = self.knack_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         if let Some(truth) = truth.filter(|_| good) {
             self.teach_truth(i, j, truth);
         } else if let Some((from, to, belief)) = lesson.filter(|_| good) {
@@ -898,6 +939,8 @@ impl World {
             self.teach_wood(i, j, ember);
         } else if let Some(truth) = trifle.filter(|_| good) {
             self.teach_truth(i, j, truth);
+        } else if let Some(aspect) = knack.filter(|_| good) {
+            self.teach_knack(i, j, aspect);
         }
         if talk.teasing && !good {
             self.deed(i, Deed::Tease, Some(id));
@@ -914,7 +957,7 @@ impl World {
         }
         self.stats.talks += 1;
         let (a, b) = (self.settlers[i].name, self.settlers[j].name);
-        if (lesson.is_none() && ember.is_none() && trifle.is_none()) || !good {
+        if (lesson.is_none() && ember.is_none() && trifle.is_none() && knack.is_none()) || !good {
             self.log(format!("{a} и {b}: {}", talk.event));
         }
         Done
@@ -991,6 +1034,7 @@ impl World {
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         match (tool, thing) {
+            (Tool::Stone, Thing::Vein) => (s.has_nugget, tile.vein) = (true, false),
             (Tool::Stone, Thing::Rock) => s.has_flake = true,
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {
@@ -1019,6 +1063,9 @@ impl World {
                 }
             }
         }
+        if tool == Tool::Axe {
+            self.wear_axe(i);
+        }
     }
 
     /// Волокно в руках становится верёвкой.
@@ -1039,7 +1086,31 @@ impl World {
         if !(s.has_stick && s.has_flake && s.has_rope) {
             return false;
         }
-        (s.has_stick, s.has_flake, s.has_rope, s.has_axe) = (false, false, false, true);
+        // Верёвка испорчена в любом случае, а палка и скол дождутся новой.
+        s.has_rope = false;
+        if !self.attempt(i, Craft::Binding) {
+            return false;
+        }
+        let s = &mut self.settlers[i];
+        (s.has_stick, s.has_flake) = (false, false);
+        if s.has_axe {
+            // Свой топор уже есть: этот — тому, у кого нет.
+            let (me, name) = (s.id, s.name);
+            if let Some(j) = self.axeless(me) {
+                let until = self.tick + FEELING_TICKS;
+                let o = &mut self.settlers[j];
+                (o.has_axe, o.axe_wear) = (true, 0.0);
+                o.realize(Truth::Axe, Source::Told(me));
+                o.feel(("топор в подарок", 7.0), until);
+                let (id, other) = (o.id, o.name);
+                self.settlers[i].feel(("сделано для другого", 5.0), until);
+                self.change_regard(id, me, (4.0, 2.0, 6.0));
+                self.log(format!("{name} делает топор — новый хозяин: {other}"));
+            }
+            self.witness(i, Truth::Axe);
+            return true;
+        }
+        (s.has_axe, s.axe_wear) = (true, 0.0);
         s.feel(("первый настоящий инструмент", 8.0), self.tick + FEELING_TICKS);
         self.witness(i, Truth::Axe);
         true
@@ -1047,7 +1118,8 @@ impl World {
 
     /// Поленья в руках становятся досками.
     pub(crate) fn hew(&mut self, i: usize) {
-        self.witness(i, Truth::Yields(Tool::Axe, Thing::Billet));
+        self.witness(i, Truth::Yields(Tool::Adze, Thing::Billet));
+        self.wear_adze(i);
         let s = &mut self.settlers[i];
         let n = s.carried(Item::Wood(Cut::Billet));
         s.carry = (n > 0).then_some((Item::Wood(Cut::Plank), n));

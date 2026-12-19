@@ -4,6 +4,7 @@
 mod act;
 pub mod body;
 mod clay;
+pub mod craft;
 pub mod fruit;
 pub mod hex;
 pub mod house;
@@ -28,6 +29,7 @@ pub mod wood;
 pub mod world;
 
 pub use body::Slots;
+pub use craft::{Aspect, Craft, Knack};
 pub use fruit::{Food, Fruit, Kind};
 pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Piece};

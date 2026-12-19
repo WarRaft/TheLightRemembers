@@ -2,12 +2,12 @@
 
 use std::collections::VecDeque;
 
-use crate::Pursuit;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
+use crate::{Knack, Pursuit};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
@@ -242,6 +242,11 @@ pub enum Goal {
     Fell(Hex),
     /// Скрутить себе верёвку.
     Twist,
+    /// Выковать лезвие и насадить его на палку.
+    Forge,
+    Haft,
+    /// Перебрать грубую вещь в доски.
+    Refit(Piece, Hex),
     /// Слепить горшок.
     Mould,
     /// Поставить горшок в огонь.
@@ -350,6 +355,9 @@ impl Goal {
                 | Goal::Twist
                 | Goal::Bind
                 | Goal::Mould
+                | Goal::Forge
+                | Goal::Haft
+                | Goal::Refit(..)
                 | Goal::Watch(_)
         )
     }
@@ -375,6 +383,9 @@ impl Goal {
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
             Goal::Mould => "слепить горшок",
+            Goal::Forge => "выковать лезвие",
+            Goal::Haft => "насадить тесло",
+            Goal::Refit(..) => "перебрать в доски",
             Goal::Harden => "обжечь горшок",
             Goal::Gather(Item::Clay, _) => "набрать глины",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
@@ -384,6 +395,7 @@ impl Goal {
             Goal::Probe(Tool::Stone, ..) => "пустить в дело камень",
             Goal::Probe(Tool::Flake, ..) => "пустить в дело скол",
             Goal::Probe(Tool::Axe, ..) => "испытать топор",
+            Goal::Probe(Tool::Adze, ..) => "испытать тесло",
             Goal::Probe(_, Thing::Fiber, _) => "скрутить волокно",
             Goal::Probe(_, Thing::Tree, _) => "потрогать дерево",
             Goal::Probe(_, Thing::Trunk, _) => "потрогать ствол",
@@ -392,6 +404,7 @@ impl Goal {
             Goal::Probe(_, Thing::Rock, _) => "потрогать скалу",
             Goal::Probe(_, Thing::Water, _) => "потрогать воду",
             Goal::Probe(_, Thing::Clay, _) => "помять глину",
+            Goal::Probe(_, Thing::Vein, _) => "расковырять жилу",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Escort(_) => "посветить",
@@ -477,6 +490,15 @@ pub struct Settler {
     pub has_flake: bool,
     pub has_rope: bool,
     pub has_axe: bool,
+    /// Самородок меди, лезвие из него и тесло.
+    pub has_nugget: bool,
+    pub has_blade: bool,
+    pub has_adze: bool,
+    /// Износ, 0..1. Новый ещё надо суметь сделать.
+    pub axe_wear: f32,
+    pub adze_wear: f32,
+    /// Секреты ремёсел, которые человек помнит.
+    pub knacks: Vec<Knack>,
     pub goal: Goal,
     /// Оставшиеся действия; первое выполняется сейчас.
     pub plan: VecDeque<Action>,
@@ -556,6 +578,12 @@ impl Settler {
             has_flake: false,
             has_rope: false,
             has_axe: false,
+            has_nugget: false,
+            has_blade: false,
+            has_adze: false,
+            axe_wear: 0.0,
+            adze_wear: 0.0,
+            knacks: Vec::new(),
             goal: Goal::Idle,
             plan: VecDeque::new(),
             work: 0,
@@ -611,6 +639,7 @@ impl Settler {
             Tool::Stone => self.has_stone,
             Tool::Flake => self.has_flake,
             Tool::Axe => self.has_axe,
+            Tool::Adze => self.has_adze,
         }
     }
 

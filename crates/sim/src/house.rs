@@ -12,12 +12,13 @@ pub enum Piece {
 
 impl Piece {
     /// Сколько дров уходит на саму вещь.
-    /// Каркас постели вяжут из палок, а за столом нужна ровная доска.
+    /// Каркас постели вяжут из палок, а стол и лавку сбивают из поленьев.
+    /// Когда появятся доски, столько же их уйдёт, чтобы перебрать грубое.
     pub fn wood(self) -> (Cut, u32) {
         match self {
             Piece::Bed => (Cut::Stick, 6),
-            Piece::Table => (Cut::Plank, 4),
-            Piece::Bench => (Cut::Plank, 2),
+            Piece::Table => (Cut::Billet, 4),
+            Piece::Bench => (Cut::Billet, 2),
         }
     }
 
@@ -50,6 +51,8 @@ pub struct Furniture {
     pub owner: Option<u32>,
     /// Постель без набивки — ещё не постель.
     pub done: bool,
+    /// Из ровных досок, а не из поленьев: и видно, и сидеть приятнее.
+    pub fine: bool,
 }
 
 impl World {
@@ -136,13 +139,18 @@ impl World {
         }
     }
 
+    /// Что ещё грубое: у кого тесло, тот перебирает для всех, начиная со стола.
+    pub(crate) fn rough(&self) -> Option<(Piece, Hex)> {
+        let rough = self.furniture.iter().filter(|f| f.piece != Piece::Bed && !f.fine);
+        rough.min_by_key(|f| f.piece != Piece::Table).map(|f| (f.piece, f.pos))
+    }
+
     /// Хватает ли запасов, чтобы взяться и закончить.
     pub(crate) fn can_furnish(&self, piece: Piece, hex: Hex) -> bool {
         let framed = self.furniture_at(hex).is_some();
         let have = |cut| self.stock(Item::Wood(cut));
         let enough = match piece.wood() {
-            // Досок может не быть, но есть из чего их вытесать.
-            (Cut::Plank, n) => have(Cut::Plank) >= n || have(Cut::Billet) >= n,
+            (Cut::Billet, n) => have(Cut::Billet) >= n,
             (cut, n) => have(cut) >= n + WOOD_RESERVE,
         };
         (framed || enough) && (piece != Piece::Bed || self.stock(Item::Fiber) >= BED_FIBER)

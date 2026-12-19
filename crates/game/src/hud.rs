@@ -7,7 +7,7 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World, world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World, world,
 };
 
 use crate::figure;
@@ -47,6 +47,7 @@ enum Tab {
     Now,
     Soul,
     World,
+    Crafts,
     Food,
     Things,
 }
@@ -276,7 +277,7 @@ impl Hud {
             portrait(s, vec2(r.x + 32.0, r.y + 33.0), 60.0);
             let x = r.x + 66.0;
             self.text(s.name, x, r.y + 20.0, 17.0, if on { FLAME } else { PALE });
-            self.text(s.goal.label(), x, r.y + 38.0, 14.0, DIM);
+            self.text(s.dabbling().map_or(s.goal.label(), |p| p.idling()), x, r.y + 38.0, 14.0, DIM);
             let mood = s.mood() / 100.0;
             rounded(Rect::new(x, r.y + 47.0, 132.0, 6.0), 3.0, WHITE.with_alpha(0.10));
             rounded(Rect::new(x, r.y + 47.0, (132.0 * mood).max(6.0), 6.0), 3.0, grade(mood));
@@ -423,9 +424,15 @@ impl Hud {
             Tab::Things => 430.0,
             Tab::World => {
                 142.0
-                    + part(s.truths.iter().filter(|t| !t.0.futile()).count(), TRUTH_ROW)
+                    + part(s.truths.iter().filter(|t| !t.0.futile() && !t.0.of_craft()).count(), TRUTH_ROW)
                     + part(vain(s).len(), VAIN_ROW)
                     + part(s.embers.len(), WOOD_ROW)
+            }
+            Tab::Crafts => {
+                let known = s.truths.iter().filter(|t| t.0.of_craft()).count();
+                148.0
+                    + part(known, TRUTH_ROW)
+                    + Craft::ALL.iter().map(|c| 33.0 + 36.0 * c.aspects().len() as f32).sum::<f32>()
             }
             Tab::Food => {
                 let (guesses, known) = (guesses(world, s).len(), s.lore.len().min(LORE_LINES));
@@ -440,10 +447,16 @@ impl Hud {
         self.text(s.name, x + 86.0, top + 36.0, 25.0, FLAME);
         let nature = format!("{}, {}", s.traits[0].label(), s.traits[1].label());
         self.text(&nature, x + 86.0, top + 56.0, 14.0, DIM);
-        self.text(&format!("хочет {}", s.goal.label()), x + 86.0, top + 75.0, 14.0, PALE);
+        self.text(&wish(s), x + 86.0, top + 75.0, 14.0, PALE);
 
-        let tabs =
-            [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::World, "Мир"), (Tab::Food, "Еда"), (Tab::Things, "Вещи")];
+        let tabs = [
+            (Tab::Now, "Сейчас"),
+            (Tab::Soul, "Душа"),
+            (Tab::World, "Мир"),
+            (Tab::Crafts, "Дело"),
+            (Tab::Food, "Еда"),
+            (Tab::Things, "Вещи"),
+        ];
         let w = width / tabs.len() as f32;
         for (k, (tab, label)) in tabs.into_iter().enumerate() {
             let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
@@ -466,6 +479,7 @@ impl Hud {
             Tab::Now => self.tab_now(world, s, x, y, width),
             Tab::Soul => self.tab_soul(world, s, x, y, width),
             Tab::World => self.tab_world(world, s, x, y),
+            Tab::Crafts => self.tab_crafts(world, s, x, y, width),
             Tab::Food => self.tab_food(world, s, x, y),
             Tab::Things => self.tab_things(world, s, x, y, width),
         }
@@ -601,7 +615,7 @@ impl Hud {
         if !s.truths.is_empty() {
             self.text("Знает о мире", x, y, 14.0, DIM);
             y += 22.0;
-            for (truth, from) in s.truths.iter().filter(|t| !t.0.futile()) {
+            for (truth, from) in s.truths.iter().filter(|t| !t.0.futile() && !t.0.of_craft()) {
                 let (what, how) = truth.label();
                 let line = format!("{what} = {how}");
                 self.text(&line, x, y, 13.0, PALE);
@@ -643,6 +657,57 @@ impl Hud {
                 self.text(&line, x + 28.0, y + 4.0, 14.0, PALE);
                 self.text(&source(world, e.told_by), x + 38.0 + self.width(&line, 14.0), y + 4.0, 12.0, DIM);
                 y += WOOD_ROW;
+            }
+        }
+    }
+
+    /// Секреты ремёсел: что помнит, насколько твёрдо и что уже отверг.
+    fn tab_crafts(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
+        for craft in Craft::ALL {
+            let master = s.master_of(craft);
+            self.text(craft.label(), x, y, 14.0, if master { FLAME } else { DIM });
+            if master {
+                self.text("мастер", x + self.width(craft.label(), 14.0) + 10.0, y, 12.0, FLAME);
+            }
+            y += 20.0;
+            for &aspect in craft.aspects() {
+                let known = s.knacks.iter().find(|k| k.aspect == aspect && k.right());
+                let wrong: Vec<_> = s.knacks.iter().filter(|k| k.aspect == aspect && !k.right()).collect();
+                let (line, color, from) = match (known, wrong.first()) {
+                    (Some(k), _) => (format!("{}: {}", aspect.label(), aspect.way(0).0), PALE, Some(k.from)),
+                    (None, Some(k)) => {
+                        let not: Vec<_> = wrong.iter().map(|k| format!("не {}", aspect.way(k.choice).0)).collect();
+                        (format!("{}: {}", aspect.label(), not.join(", ")), FAIR, Some(k.from))
+                    }
+                    _ => (format!("{}: ?", aspect.label()), DIM, None),
+                };
+                self.text(&line, x, y, 13.0, color);
+                let from = match from {
+                    Some(Source::Told(id)) => source(world, Some(id)),
+                    Some(Source::Carved(id)) => carved_by(world, id),
+                    Some(_) => "свой опыт".into(),
+                    None => "никто не подсказал".into(),
+                };
+                self.text(&from, x, y + 14.0, 11.0, DIM);
+                if let Some(k) = known.or(wrong.first().copied()) {
+                    // Полоска тает: без дела секрет забывается.
+                    let left = s.freshness(k, world.now());
+                    let bar = Rect::new(x + width - 90.0, y + 7.0, 90.0, 6.0);
+                    rounded(bar, 3.0, WHITE.with_alpha(0.10));
+                    rounded(Rect::new(bar.x, bar.y, (bar.w * left).max(6.0), bar.h), 3.0, grade(left));
+                }
+                y += 36.0;
+            }
+            y += 13.0;
+        }
+        let known: Vec<_> = s.truths.iter().filter(|t| t.0.of_craft()).collect();
+        if !known.is_empty() {
+            self.text("Что из чего выходит", x, y, 14.0, DIM);
+            y += 22.0;
+            for (truth, _) in known {
+                let (what, how) = truth.label();
+                self.text(&format!("{what} = {how}"), x, y, 13.0, PALE);
+                y += TRUTH_ROW;
             }
         }
     }
@@ -728,6 +793,9 @@ impl Hud {
         };
         let things = [
             (s.has_axe, "топор"),
+            (s.has_adze, "тесло"),
+            (s.has_blade, "лезвие"),
+            (s.has_nugget, "самородок"),
             (s.has_rope, "верёвка"),
             (s.has_flake, "скол"),
             (s.has_stone, "камень"),
@@ -748,6 +816,14 @@ impl Hud {
         };
         self.text(bed, x, y + 96.0, 15.0, PALE);
         self.text(seat, x, y + 118.0, 15.0, PALE);
+    }
+}
+
+/// Чего хочет, а в свободную минуту — чем тешится.
+fn wish(s: &Settler) -> String {
+    match s.dabbling() {
+        Some(p) => format!("любит {}", p.idling()),
+        None => format!("хочет {}", s.goal.label()),
     }
 }
 

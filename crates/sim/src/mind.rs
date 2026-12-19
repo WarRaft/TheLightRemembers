@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use crate::act::ROPE_FIBER;
+use crate::craft::Craft;
 use crate::fruit::{Place as Grows, Size};
 use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
@@ -436,14 +437,31 @@ impl World {
                 Tool::Stick => self.stock(Item::Wood(Cut::Stick)) > 0,
                 Tool::Stone => rock && knows(Tool::Hand, Thing::Rock),
                 Tool::Flake => rock && knows(Tool::Stone, Thing::Rock) && self.can_arm(s, Tool::Stone, rock),
-                Tool::Axe => s.holds(Truth::Axe) && self.has_parts(s, rock),
+                Tool::Axe => s.holds(Truth::Axe) && self.makes(s, Craft::Binding) && self.has_parts(s, rock),
+                Tool::Adze => s.holds(Truth::Adze) && self.can_blade(s, rock) && self.can_haft(s, rock),
             }
     }
 
     /// Есть ли из чего связать топор.
     pub(crate) fn has_parts(&self, s: &Settler, rock: bool) -> bool {
+        self.can_arm(s, Tool::Flake, rock) && self.can_haft(s, rock)
+    }
+
+    /// Есть ли палка и верёвка или хотя бы волокно на неё.
+    pub(crate) fn can_haft(&self, s: &Settler, rock: bool) -> bool {
         let twist = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= ROPE_FIBER;
-        self.can_arm(s, Tool::Flake, rock) && self.can_arm(s, Tool::Stick, rock) && (s.has_rope || twist)
+        self.can_arm(s, Tool::Stick, rock) && (s.has_rope || twist)
+    }
+
+    /// Есть ли лезвие или из чего его выковать.
+    fn can_blade(&self, s: &Settler, rock: bool) -> bool {
+        let vein =
+            || s.holds(Truth::Yields(Tool::Stone, Thing::Vein)) && self.nearest_cliff(s.pos, Thing::Vein).is_some();
+        s.has_blade
+            || (s.holds(Truth::Blade)
+                && self.makes(s, Craft::Smithing)
+                && self.can_arm(s, Tool::Stone, rock)
+                && (s.has_nugget || vein()))
     }
 
     /// Ближний голый ствол, с которого ещё не сняли кору.
@@ -468,6 +486,11 @@ impl World {
         if !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= spare {
             options.push((Goal::Twist, 0.28));
         }
+        // Мастер вяжет и для тех, кто не умеет.
+        let rock = self.nearest_rock(s.pos).is_some();
+        if s.has_axe && s.master_of(Craft::Binding) && self.axeless(s.id).is_some() && self.has_parts(s, rock) {
+            options.push((Goal::Bind, if s.goal == Goal::Bind { 0.5 } else { 0.34 }));
+        }
         let bark = Item::Wood(Cut::Bark);
         let wanted = self.stock(bark) == 0 && !self.is_high() && self.note_from(s).is_some();
         let others = self.others_after(i, |g| matches!(g, Goal::Gather(Item::Wood(Cut::Bark), _))) > 0.0;
@@ -475,7 +498,7 @@ impl World {
         if wanted
             && !others
             && able
-            && self.can_arm(s, Tool::Flake, self.nearest_rock(s.pos).is_some())
+            && self.can_arm(s, Tool::Flake, rock)
             && let Some((d, q, r)) = self.nearest_bark(i)
         {
             options.push((Goal::Gather(bark, Hex::new(q, r)), 0.36 - 0.01 * d as f32));
@@ -670,7 +693,21 @@ impl World {
             options.push((s.goal, 0.6));
             return;
         }
+        if let Goal::Refit(..) = s.goal {
+            return options.push((s.goal, 0.6));
+        }
         let Some(piece) = self.lacks_at_home(s.id) else {
+            // Всё есть, но грубое: у кого есть тесло, тот берётся перебирать.
+            let joiner = s.holds(Truth::Yields(Tool::Adze, Thing::Billet));
+            if let Some((piece, hex)) = self.rough().filter(|_| joiner && s.carry.is_none()) {
+                let n = piece.wood().1;
+                let wood = self.stock(Item::Wood(Cut::Billet)) >= n && self.can_arm(s, Tool::Adze, true);
+                let busy =
+                    self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Refit(p, _) if p == piece));
+                if !busy && (wood || self.stock(Item::Wood(Cut::Plank)) >= n) {
+                    options.push((Goal::Refit(piece, hex), 0.36));
+                }
+            }
             return;
         };
         // Стол один на всех, и делает его кто-то один.
@@ -811,6 +848,9 @@ impl World {
     fn boards(&self) -> (u32, u32) {
         let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
         let missing = [Piece::Table, Piece::Bench].into_iter().find(|&p| lacks(p));
+        // С теслом нужны поленья и на доски.
+        let adze = self.settlers.iter().any(|s| s.has_adze);
+        let missing = missing.or_else(|| self.rough().map(|r| r.0).filter(|_| adze));
         let ready = self.stock(Item::Wood(Cut::Billet)).max(self.stock(Item::Wood(Cut::Plank)));
         (missing.map_or(0, |p| p.wood().1), ready)
     }

@@ -491,6 +491,16 @@ impl View {
                     let color = if (3..6).contains(&k) { shine } else { face };
                     draw_triangle(center, top[k], top[(k + 1) % 7], color);
                 }
+                if tile.vein {
+                    // Рыжая жила с прозеленью: такую скалу не спутать с пустой.
+                    let at = |x: f32, y: f32| center + vec2(x, y) * z;
+                    let vein = [at(-0.42, 0.10), at(-0.14, -0.06), at(0.10, 0.12), at(0.40, -0.04)];
+                    for (color, w) in [(produce::PATINA, 0.16), (produce::COPPER, 0.08)] {
+                        for ends in vein.windows(2) {
+                            draw_line(ends[0].x, ends[0].y, ends[1].x, ends[1].y, z * w, look.paint(color));
+                        }
+                    }
+                }
             }
             Terrain::Grass if tile.growth > 30 => {
                 // Чем гуще трава, тем больше и выше пучки.
@@ -629,7 +639,31 @@ impl View {
             let lean = x * 0.94;
             pen.shape(&[vec2(-x, bottom), vec2(x, bottom), vec2(lean, top), vec2(-lean, top)], c);
         };
+        // Пока досок нет, стол и лавка — связанные поленья, круглые и неровные.
+        let round = |x: f32, rows: &[f32], r: f32| {
+            for (k, &y) in rows.iter().enumerate() {
+                let lean = 0.02 * (k % 2) as f32;
+                pen.limb(vec2(-x, y + lean), vec2(x - lean, y), r, if k % 2 == 0 { plank } else { board });
+                pen.dot(vec2(x - lean, y), r * 0.42, paint(0.80, 0.63, 0.42));
+            }
+        };
         match f.piece {
+            Piece::Bench if !f.fine => {
+                shadow(p, z * 0.42);
+                for x in [-0.28, 0.28] {
+                    pen.limb(vec2(x, 0.20), vec2(x, 0.03), 0.12, leg);
+                }
+                round(0.40, &[0.32, 0.23], 0.11);
+            }
+            Piece::Table if !f.fine => {
+                shadow(p, z * 0.85);
+                for x in [-0.56, 0.56] {
+                    pen.limb(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.12), 0.13, darker(leg, 0.8));
+                    pen.limb(vec2(x, 0.36), vec2(x, -0.08), 0.15, leg);
+                }
+                round(0.76, &[0.70, 0.59, 0.48, 0.37], 0.13);
+                self.lay_table(world, pen, look, f.pos);
+            }
             Piece::Bench => {
                 shadow(p, z * 0.42);
                 for x in [-0.32, 0.32] {

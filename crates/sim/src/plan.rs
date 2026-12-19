@@ -8,8 +8,10 @@
 
 use std::collections::VecDeque;
 
+use crate::Pursuit;
 use crate::act::ROPE_FIBER;
 use crate::clay::POT_CLAY;
+use crate::craft::Craft;
 use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
 use crate::lore::{Thing, Tool, Truth};
@@ -54,6 +56,12 @@ pub enum Action {
     Twist,
     /// Привязать скол к палке.
     Bind,
+    /// Ковать медь.
+    Forge,
+    /// Насадить лезвие на палку.
+    Haft,
+    /// Переделать грубый стол или лавку из досок.
+    Refit(Piece, Hex),
     /// Лепить горшок.
     Mould,
     /// Держать горшок в огне.
@@ -117,6 +125,9 @@ enum Fact {
     Armed(Tool),
     /// За поясом есть верёвка.
     Roped,
+    /// При себе самородок или лезвие.
+    Nugget,
+    Bladed,
     TorchLit,
     TorchOut,
     PotFilled,
@@ -157,6 +168,13 @@ struct Sketch {
     flake: bool,
     rope: bool,
     axe: bool,
+    /// Знает, где взять медь, что из неё куют и куда потом лезвие.
+    prospector: bool,
+    smith: bool,
+    hafter: bool,
+    nugget: bool,
+    blade: bool,
+    adze: bool,
     plan: VecDeque<Action>,
 }
 
@@ -173,6 +191,9 @@ impl Sketch {
             Fact::Armed(Tool::Stone) => self.stone,
             Fact::Armed(Tool::Flake) => self.flake,
             Fact::Armed(Tool::Axe) => self.axe,
+            Fact::Armed(Tool::Adze) => self.adze,
+            Fact::Nugget => self.nugget,
+            Fact::Bladed => self.blade,
             Fact::Roped => self.rope,
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
@@ -209,6 +230,10 @@ impl Sketch {
             }
             Action::Extract(Tool::Hand, Thing::Rock, _) => self.stone = true,
             Action::Extract(Tool::Stone, Thing::Rock, _) => self.flake = true,
+            Action::Extract(Tool::Stone, Thing::Vein, _) => self.nugget = true,
+            Action::Forge => (self.nugget, self.blade) = (false, true),
+            Action::Haft => (self.blade, self.stick, self.rope, self.adze) = (false, false, false, true),
+            Action::Refit(piece, _) => self.spend(piece.wood().1),
             Action::Arm => self.stick = true,
             Action::Twist => {
                 self.spend(ROPE_FIBER);
@@ -265,11 +290,16 @@ impl Action {
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(tool, thing, hex) => vec![Fact::Armed(tool), Fact::Near(hex, thing.reach())],
-            // Сперва топор, потом поленья: за камнем с охапкой не ходят.
-            Action::Hew(n) => vec![Fact::Armed(Tool::Axe), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
+            // Сперва тесло, потом поленья: за медью с охапкой не ходят.
+            Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, BY_FIRE],
+            Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Refit(piece, hex) => {
+                vec![Fact::Holding(Item::Wood(Cut::Plank), piece.wood().1), Fact::Near(hex, 1)]
+            }
             Action::Mould => vec![Fact::Holding(Item::Clay, POT_CLAY), BY_FIRE],
             Action::Harden => vec![Fact::HandsFree, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
@@ -317,6 +347,9 @@ impl Action {
             | Action::Twist
             | Action::Bind
             | Action::Mould
+            | Action::Forge
+            | Action::Haft
+            | Action::Refit(..)
             | Action::Harden
             | Action::Pick(..)
             | Action::PickUp(_)
@@ -364,6 +397,9 @@ impl Action {
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
             Action::Mould => "лепить",
+            Action::Forge => "ковать",
+            Action::Haft => "насаживать",
+            Action::Refit(..) => "перебирать",
             Action::Harden => "обжигать",
             Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
@@ -425,10 +461,13 @@ impl Action {
             }
             Action::Extract(Tool::Hand, thing, _) => thing.object().into(),
             Action::Extract(tool, thing, _) => format!("{} {}", thing.object(), tool.label()),
-            Action::Hew(_) => "доски топором".into(),
+            Action::Hew(_) => "доски теслом".into(),
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
             Action::Mould | Action::Harden => "горшок".into(),
+            Action::Forge => "медь".into(),
+            Action::Haft => "лезвие на палку".into(),
+            Action::Refit(piece, _) => format!("{} в доски", piece.object()),
             Action::Arm => "палку за пояс".into(),
             // Пока не выкопан, это просто цветок.
             Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
@@ -496,10 +535,16 @@ impl World {
             beside: None,
             heedless: s.heedless(),
             knows_torch: s.knows_torch(),
-            joiner: s.holds(Truth::Yields(Tool::Axe, Thing::Billet)),
+            joiner: s.holds(Truth::Yields(Tool::Adze, Thing::Billet)),
+            prospector: s.holds(Truth::Yields(Tool::Stone, Thing::Vein)),
+            smith: s.holds(Truth::Blade) && self.makes(s, Craft::Smithing),
+            hafter: s.holds(Truth::Adze),
+            nugget: s.has_nugget,
+            blade: s.has_blade,
+            adze: s.has_adze,
             chipper: s.holds(Truth::Yields(Tool::Stone, Thing::Rock)),
             twister: s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)),
-            binder: s.holds(Truth::Axe),
+            binder: s.holds(Truth::Axe) && self.makes(s, Craft::Binding),
             stick: s.has_stick,
             stone: s.has_stone,
             flake: s.has_flake,
@@ -516,6 +561,10 @@ impl World {
     /// Состояние, которого хочет цель.
     fn wanted(&self, s: &Settler, goal: Goal) -> Option<Vec<Fact>> {
         Some(match goal {
+            // Кто любит стряпать, тот и без дела крутится у горшка.
+            Goal::Idle if s.favourite == Some(Pursuit::Cooking) && self.is_safe(s.pos) => {
+                vec![Fact::Near(Hex::ORIGIN, 1)]
+            }
             Goal::Idle => vec![],
             Goal::Eat => {
                 let food = self.food_for(s)?;
@@ -555,6 +604,9 @@ impl World {
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Mould => vec![Fact::Done(Action::Mould)],
+            Goal::Forge => vec![Fact::Done(Action::Forge)],
+            Goal::Haft => vec![Fact::Done(Action::Haft)],
+            Goal::Refit(piece, hex) => vec![Fact::Done(Action::Refit(piece, hex))],
             Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
@@ -662,8 +714,12 @@ impl World {
 
     /// Ближняя скала, до которой можно дойти по свету.
     pub(crate) fn nearest_rock(&self, from: Hex) -> Option<Hex> {
+        self.nearest_cliff(from, Thing::Rock)
+    }
+
+    pub(crate) fn nearest_cliff(&self, from: Hex, thing: Thing) -> Option<Hex> {
         let near = self.reachable(from, false);
-        let rock = |h: &Hex| self.tiles.get(h).and_then(Thing::at) == Some(Thing::Rock);
+        let rock = |h: &Hex| self.tiles.get(h).and_then(Thing::at) == Some(thing);
         let spots = near.iter().flat_map(|(h, &d)| h.neighbors().map(|n| (d, n))).filter(|(_, n)| rock(n));
         spots.min_by_key(|&(d, n)| (d, n.q, n.r)).map(|s| s.1)
     }
@@ -680,6 +736,13 @@ impl World {
                 Action::Extract(Tool::Stone, Thing::Rock, self.nearest_rock(sketch.pos)?)
             }
             Fact::Armed(Tool::Axe) if sketch.binder => Action::Bind,
+            Fact::Armed(Tool::Adze) if sketch.hafter => Action::Haft,
+            Fact::Bladed if sketch.smith => Action::Forge,
+            Fact::Bladed => return None,
+            Fact::Nugget if sketch.prospector => {
+                Action::Extract(Tool::Stone, Thing::Vein, self.nearest_cliff(sketch.pos, Thing::Vein)?)
+            }
+            Fact::Nugget => return None,
             Fact::Armed(Tool::Stick) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
             Fact::Armed(_) => return None,
             Fact::Roped if sketch.twister => Action::Twist,
@@ -714,7 +777,10 @@ impl World {
         let home = self.around_fire(u32::MAX);
         // Освещённая скала — тоже свет, но на неё не взобраться.
         let open = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && self.table() != Some(**h);
-        let cost = |h: &Hex| h.distance(from) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
+        // Считают шаги, а не расстояние: по прямой ближе может быть берег за озером.
+        let steps = self.reachable(from, true);
+        let walk = |h: &Hex| steps.get(h).copied().unwrap_or(2 * h.distance(from) + ISLAND_PENALTY);
+        let cost = |h: &Hex| walk(h) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
         self.safe.iter().filter(open).min_by_key(|h| (cost(h), h.q, h.r)).copied()
     }
 
