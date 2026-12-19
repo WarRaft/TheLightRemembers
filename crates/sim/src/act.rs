@@ -1,7 +1,8 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
-use crate::plan::Into;
-use crate::settler::{CARRY_LIMIT, Side, TORCH_TICKS};
+use crate::plan::{Into, Who};
+use crate::settler::{CARRY_LIMIT, Garment, Side, TORCH_TICKS, Trait};
+use crate::social::{PASTIMES, TALKS};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Goal, Hex, Item, Slots, Terrain, World, noise};
 
@@ -11,6 +12,11 @@ const COOK_TICKS: u32 = 60;
 const EAT_TICKS: u32 = 12;
 const TREE_YIELD: u32 = 4;
 const BUSH_YIELD: u32 = 4;
+const MOW_TICKS: u32 = 20;
+const GRASS_YIELD: u32 = 2;
+const SEW_TICKS: u32 = 90;
+const STRIKE_TICKS: u32 = 8;
+const FEELING_TICKS: u64 = 1_500;
 
 enum Progress {
     Going,
@@ -31,20 +37,27 @@ impl World {
         self.act_aside(i);
         let Some(&action) = self.settlers[i].plan.front() else {
             if self.settlers[i].goal == Goal::Idle {
-                self.wander(i);
+                if self.settlers[i].listening.is_none() {
+                    self.wander(i);
+                }
             } else {
                 self.rethink(i);
             }
             return;
         };
-        let mut work = self.settlers[i].work;
+        // Вежливый человек дослушает, прежде чем уйти.
+        let s = &self.settlers[i];
+        if s.listening.is_some() && s.goal.leisurely() && action.slots() == Slots::LEGS {
+            return;
+        }
+        let mut work = s.work;
         let progress = self.perform(i, action, &mut work);
         let s = &mut self.settlers[i];
         s.work = work;
         match progress {
             Going => {
                 // Осталось лишь дожевать — незачем стоять, займёмся чем-то ещё.
-                if s.plan.len() == 1 && s.side.is_none() && action.slots() == Slots::HEAD {
+                if s.plan.len() == 1 && s.side.is_none() && action.portable() {
                     s.side = Some(Side { goal: s.goal, action, work });
                     self.rethink(i);
                 }
@@ -80,6 +93,14 @@ impl World {
     fn perform(&mut self, i: usize, action: Action, work: &mut u32) -> Progress {
         match action {
             Action::Go { to, reach } => self.go(i, to, reach),
+            Action::Approach(who) => {
+                let Some(at) = self.whereabouts(who) else { return Failed };
+                let path = &mut self.settlers[i].path;
+                if path.first().is_some_and(|end| end.distance(at) > 1) {
+                    path.clear();
+                }
+                self.go(i, at, 1)
+            }
             Action::Take(item, n) => {
                 if self.stock(item) < n {
                     return Failed;
@@ -121,10 +142,14 @@ impl World {
                     return Going;
                 }
                 s.hunger = (s.hunger - item.nutrition().unwrap_or(0.0)).max(0.0);
+                if item == Item::Stew {
+                    s.feel(("горячая еда", 7.0), self.tick + FEELING_TICKS);
+                }
                 Done
             }
             Action::Sleep => {
                 *work += 1;
+                self.settlers[i].speech = None;
                 if self.settlers[i].fatigue > 2.0 { Going } else { Done }
             }
             Action::Cook => {
@@ -154,6 +179,93 @@ impl World {
             }
             // Находку заметит само мышление и сменит цель; здесь только ходьба.
             Action::Search(_, to) => self.go(i, to, 1),
+            Action::Mow(hex) => {
+                if !self.yields(hex, Item::Fiber) {
+                    return Failed;
+                }
+                if !labour(work, MOW_TICKS) {
+                    return Going;
+                }
+                self.harvest(i, hex, Item::Fiber, GRASS_YIELD)
+            }
+            Action::PickUp(hex) => {
+                let Some(tile) = self.tiles.get_mut(&hex).filter(|t| t.pelts > 0) else {
+                    return Failed;
+                };
+                let found = std::mem::take(&mut tile.pelts);
+                let s = &mut self.settlers[i];
+                s.carry = Some((Item::Pelt, (s.carried(Item::Pelt) + found).min(CARRY_LIMIT)));
+                Done
+            }
+            Action::Sew(wear) => {
+                let (item, n) = wear.cost();
+                if self.settlers[i].carried(item) < n {
+                    return Failed;
+                }
+                if !labour(work, SEW_TICKS) {
+                    return Going;
+                }
+                let left = self.settlers[i].carried(item) - n;
+                self.settlers[i].carry = (left > 0).then_some((item, left));
+                let dye = (noise::hash(self.seed ^ 53, self.tick as i64, i as i64, 0) % 251) as u8;
+                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0 });
+                self.stats.sewn += 1;
+                Done
+            }
+            Action::PutOn(wear) => {
+                if !labour(work, 10) {
+                    return Going;
+                }
+                let Some(at) = self.wardrobe.iter().position(|g| g.kind == wear) else {
+                    return Failed;
+                };
+                let garment = self.wardrobe.remove(at);
+                let s = &mut self.settlers[i];
+                s.garments.retain(|g| g.kind != wear);
+                s.garments.push(garment);
+                s.feel(("обновка", 9.0), self.tick + FEELING_TICKS);
+                let line = format!("{}: обновка — {}", s.name, wear.label());
+                self.log(line);
+                Done
+            }
+            Action::WarmUp => {
+                *work += 1;
+                if self.settlers[i].chill > 5.0 { Going } else { Done }
+            }
+            Action::Talk(talk, id) => self.talk(i, talk, id, work),
+            Action::Pastime(p) => {
+                let pastime = &PASTIMES[p as usize];
+                let now = self.tick;
+                let s = &mut self.settlers[i];
+                if *work == 0 {
+                    s.speech = pastime.line.map(|line| (line, now + pastime.ticks as u64));
+                }
+                if !labour(work, pastime.ticks) {
+                    return Going;
+                }
+                s.boredom = (s.boredom - pastime.relief).max(0.0);
+                s.feel(pastime.mood, now + FEELING_TICKS);
+                Done
+            }
+            Action::Strike(id) => {
+                let near = self.whereabouts(Who::Shade(id));
+                if near.is_none_or(|at| at.distance(self.settlers[i].pos) > 1) {
+                    return Failed;
+                }
+                if !labour(work, STRIKE_TICKS) {
+                    return Going;
+                }
+                if self.strike(i, id) { Done } else { Failed }
+            }
+            Action::Shout => {
+                let now = self.tick;
+                let s = &mut self.settlers[i];
+                if *work == 0 {
+                    s.called_at = Some(now);
+                    s.speech = Some(("Помогите!", now + 25));
+                }
+                if labour(work, 12) { Done } else { Going }
+            }
             Action::Build(hex) => {
                 let wood = self.settlers[i].carried(Item::Wood);
                 if !self.sites.contains(&hex) || wood < LAMP_COST {
@@ -168,6 +280,49 @@ impl World {
                 Done
             }
         }
+    }
+
+    /// Разговор: собеседник слушает, отвечает, и от него зависит исход.
+    fn talk(&mut self, i: usize, talk: u8, id: u32, work: &mut u32) -> Progress {
+        let talk = &TALKS[talk as usize];
+        let Some(j) = self.settlers.iter().position(|o| o.id == id) else { return Failed };
+        let (a, b) = (&self.settlers[i], &self.settlers[j]);
+        if a.pos.distance(b.pos) > 2 || b.asleep() || !self.is_safe(b.pos) {
+            return Failed;
+        }
+        let (me, now) = (a.id, self.tick);
+        let bond = self.bond(me, id);
+        // Исход решён в начале разговора, но виден только по ответу.
+        let start = (now - *work as u64) as i64;
+        let luck = noise::hash01(self.seed ^ 59, me as i64, start, id as i64);
+        let kind = if a.is(Trait::Kind) || b.is(Trait::Cheerful) { 0.1 } else { 0.0 };
+        let sour = if b.is(Trait::Grumpy) { 0.12 } else { 0.0 };
+        let chance = if talk.cross { 0.4 } else { 0.72 };
+        let good = luck < chance + bond / 400.0 + (b.mood() - 55.0) / 250.0 + kind - sour;
+
+        if *work == 0 {
+            self.settlers[i].speech = Some((talk.line, now + talk.ticks as u64 / 2));
+            self.settlers[j].listening = Some((me, now + talk.ticks as u64 + 2));
+        }
+        if *work == talk.ticks / 2 {
+            let reply = if good { talk.reply } else { talk.reply_bad };
+            self.settlers[j].speech = Some((reply, now + talk.ticks as u64 / 2 + 8));
+        }
+        if !labour(work, talk.ticks) {
+            return Going;
+        }
+        self.change_bond(me, id, if good { talk.gain } else { talk.loss });
+        let feeling = if good { talk.good } else { talk.bad };
+        for k in [i, j] {
+            let s = &mut self.settlers[k];
+            s.feel(feeling, now + FEELING_TICKS);
+            s.loneliness = (s.loneliness - 45.0).max(0.0);
+            s.boredom = (s.boredom - 12.0).max(0.0);
+        }
+        self.stats.talks += 1;
+        let (a, b) = (self.settlers[i].name, self.settlers[j].name);
+        self.log(format!("{a} и {b}: {}", talk.event));
+        Done
     }
 
     fn put(&mut self, i: usize, item: Item, n: u32, into: Into) -> Progress {
@@ -206,7 +361,11 @@ impl World {
 
     fn go(&mut self, i: usize, goal: Hex, reach: u32) -> Progress {
         let pos = self.settlers[i].pos;
-        if pos.distance(goal) <= reach {
+        // Мимо занятого места проходят дальше, к свободному.
+        let crowded = reach > 0
+            && !self.settlers[i].path.is_empty()
+            && self.occupied(pos, self.settlers[i].id);
+        if pos.distance(goal) <= reach && !crowded {
             return Done;
         }
         if !(self.tick + i as u64).is_multiple_of(STEP_TICKS) {
@@ -216,7 +375,7 @@ impl World {
         let mut path = std::mem::take(&mut self.settlers[i].path);
         // Во тьме карта меняется на ходу, поэтому там путь ищется каждый шаг.
         if path.is_empty() || bold {
-            match self.find_path(pos, goal, reach, bold) {
+            match self.find_path(&self.settlers[i], goal, reach, bold) {
                 Some(found) => path = found,
                 None => return Failed,
             }

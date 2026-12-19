@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::{Hex, HexMap, World};
+use crate::{Hex, HexMap, Settler, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
 
@@ -18,16 +18,23 @@ impl World {
             }
     }
 
-    /// A* до любого гекса не дальше `reach` от цели.
+    /// Стоит ли здесь кто-то другой: двоим на одном гексе тесно.
+    pub(crate) fn occupied(&self, hex: Hex, me: u32) -> bool {
+        self.settlers.iter().any(|s| s.id != me && s.pos == hex)
+    }
+
+    /// A* до любого свободного гекса не дальше `reach` от цели.
     /// Шаги лежат в обратном порядке: следующий — последний.
-    pub(crate) fn find_path(&self, from: Hex, goal: Hex, reach: u32, bold: bool) -> Option<Vec<Hex>> {
+    pub(crate) fn find_path(&self, me: &Settler, goal: Hex, reach: u32, bold: bool) -> Option<Vec<Hex>> {
+        let from = me.pos;
         let mut came_from = HexMap::from_iter([(from, (from, 0u32))]);
         let mut heap = BinaryHeap::from([Reverse((from.distance(goal), from.distance(goal), from.q, from.r))]);
         let mut expansions = 0;
         while let Some(Reverse((_, _, q, r))) = heap.pop() {
             let hex = Hex::new(q, r);
             let cost = came_from[&hex].1;
-            if hex.distance(goal) <= reach {
+            // Точная цель одна, выбирать не из чего.
+            if hex.distance(goal) <= reach && (reach == 0 || !self.occupied(hex, me.id)) {
                 let mut path = Vec::new();
                 let mut at = hex;
                 while at != from {

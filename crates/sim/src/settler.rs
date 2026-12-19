@@ -1,10 +1,10 @@
-//! Поселенец: тело, нужды, цель и план.
+//! Поселенец: тело, характер, нужды, одежда, цель и план.
 
 use std::collections::VecDeque;
 
-use crate::{Action, Hex, Slots};
+use crate::{Action, Hex, Slots, noise};
 
-pub const TORCH_TICKS: u32 = 700;
+pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
 pub const FEAR_MAX: u32 = 150;
 /// Сколько одинаковых предметов можно унести.
@@ -15,15 +15,19 @@ pub enum Item {
     Wood,
     Berries,
     Stew,
+    Fiber,
+    Pelt,
 }
 
 impl Item {
+    pub const COUNT: usize = 5;
+
     /// Насколько порция утоляет голод; `None` — несъедобно.
     pub fn nutrition(self) -> Option<f32> {
         match self {
-            Item::Wood => None,
             Item::Berries => Some(35.0),
             Item::Stew => Some(70.0),
+            _ => None,
         }
     }
 
@@ -32,8 +36,125 @@ impl Item {
             Item::Wood => "дрова",
             Item::Berries => "ягоды",
             Item::Stew => "похлёбка",
+            Item::Fiber => "трава",
+            Item::Pelt => "тёмный мех",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wear {
+    Shirt,
+    Boots,
+    Scarf,
+    Hat,
+    Cloak,
+}
+
+impl Wear {
+    pub const ALL: [Wear; 5] = [Wear::Shirt, Wear::Cloak, Wear::Boots, Wear::Hat, Wear::Scarf];
+
+    /// Из чего и сколько нужно, чтобы сшить.
+    pub fn cost(self) -> (Item, u32) {
+        match self {
+            Wear::Shirt => (Item::Fiber, 4),
+            Wear::Boots | Wear::Scarf => (Item::Fiber, 3),
+            Wear::Hat => (Item::Pelt, 1),
+            Wear::Cloak => (Item::Pelt, 2),
+        }
+    }
+
+    /// Доля холода, которую вещь не пропускает.
+    pub fn warmth(self) -> f32 {
+        match self {
+            Wear::Shirt => 0.10,
+            Wear::Boots | Wear::Scarf => 0.12,
+            Wear::Hat => 0.16,
+            Wear::Cloak => 0.30,
+        }
+    }
+
+    /// Доля урона, которую вещь принимает на себя.
+    pub fn armor(self) -> f32 {
+        match self {
+            Wear::Shirt | Wear::Hat => 0.10,
+            Wear::Cloak => 0.30,
+            _ => 0.03,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Wear::Shirt => "рубаха",
+            Wear::Boots => "лапти",
+            Wear::Scarf => "шарф",
+            Wear::Hat => "шапка",
+            Wear::Cloak => "плащ",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Garment {
+    pub kind: Wear,
+    /// Номер краски; цвет выбирает отрисовка.
+    pub dye: u8,
+    /// 1 — новая вещь, 0 — рассыпалась.
+    pub state: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trait {
+    Brave,
+    Careful,
+    Chatty,
+    Grumpy,
+    Kind,
+    Cheerful,
+    Sleepy,
+    Hungry,
+}
+
+impl Trait {
+    const ALL: [Trait; 8] = [
+        Trait::Brave,
+        Trait::Chatty,
+        Trait::Kind,
+        Trait::Sleepy,
+        Trait::Careful,
+        Trait::Grumpy,
+        Trait::Cheerful,
+        Trait::Hungry,
+    ];
+
+    /// Две черты из разных половин списка не противоречат друг другу, кроме
+    /// смелости с осторожностью — их сдвиг исключает.
+    fn pair(roll: u64) -> [Trait; 2] {
+        let first = (roll % 4) as usize;
+        let second = 4 + (first + 1 + (roll / 4 % 3) as usize) % 4;
+        [Self::ALL[first], Self::ALL[second]]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Trait::Brave => "смелость",
+            Trait::Careful => "осторожность",
+            Trait::Chatty => "болтливость",
+            Trait::Grumpy => "ворчливость",
+            Trait::Kind => "доброта",
+            Trait::Cheerful => "весёлый нрав",
+            Trait::Sleepy => "любовь поспать",
+            Trait::Hungry => "большой аппетит",
+        }
+    }
+}
+
+/// Событие, которое ещё какое-то время греет или гложет.
+#[derive(Clone, Debug)]
+pub struct Moodlet {
+    pub label: &'static str,
+    pub value: f32,
+    pub until: u64,
 }
 
 /// Зачем: мотивация. Как её достичь, решает планировщик (см. `plan`).
@@ -43,6 +164,12 @@ pub enum Goal {
     Eat,
     Sleep,
     Cook,
+    Warm,
+    Dress(Wear),
+    /// Вид общения из `social::TALKS` и собеседник.
+    Talk(u8, u32),
+    /// Занятие из `social::PASTIMES`.
+    Pastime(u8),
     /// Вернуться к костру и сложить ношу.
     Return,
     Gather(Item, Hex),
@@ -50,6 +177,9 @@ pub enum Goal {
     Explore(Item, Hex),
     Refuel(Hex),
     Build(Hex),
+    Fight(u32),
+    Help(u32),
+    Shout,
     /// Факела нет, вокруг тьма.
     Flee,
 }
@@ -67,8 +197,19 @@ impl Goal {
     pub fn same_kind(self, other: Goal) -> bool {
         match (self, other) {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
+            (Goal::Talk(..), Goal::Talk(..)) => true,
+            (Goal::Pastime(_), Goal::Pastime(_)) => true,
+            (Goal::Fight(_), Goal::Fight(_)) => true,
             _ => self == other,
         }
+    }
+
+    /// Можно ли ненадолго отвлечь человека разговором.
+    pub(crate) fn leisurely(self) -> bool {
+        matches!(
+            self,
+            Goal::Idle | Goal::Pastime(_) | Goal::Talk(..) | Goal::Cook | Goal::Dress(_) | Goal::Warm
+        ) || matches!(self, Goal::Gather(..))
     }
 
     pub fn label(self) -> &'static str {
@@ -77,14 +218,23 @@ impl Goal {
             Goal::Eat => "утолить голод",
             Goal::Sleep => "выспаться",
             Goal::Cook => "приготовить еду",
+            Goal::Warm => "согреться",
+            Goal::Dress(_) => "приодеться",
+            Goal::Talk(..) => "побыть с кем-то",
+            Goal::Pastime(_) => "развеяться",
             Goal::Return => "вернуться к костру",
             Goal::Gather(Item::Wood, _) => "добыть дров",
+            Goal::Gather(Item::Fiber, _) => "нарвать травы",
+            Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "набрать ягод",
             Goal::Explore(Item::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
             Goal::Refuel(Hex::ORIGIN) => "накормить костёр",
             Goal::Refuel(_) => "заправить фонарь",
             Goal::Build(_) => "поставить фонарь",
+            Goal::Fight(_) => "прогнать тень",
+            Goal::Help(_) => "прийти на помощь",
+            Goal::Shout => "позвать на помощь",
             Goal::Flee => "бежать к свету",
         }
     }
@@ -102,14 +252,20 @@ pub struct Side {
 pub struct Settler {
     pub id: u32,
     pub name: &'static str,
+    /// Из этого числа отрисовка выводит лицо и волосы.
+    pub face: u64,
+    pub traits: [Trait; 2],
     pub pos: Hex,
     /// Нужды: 0 — всё хорошо, 100 — предел.
     pub hunger: f32,
     pub fatigue: f32,
+    pub loneliness: f32,
+    pub boredom: f32,
+    pub chill: f32,
     pub health: f32,
     pub fear: u32,
-    /// Множитель охоты идти во тьму.
-    pub bravery: f32,
+    pub moodlets: Vec<Moodlet>,
+    pub garments: Vec<Garment>,
     /// Сколько тиков ещё горит факел; 0 — факела нет.
     pub torch: u32,
     pub carry: Option<(Item, u32)>,
@@ -119,14 +275,100 @@ pub struct Settler {
     /// Сколько тиков вложено в текущее действие.
     pub work: u32,
     pub side: Option<Side>,
+    /// Реплика и тик, до которого она висит над головой.
+    pub speech: Option<(&'static str, u64)>,
+    /// Кого слушает и до какого тика.
+    pub listening: Option<(u32, u64)>,
+    /// Когда в последний раз звал на помощь.
+    pub called_at: Option<u64>,
     /// Последнее взвешивание целей, от лучшей к худшей.
     pub options: Vec<(Goal, f32)>,
     pub(crate) path: Vec<Hex>,
 }
 
 impl Settler {
+    pub(crate) fn new(seed: u64, id: u32, pos: Hex) -> Self {
+        let roll = |salt| noise::hash01(seed ^ 13, id as i64, salt, 0);
+        let face = noise::hash(seed ^ 23, id as i64, 0, 0);
+        let offset = (noise::hash(seed, 17, 0, 0) % NAMES.len() as u64) as usize;
+        let garment = |kind, salt| Garment {
+            kind,
+            dye: (noise::hash(seed ^ 29, id as i64, salt, 0) % 251) as u8,
+            state: 0.5 + 0.4 * roll(salt + 10),
+        };
+        let extra = [Wear::Scarf, Wear::Boots, Wear::Hat][(face / 64 % 3) as usize];
+        Self {
+            id,
+            name: NAMES[(offset + id as usize) % NAMES.len()],
+            face,
+            // Подряд идущие люди получают разные характеры.
+            traits: Trait::pair((offset + id as usize) as u64),
+            pos,
+            hunger: 10.0 + 30.0 * roll(0),
+            fatigue: 40.0 * roll(1),
+            loneliness: 30.0 + 30.0 * roll(2),
+            boredom: 40.0 * roll(3),
+            chill: 0.0,
+            health: 100.0,
+            fear: 0,
+            moodlets: Vec::new(),
+            garments: vec![garment(Wear::Shirt, 1), garment(extra, 2)],
+            torch: 0,
+            carry: None,
+            goal: Goal::Idle,
+            plan: VecDeque::new(),
+            work: 0,
+            side: None,
+            speech: None,
+            listening: None,
+            called_at: None,
+            options: Vec::new(),
+            path: Vec::new(),
+        }
+    }
+
     pub fn carried(&self, item: Item) -> u32 {
         self.carry.filter(|c| c.0 == item).map_or(0, |c| c.1)
+    }
+
+    pub fn is(&self, t: Trait) -> bool {
+        self.traits.contains(&t)
+    }
+
+    pub fn wears(&self, kind: Wear) -> Option<&Garment> {
+        self.garments.iter().find(|g| g.kind == kind)
+    }
+
+    /// Настроение, 0..100: нужды давят, события прибавляют и отнимают.
+    pub fn mood(&self) -> f32 {
+        let nature = self.is(Trait::Cheerful) as i32 as f32 * 10.0 - self.is(Trait::Grumpy) as i32 as f32 * 7.0;
+        let weigh = |need: f32| (need - 60.0).max(0.0) * 0.4;
+        let burden = weigh(self.hunger)
+            + weigh(self.fatigue)
+            + weigh(self.loneliness)
+            + weigh(self.boredom)
+            + weigh(self.chill)
+            + (100.0 - self.health) * 0.15;
+        let events: f32 = self.moodlets.iter().map(|m| m.value).sum();
+        (58.0 + nature - burden + events).clamp(0.0, 100.0)
+    }
+
+    /// Готовность рисковать, около 1.
+    pub fn courage(&self) -> f32 {
+        let nature = if self.is(Trait::Brave) {
+            1.3
+        } else if self.is(Trait::Careful) {
+            0.7
+        } else {
+            1.0
+        };
+        nature * (0.75 + self.mood() / 240.0)
+    }
+
+    pub(crate) fn feel(&mut self, (label, value): (&'static str, f32), until: u64) {
+        // Повтор освежает впечатление, а не удваивает его.
+        self.moodlets.retain(|m| m.label != label);
+        self.moodlets.push(Moodlet { label, value, until });
     }
 
     /// Что сейчас делает эта часть тела.
@@ -147,7 +389,7 @@ impl Settler {
     }
 }
 
-pub(crate) const NAMES: [&str; 20] = [
+const NAMES: [&str; 20] = [
     "Мира", "Тихон", "Веста", "Лука", "Ярина", "Остап", "Злата", "Марк", "Дара", "Прохор", "Ника",
     "Гордей", "Лада", "Савва", "Ива", "Демьян", "Рада", "Фома", "Ася", "Клим",
 ];

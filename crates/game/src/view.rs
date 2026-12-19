@@ -4,15 +4,20 @@ use std::collections::HashMap;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use tlr_sim::settler::FEAR_MAX;
-use tlr_sim::{Action, Hex, HexMap, Item, Settler, Terrain, Tile, World, noise, world};
+use tlr_sim::{Action, Hex, HexMap, Settler, Shade, Terrain, Tile, World, noise, world};
+
+use crate::figure::{self, Motion};
+use crate::pen::Pen;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
 const EMBER: Color = Color::new(0.95, 0.36, 0.10, 1.0);
+/// Гексов в секунду на плоскости: шаг симуляции занимает полсекунды.
+const WALK_SPEED: f32 = 1.732 * 2.1;
 /// Гексов в одном вызове отрисовки: у macroquad предел 5000 индексов.
 const HEXES_PER_MESH: usize = 250;
 
+#[derive(Clone, Copy)]
 pub struct Camera {
     pub center: Vec2,
     /// Радиус гекса в пикселях.
@@ -20,11 +25,11 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn to_screen(&self, p: impl Into<Vec2>) -> Vec2 {
+    pub fn to_screen(self, p: impl Into<Vec2>) -> Vec2 {
         (p.into() - self.center) * self.zoom + screen_center()
     }
 
-    pub fn to_plane(&self, p: Vec2) -> Vec2 {
+    pub fn to_plane(self, p: Vec2) -> Vec2 {
         (p - screen_center()) / self.zoom + self.center
     }
 
@@ -40,10 +45,10 @@ fn screen_center() -> Vec2 {
 
 /// Сглаженный облик гекса.
 #[derive(Clone, Copy, Default)]
-struct Look {
-    brightness: f32,
+pub struct Look {
+    pub brightness: f32,
     /// 1 — живой цвет, 0 — серое воспоминание.
-    warmth: f32,
+    pub warmth: f32,
 }
 
 impl Look {
@@ -58,7 +63,7 @@ impl Look {
     }
 
     /// Цвет всегда непрозрачный: полупрозрачный кадр платформы показывают по-разному.
-    fn paint(self, c: Color) -> Color {
+    pub fn paint(self, c: Color) -> Color {
         let grey = (c.r + c.g + c.b) / 3.0;
         let mix = |v: f32, cold: f32, warm: f32, dark: f32| {
             let memory = grey * cold;
@@ -80,9 +85,17 @@ struct Spark {
     life: f32,
 }
 
+#[derive(Clone, Copy)]
+struct Body {
+    at: Vec2,
+    motion: Motion,
+}
+
 pub struct View {
+    camera: Camera,
     looks: HexMap<Look>,
-    bodies: HashMap<u32, Vec2>,
+    bodies: HashMap<u32, Body>,
+    shades: HashMap<u32, Vec2>,
     sparks: Vec<Spark>,
     glow: Texture2D,
     time: f32,
@@ -91,7 +104,9 @@ pub struct View {
 impl View {
     pub fn new() -> Self {
         Self {
+            camera: Camera { center: Vec2::ZERO, zoom: 1.0 },
             looks: HexMap::default(),
+            shades: HashMap::new(),
             bodies: HashMap::new(),
             sparks: Vec::new(),
             glow: glow_texture(),
@@ -100,7 +115,7 @@ impl View {
     }
 
     pub fn body(&self, s: &Settler) -> Vec2 {
-        self.bodies.get(&s.id).copied().unwrap_or_else(|| s.pos.to_plane().into())
+        self.bodies.get(&s.id).map_or_else(|| stand(s), |b| b.at)
     }
 
     /// `pace` — во сколько раз время мира быстрее обычного.
@@ -115,12 +130,29 @@ impl View {
             look.warmth += (goal.warmth - look.warmth) * ease;
         }
 
-        let stride = 1.0 - (-9.0 * dt * pace.max(1.0)).exp();
         self.bodies.retain(|id, _| world.settlers().iter().any(|s| s.id == *id));
         for s in world.settlers() {
-            let spot = Vec2::from(s.pos.to_plane()) + personal_space(s.id);
-            let at = self.bodies.entry(s.id).or_insert(spot);
-            *at = at.lerp(spot, stride);
+            let spot = stand(s);
+            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0 };
+            let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still });
+            let left = spot - body.at;
+            // Ровный шаг; отстав, тело догоняет.
+            let speed = WALK_SPEED * (1.0 + (left.length() - 2.0).max(0.0)) * pace;
+            let step = left.clamp_length_max(speed * dt);
+            body.at += step;
+            body.motion.stride += step.length();
+            if step.x.abs() > 0.002 {
+                body.motion.facing = step.x.signum();
+            }
+            let walking = if step.length() > 0.2 * speed * dt && pace > 0.0 { 1.0 } else { 0.0 };
+            body.motion.pace += (walking - body.motion.pace) * (1.0 - (-10.0 * dt).exp());
+        }
+        let glide = 1.0 - (-5.0 * dt * pace.max(0.5)).exp();
+        self.shades.retain(|id, _| world.shades().iter().any(|s| s.id == *id));
+        for s in world.shades() {
+            let spot = Vec2::from(s.pos.to_plane());
+            let at = self.shades.entry(s.id).or_insert(spot);
+            *at = at.lerp(spot, glide);
         }
 
         for spark in &mut self.sparks {
@@ -139,8 +171,9 @@ impl View {
         }
     }
 
-    pub fn draw(&self, world: &World, camera: &Camera, hovered: Hex, selected: Option<u32>) {
+    pub fn draw(&mut self, world: &World, camera: &Camera, hovered: Hex, selected: Option<u32>) {
         clear_background(DARKNESS);
+        self.camera = *camera;
         self.draw_ground(world, camera);
         self.draw_glow(world, camera);
 
@@ -243,15 +276,21 @@ impl View {
             Plant(Hex, &'a Tile),
             Light(usize),
             Person(&'a Settler),
+            Shade(&'a Shade),
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
         for (hex, tile) in world.tiles() {
-            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock) {
+            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass)
+                || tile.pelts > 0
+            {
                 things.push((hex.to_plane().into(), Thing::Plant(hex, tile)));
             }
         }
         for (i, lamp) in world.lamps().iter().enumerate() {
             things.push((lamp.pos.to_plane().into(), Thing::Light(i)));
+        }
+        for s in world.shades() {
+            things.push((self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into()), Thing::Shade(s)));
         }
         for s in world.settlers() {
             things.push((self.body(s), Thing::Person(s)));
@@ -270,7 +309,8 @@ impl View {
                     self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.pot());
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
-                Thing::Person(s) => self.draw_settler(p, camera.zoom, s, selected == Some(s.id)),
+                Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
+                Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
         }
     }
@@ -283,9 +323,15 @@ impl View {
         let sway = (self.time * 1.3 + roll(3) * 6.0).sin() * 0.05 * z * look.warmth;
         match tile.terrain {
             Terrain::Tree => {
-                let size = z * (0.85 + 0.35 * roll(4));
+                let size = z * (1.35 + 0.5 * roll(4));
+                // Дерево, заслонившее человека, просвечивает.
+                let hides = self.bodies.values().any(|b| {
+                    let body = self.camera.to_screen(b.at);
+                    (body.x - p.x).abs() < z && (0.0..z * 2.6).contains(&(p.y - body.y))
+                });
+                let alpha = if hides { 0.35 } else { 1.0 };
                 shadow(p, size * 0.5);
-                let trunk = look.paint(Color::new(0.34, 0.22, 0.13, 1.0));
+                let trunk = look.paint(Color::new(0.34, 0.22, 0.13, 1.0)).with_alpha(alpha);
                 draw_line(p.x, p.y, p.x, p.y - size * 0.5, size * 0.15, trunk);
                 for layer in 0..3 {
                     let k = layer as f32;
@@ -295,9 +341,9 @@ impl View {
                     let tip = vec2(p.x + lean * 1.6, base - size * 0.68);
                     let (left, right) = (vec2(p.x - half + lean, base), vec2(p.x + half + lean, base));
                     let green = 0.30 + 0.06 * k + 0.08 * roll(5);
-                    draw_triangle(left, right, tip, look.paint(Color::new(0.10, green, 0.17, 1.0)));
+                    draw_triangle(left, right, tip, look.paint(Color::new(0.10, green, 0.17, 1.0)).with_alpha(alpha));
                     let middle = vec2(p.x + lean, base);
-                    let dark = look.paint(Color::new(0.07, green * 0.75, 0.14, 1.0));
+                    let dark = look.paint(Color::new(0.07, green * 0.75, 0.14, 1.0)).with_alpha(alpha);
                     draw_triangle(middle, right, tip, dark);
                 }
             }
@@ -335,7 +381,25 @@ impl View {
                     draw_triangle(center, top[k], top[(k + 1) % 7], color);
                 }
             }
+            Terrain::Grass if tile.growth > 30 => {
+                // Чем гуще трава, тем больше и выше пучки.
+                let lush = tile.growth as f32 / world::GROWTH_MAX as f32;
+                let blade = look.paint(Color::new(0.36, 0.60 + 0.1 * roll(6), 0.26, 1.0));
+                for k in 0..(lush * 6.0) as u64 {
+                    let root = p + vec2(roll(20 + k) - 0.5, roll(30 + k) - 0.5) * z * 1.1;
+                    for lean in [-0.07, 0.01, 0.08] {
+                        let tip = root + vec2(lean * z + sway * 0.6, -z * (0.10 + 0.16 * lush));
+                        let half = vec2(z * 0.018, 0.0);
+                        draw_triangle(root - half, root + half, tip, blade);
+                    }
+                }
+            }
             _ => {}
+        }
+        if tile.pelts > 0 {
+            let fur = look.paint(Color::new(0.30, 0.25, 0.42, 1.0));
+            draw_ellipse(p.x, p.y, z * 0.26, z * 0.14, 0.0, fur);
+            draw_ellipse(p.x - z * 0.05, p.y - z * 0.05, z * 0.16, z * 0.07, 0.0, look.paint(Color::new(0.42, 0.36, 0.56, 1.0)));
         }
     }
 
@@ -391,66 +455,115 @@ impl View {
         }
     }
 
-    fn draw_settler(&self, p: Vec2, z: f32, s: &Settler, selected: bool) {
-        let look = Look { brightness: self.look(s.pos).brightness.max(0.35), warmth: 1.0 };
-        shadow(p, z * 0.24);
+    fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
+        let look = Look { brightness: self.look(s.pos).brightness.clamp(0.4, 0.96), warmth: 1.0 };
+        shadow(p, z * 0.36);
         if selected {
-            draw_ellipse_lines(p.x, p.y, z * 0.42, z * 0.24, 0.0, 2.0, FLAME);
+            draw_ellipse_lines(p.x, p.y, z * 0.50, z * 0.24, 0.0, 2.5, FLAME);
         }
-        let hue = (s.id as f32 * 0.618).fract();
-        let cloak = look.paint(macroquad::color::hsl_to_rgb(hue, 0.45, 0.48));
-        let skin = look.paint(Color::new(0.94, 0.78, 0.62, 1.0));
-
+        let body = self.bodies.get(&s.id);
+        let mut motion = body.map_or(Motion { facing: 1.0, stride: 0.0, pace: 0.0 }, |b| b.motion);
+        // Собеседники смотрят друг на друга, работающие — на дело.
+        if let Some(x) = self.gaze(world, s)
+            && motion.pace < 0.3
+        {
+            motion.facing = if x < p.x { -1.0 } else { 1.0 };
+        }
+        let pen = Pen { at: p, scale: z, flip: motion.facing, turn: 0.0 };
+        figure::draw(pen, s, look, motion, self.time);
+        if s.torch > 0 && !s.asleep() {
+            self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32);
+        }
         if s.asleep() {
-            draw_ellipse(p.x, p.y - z * 0.08, z * 0.34, z * 0.15, 0.0, cloak);
-            draw_circle(p.x - z * 0.32, p.y - z * 0.12, z * 0.13, skin);
-            let rise = (self.time * 0.5 + hue).fract();
-            let q = p + vec2(-0.30 + rise * 0.2, -0.35 - rise * 0.5) * z;
-            draw_text("z", q.x, q.y, z * 0.6, WHITE.with_alpha(1.0 - rise));
-            return;
-        }
-
-        // Страх виден по дрожи.
-        let shiver = s.fear as f32 / FEAR_MAX as f32 * (self.time * 45.0).sin() * 0.07;
-        let walking = (self.body(s) - Vec2::from(s.pos.to_plane()) - personal_space(s.id)).length();
-        let bob = (self.time * 14.0 + hue * 6.0).sin().abs() * walking.min(0.5) * 0.25;
-        let p = p + vec2(shiver, -bob) * z;
-        let (neck, hem) = (p.y - z * 0.52, z * 0.24);
-        draw_triangle(vec2(p.x - hem, p.y), vec2(p.x + hem, p.y), vec2(p.x, neck - z * 0.12), cloak);
-        draw_ellipse(p.x, p.y, hem, z * 0.08, 0.0, cloak);
-        draw_circle(p.x, neck - z * 0.04, z * 0.15, skin);
-
-        match s.carry {
-            Some((Item::Wood, _)) => {
-                let wood = look.paint(Color::new(0.58, 0.38, 0.20, 1.0));
-                for k in 0..3 {
-                    let y = p.y - z * (0.24 + 0.09 * k as f32);
-                    draw_line(p.x - z * 0.30, y, p.x + z * 0.10, y - z * 0.06, z * 0.07, wood);
+            for k in 0..3 {
+                let rise = (self.time * 0.35 + k as f32 / 3.0).fract();
+                let at = vec2(-0.35 + rise * 0.25, 0.60 + rise * 0.7);
+                let half = 0.05 + 0.04 * rise;
+                let corners = [vec2(-half, half), vec2(half, half), vec2(-half, -half), vec2(half, -half)];
+                // Буква не должна отражаться вместе со спящим.
+                let pen = Pen { at: pen.to_screen(at), flip: 1.0, ..pen };
+                for ends in corners.windows(2) {
+                    pen.limb(ends[0], ends[1], 0.022, WHITE.with_alpha(0.8 * (1.0 - rise)));
                 }
             }
-            Some((Item::Berries | Item::Stew, _)) => {
-                draw_circle(p.x - z * 0.16, p.y - z * 0.22, z * 0.13, look.paint(Color::new(0.55, 0.38, 0.22, 1.0)));
-                draw_circle(p.x - z * 0.16, p.y - z * 0.28, z * 0.08, look.paint(Color::new(0.95, 0.20, 0.28, 1.0)));
+        }
+    }
+
+    /// Куда человеку смотреть: x на экране.
+    fn gaze(&self, world: &World, s: &Settler) -> Option<f32> {
+        let other = match s.plan.front() {
+            Some(Action::Talk(_, id)) if s.work > 0 => Some(*id),
+            _ => s.listening.map(|l| l.0),
+        };
+        let camera = &self.camera;
+        if let Some(o) = other.and_then(|id| world.person(id)) {
+            return Some(camera.to_screen(self.body(o)).x);
+        }
+        match *s.plan.front()? {
+            Action::Chop(h) | Action::Pick(h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Strike(id) => {
+                let shade = world.shades().iter().find(|x| x.id == id)?;
+                Some(camera.to_screen(shade.pos.to_plane()).x)
             }
-            None => {}
+            Action::Cook | Action::WarmUp | Action::Pastime(_) => {
+                Some(camera.to_screen(Vec2::ZERO).x)
+            }
+            _ => None,
         }
-        if matches!(s.plan.front(), Some(Action::Chop(_) | Action::Pick(_))) && s.work > 0 {
-            let swing = (self.time * 11.0).sin() * 0.7 - 0.5;
-            let hand = p + vec2(z * 0.14, -z * 0.3);
-            let tool = hand + Vec2::from_angle(swing) * z * 0.38;
-            draw_line(hand.x, hand.y, tool.x, tool.y, z * 0.07, look.paint(LIGHTGRAY));
+    }
+
+    /// Тень — клок тьмы с глазами. Вдали от света видны одни глаза.
+    fn draw_shade(&self, p: Vec2, z: f32, shade: &Shade) {
+        let t = self.time + shade.id as f32 * 3.1;
+        let rage = shade.nerve / 100.0;
+        let near = self.look(shade.pos).brightness.min(1.0);
+        let body = Color::new(0.07 + 0.10 * near, 0.05 + 0.05 * near, 0.12 + 0.13 * near, 1.0);
+        let pen = Pen { at: p, scale: z * (1.0 + 0.25 * rage), flip: 1.0, turn: 0.0 };
+        for k in 0..7 {
+            // Лохмотья, стелющиеся по земле.
+            let x = (k as f32 - 3.0) * 0.13;
+            let sway = (t * 2.3 + k as f32).sin() * 0.07;
+            let tip = vec2(x * 1.7 + sway, -0.05 + 0.05 * (t * 3.0 + k as f32 * 2.0).sin());
+            pen.shape(&[vec2(x - 0.12, 0.55), vec2(x + 0.12, 0.55), tip], body);
         }
-        if s.torch > 0 {
-            let hand = p + vec2(z * 0.22, -z * 0.28);
-            draw_line(hand.x, hand.y, hand.x + z * 0.06, hand.y - z * 0.30, z * 0.06, BROWN);
-            self.flame(hand + vec2(z * 0.06, -z * 0.28), z * 0.24, s.id as f32);
+        pen.oval(vec2(0.0, 0.78), vec2(0.36, 0.44), body);
+        let reach = 0.35 + 0.35 * rage;
+        for side in [-1.0, 1.0] {
+            let wave = (t * 2.0 + side).sin() * 0.06;
+            let hand = vec2(side * reach, 0.62 + 0.45 * rage + wave);
+            pen.limb(vec2(side * 0.25, 0.80), hand, 0.09, body);
+            for claw in [-0.5, 0.0, 0.5] {
+                let dir = Vec2::from_angle(claw + if side > 0.0 { 0.4 } else { 2.74 });
+                pen.limb(hand, hand + dir * 0.17, 0.03, body);
+            }
+        }
+        if (t * 0.7).fract() > 0.04 {
+            let glow = Color::new(0.85, 0.80 - 0.55 * rage, 1.0 - 0.75 * rage, 1.0);
+            for side in [-1.0, 1.0] {
+                let eye = vec2(side * 0.13, 0.88);
+                pen.oval(eye, vec2(0.10, 0.10), glow.with_alpha(0.18));
+                pen.oval(eye, vec2(0.055, 0.045 + 0.025 * rage), glow);
+            }
+        }
+        if rage > 0.6 {
+            let grin = vec2(0.0, 0.66);
+            for k in -3i32..=3 {
+                let x = k as f32 * 0.055;
+                let y = x * x * 2.0;
+                pen.shape(
+                    &[grin + vec2(x - 0.025, y), grin + vec2(x + 0.025, y), grin + vec2(x, y - 0.08)],
+                    Color::new(0.85, 0.80, 0.90, 1.0),
+                );
+            }
         }
     }
 }
 
-/// Чтобы люди на одном гексе не сливались в одного.
-fn personal_space(id: u32) -> Vec2 {
-    Vec2::from_angle(id as f32 * 2.4) * 0.34
+/// Место человека на его гексе: чуть в стороне, чтобы двое не слились в
+/// одного, и ближе к зрителю, чтобы дерево не заслоняло того, кто его рубит.
+fn stand(s: &Settler) -> Vec2 {
+    let aside = [-0.38, 0.38, 0.0, -0.55, 0.55][s.id as usize % 5];
+    Vec2::from(s.pos.to_plane()) + vec2(aside, 0.30)
 }
 
 fn shadow(p: Vec2, radius: f32) {

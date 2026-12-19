@@ -1,0 +1,426 @@
+//! Человек крупным планом: лицо, волосы, каждая вещь и поза по занятию.
+
+use macroquad::color::hsl_to_rgb;
+use macroquad::prelude::*;
+use tlr_sim::{Action, Item, Settler, Slots, Wear};
+
+use crate::pen::Pen;
+use crate::view::Look;
+
+const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
+
+/// Как тело двигалось с прошлого кадра.
+#[derive(Clone, Copy)]
+pub struct Motion {
+    pub facing: f32,
+    /// Пройденный путь: от него качаются ноги.
+    pub stride: f32,
+    /// 0 — стоит, 1 — идёт.
+    pub pace: f32,
+}
+
+struct Face {
+    skin: Color,
+    hair: Color,
+    cut: u64,
+    eyes: Color,
+}
+
+fn face_of(s: &Settler) -> Face {
+    let pick = |shift: u64, n: u64| (s.face >> shift) % n;
+    let skins = [(0.98, 0.83, 0.70), (0.93, 0.74, 0.57), (0.80, 0.58, 0.42), (0.58, 0.39, 0.27)];
+    let hairs = [(0.20, 0.13, 0.10), (0.42, 0.25, 0.13), (0.78, 0.55, 0.25), (0.68, 0.28, 0.13), (0.72, 0.70, 0.68)];
+    let eyes = [(0.25, 0.40, 0.55), (0.30, 0.45, 0.25), (0.35, 0.22, 0.14)];
+    let rgb = |(r, g, b)| Color::new(r, g, b, 1.0);
+    Face {
+        skin: rgb(skins[pick(3, 4) as usize]),
+        hair: rgb(hairs[pick(17, 5) as usize]),
+        // Соседи по номеру всегда причёсаны по-разному.
+        cut: s.id as u64 % 5,
+        eyes: rgb(eyes[pick(29, 3) as usize]),
+    }
+}
+
+/// Цвет вещи; потёртая выцветает.
+pub fn cloth(s: &Settler, kind: Wear) -> Option<Color> {
+    let g = s.wears(kind)?;
+    let hue = g.dye as f32 / 251.0;
+    let fresh = 0.45 + 0.55 * g.state;
+    Some(match kind {
+        // Мех теней тёмный, краска даёт ему только отлив.
+        Wear::Cloak | Wear::Hat => hsl_to_rgb(hue, 0.22 * fresh, 0.27),
+        Wear::Boots => hsl_to_rgb(0.10, 0.38 * fresh, 0.52),
+        Wear::Shirt => hsl_to_rgb(hue, 0.48 * fresh, 0.46),
+        Wear::Scarf => hsl_to_rgb((hue + 0.35).fract(), 0.62 * fresh, 0.50),
+    })
+}
+
+fn darker(c: Color, k: f32) -> Color {
+    Color::new(c.r * k, c.g * k, c.b * k, c.a)
+}
+
+pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
+    let t = time + s.id as f32 * 1.7;
+    if s.asleep() {
+        return draw_sleeping(pen, s, look, t);
+    }
+    let paint = |c| look.paint(c);
+    let face = face_of(s);
+    let skin = paint(face.skin);
+    let shirt = paint(cloth(s, Wear::Shirt).unwrap_or(Color::new(0.74, 0.69, 0.60, 1.0)));
+
+    let step = (motion.stride * 4.2).sin() * 0.17 * motion.pace;
+    let breath = (t * 2.0).sin() * 0.008;
+    let hop = (motion.stride * 4.2).cos().abs() * 0.04 * motion.pace;
+    let dancing = matches!(s.doing(Slots::LEGS), Some(Action::Pastime(_) | Action::Talk(..)))
+        && s.doing(Slots::LEGS).is_some_and(|a| matches!(a.verb(), "плясать" | "танцевать с"));
+    let (hop, sway) = if dancing {
+        ((t * 8.0).sin().abs() * 0.12, (t * 4.0).sin() * 0.06)
+    } else {
+        (hop, 0.0)
+    };
+    let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
+    let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop)), ..pen };
+
+    // Плащ сзади всего, полы развеваются на ходу.
+    let cloak = cloth(s, Wear::Cloak).map(paint);
+    if let Some(c) = cloak {
+        let wave = (t * 2.5).sin() * 0.02 - 0.12 * motion.pace;
+        let hem = [
+            vec2(-0.17, 1.00),
+            vec2(0.17, 1.00),
+            vec2(0.33 + wave * 0.4, 0.22),
+            vec2(0.10 + wave, 0.14),
+            vec2(-0.12 + wave, 0.17),
+            vec2(-0.35 + wave, 0.22),
+        ];
+        pen.shape(&hem, darker(c, 0.75));
+    }
+
+    // Ноги.
+    let trousers = paint(Color::new(0.30, 0.26, 0.25, 1.0));
+    let boots = cloth(s, Wear::Boots).map(paint);
+    for (side, swing) in [(-1.0, -step), (1.0, step)] {
+        let hip = vec2(side * 0.08, 0.50);
+        let foot = vec2(side * 0.09 + swing, 0.05 + swing.max(0.0) * 0.35);
+        pen.limb(hip, foot, 0.125, if side < 0.0 { darker(trousers, 0.85) } else { trousers });
+        let shoe = boots.unwrap_or(skin);
+        pen.oval(foot + vec2(0.035, -0.01), vec2(0.095, 0.055), shoe);
+        if let Some(b) = boots {
+            pen.limb(foot + vec2(0.0, 0.10), foot + vec2(0.0, 0.03), 0.145, b);
+            pen.limb(foot + vec2(-0.06, 0.13), foot + vec2(0.06, 0.13), 0.025, darker(b, 0.6));
+        }
+    }
+
+    let hands = hands(s, motion, t);
+    let sleeve = darker(shirt, 0.82);
+    // Дальняя рука прячется за телом.
+    arm(&pen, vec2(-0.17, 0.93), hands.0, sleeve, skin);
+
+    let chest = breath + 0.19;
+    let torso = [
+        vec2(-chest, 0.95),
+        vec2(-0.12, 1.03),
+        vec2(0.12, 1.03),
+        vec2(chest, 0.95),
+        vec2(0.20, 0.42),
+        vec2(-0.20, 0.42),
+    ];
+    pen.shape(&torso, shirt);
+    if cloth(s, Wear::Shirt).is_some() {
+        // Вышивка по подолу и ворот.
+        pen.limb(vec2(-0.17, 0.47), vec2(0.17, 0.47), 0.035, paint(Color::new(0.90, 0.82, 0.62, 1.0)));
+        pen.limb(vec2(0.0, 1.0), vec2(0.0, 0.86), 0.025, darker(shirt, 0.65));
+    }
+    pen.limb(vec2(-0.18, 0.60), vec2(0.18, 0.60), 0.05, paint(Color::new(0.34, 0.21, 0.13, 1.0)));
+    if let Some(c) = cloak {
+        // Мех на плечах и застёжка.
+        for k in -3..=3 {
+            let x = k as f32 * 0.065;
+            pen.dot(vec2(x, 0.985 - x.abs() * 0.22), 0.065, c);
+        }
+        pen.dot(vec2(0.0, 0.93), 0.03, paint(Color::new(0.85, 0.68, 0.30, 1.0)));
+    }
+    if let Some(c) = cloth(s, Wear::Scarf).map(paint) {
+        pen.limb(vec2(-0.12, 1.03), vec2(0.12, 1.03), 0.10, c);
+        let tail = vec2(-0.12 - 0.10 * motion.pace, 0.74 + 0.02 * (t * 3.0).sin());
+        pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
+    }
+
+    held_behind(&pen, s, look);
+    arm(&pen, vec2(0.17, 0.93), hands.1, darker(shirt, 0.92), skin);
+    held(&pen, s, look, hands.1, t);
+    draw_head(Pen { at: pen.to_screen(vec2(0.02, 1.24 + breath)), ..pen }, s, look, t);
+}
+
+/// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
+pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
+    let face = face_of(s);
+    let (skin, hair) = (look.paint(face.skin), look.paint(face.hair));
+    let ink = look.paint(INK);
+    let mood = s.mood();
+
+    // Волосы за головой.
+    match face.cut {
+        1 => pen.oval(vec2(-0.03, -0.08), vec2(0.25, 0.30), darker(hair, 0.8)),
+        3 => {
+            pen.limb(vec2(-0.18, 0.02), vec2(-0.30, -0.24), 0.11, darker(hair, 0.85));
+            pen.dot(vec2(-0.25, -0.12), 0.045, look.paint(Color::new(0.80, 0.25, 0.22, 1.0)));
+        }
+        _ => {}
+    }
+    pen.oval(vec2(0.0, 0.0), vec2(0.205, 0.225), skin);
+    pen.dot(vec2(-0.195, -0.02), 0.045, darker(skin, 0.9));
+
+    // Глаза смотрят туда же, куда и лицо.
+    let blink = (t * 0.9).fract() > 0.96;
+    let wide = if s.fear > 20 || s.health < 40.0 { 1.3 } else { 1.0 };
+    for x in [-0.015, 0.125] {
+        let eye = vec2(x, 0.015);
+        if blink || s.asleep() {
+            pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, ink);
+        } else {
+            pen.oval(eye, vec2(0.033, 0.042) * wide, look.paint(Color::new(0.97, 0.96, 0.93, 1.0)));
+            pen.dot(eye + vec2(0.008, -0.002), 0.022, look.paint(face.eyes));
+            pen.dot(eye + vec2(0.011, -0.002), 0.011, ink);
+        }
+        let frown = if mood < 40.0 { 0.022 } else { -0.006 };
+        let inner = if x < 0.05 { 1.0 } else { -1.0 };
+        pen.limb(
+            eye + vec2(-0.035 * inner, 0.068),
+            eye + vec2(0.035 * inner, 0.068 - frown),
+            0.018,
+            darker(hair, 0.8),
+        );
+    }
+    pen.limb(vec2(0.075, -0.025), vec2(0.095, -0.05), 0.018, darker(skin, 0.78));
+    pen.dot(vec2(0.145, -0.07), 0.035, look.paint(Color::new(0.93, 0.55, 0.46, 1.0)).with_alpha(0.35));
+
+    let talking = s.speech.is_some();
+    let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
+        || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
+    let mouth = vec2(0.06, -0.115);
+    if s.speech.is_some_and(|l| l.0 == "А-а-а!" || l.0 == "Помогите!") {
+        pen.oval(mouth, vec2(0.045, 0.055), ink);
+    } else if talking || chewing {
+        let open = (t * 11.0).sin().abs() * 0.03;
+        pen.oval(mouth, vec2(0.042, 0.010 + open), ink);
+    } else {
+        let smile = (mood - 50.0) / 50.0 * 0.035;
+        let ends = [vec2(-0.05, smile * 0.7), vec2(0.0, -smile * 0.5), vec2(0.05, smile * 0.7)];
+        pen.limb(mouth + ends[0], mouth + ends[1], 0.018, ink);
+        pen.limb(mouth + ends[1], mouth + ends[2], 0.018, ink);
+    }
+
+    // Чёлка и бороды.
+    let cap = [
+        vec2(-0.215, 0.00),
+        vec2(-0.205, 0.13),
+        vec2(-0.12, 0.225),
+        vec2(0.02, 0.25),
+        vec2(0.14, 0.21),
+        vec2(0.205, 0.10),
+        vec2(0.10, 0.12),
+        vec2(-0.08, 0.10),
+    ];
+    if face.cut != 4 {
+        pen.shape(&cap, hair);
+    }
+    match face.cut {
+        0 => {
+            for (x, y) in [(-0.10, 0.24), (0.0, 0.27), (0.10, 0.23)] {
+                pen.limb(vec2(x, y - 0.06), vec2(x + 0.04, y + 0.05), 0.06, hair);
+            }
+        }
+        2 => pen.dot(vec2(-0.08, 0.30), 0.10, hair),
+        4 => {
+            // Лысина и борода.
+            pen.limb(vec2(-0.19, 0.02), vec2(-0.17, 0.10), 0.05, hair);
+            let beard = [
+                vec2(-0.17, -0.06),
+                vec2(0.00, -0.15),
+                vec2(0.12, -0.15),
+                vec2(0.19, -0.07),
+                vec2(0.14, -0.27),
+                vec2(0.04, -0.33),
+                vec2(-0.09, -0.26),
+            ];
+            pen.shape(&beard, hair);
+        }
+        _ => {}
+    }
+    if let Some(hat) = cloth(s, Wear::Hat).map(|c| look.paint(c)) {
+        let crown = [
+            vec2(-0.21, 0.10),
+            vec2(-0.19, 0.25),
+            vec2(-0.06, 0.36),
+            vec2(0.08, 0.35),
+            vec2(0.19, 0.24),
+            vec2(0.21, 0.10),
+        ];
+        pen.shape(&crown, hat);
+        // Меховая опушка.
+        for k in 0..8 {
+            pen.dot(vec2(-0.21 + k as f32 * 0.06, 0.115), 0.048, darker(hat, 1.7));
+        }
+    }
+}
+
+fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color) {
+    // Локоть чуть отведён вниз и наружу.
+    let elbow = (shoulder + hand) / 2.0 + vec2(shoulder.x.signum() * 0.05, -0.05);
+    pen.limb(shoulder, elbow, 0.105, sleeve);
+    pen.limb(elbow, hand, 0.09, sleeve);
+    pen.dot(hand, 0.055, skin);
+}
+
+/// Где сейчас кисти: дальняя и ближняя.
+fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
+    let swing = (motion.stride * 4.2).sin() * 0.16 * motion.pace;
+    let idle = (vec2(-0.25 + swing, 0.52), vec2(0.25 - swing, 0.52));
+    let torch = s.torch > 0;
+    let working = s.work > 0;
+    let pose = match s.doing(Slots::HANDS) {
+        Some(Action::Chop(_) | Action::Strike(_)) if working => {
+            let blow = (t * 9.0).sin();
+            let y = 0.95 + 0.32 * blow;
+            (vec2(0.22, y - 0.08), vec2(0.36, y))
+        }
+        Some(Action::Pick(_) | Action::Mow(_) | Action::PickUp(_)) if working => {
+            let reach = (t * 6.0).sin() * 0.10;
+            (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
+        }
+        Some(Action::Cook) if working => {
+            let (sin, cos) = (t * 4.0).sin_cos();
+            (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
+        }
+        Some(Action::Sew(_)) if working => {
+            let pull = (t * 5.0).sin().max(0.0);
+            (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
+        }
+        Some(Action::WarmUp) if working => {
+            let rub = (t * 10.0).sin() * 0.03;
+            (vec2(0.30, 0.72 + rub), vec2(0.36, 0.76 - rub))
+        }
+        Some(action @ (Action::Talk(..) | Action::Pastime(_))) if working => match action.verb() {
+            "обнимать" => (vec2(0.40, 0.80), vec2(0.45, 0.92)),
+            "танцевать с" | "плясать" => {
+                let wave = (t * 8.0).sin() * 0.15;
+                (vec2(-0.40, 1.15 + wave), vec2(0.40, 1.15 - wave))
+            }
+            "ссориться" => {
+                let shake = (t * 12.0).sin() * 0.08;
+                (vec2(-0.28, 0.62), vec2(0.42, 1.02 + shake))
+            }
+            "вырезать" => (vec2(0.14, 0.68), vec2(0.24 + (t * 7.0).sin() * 0.05, 0.74)),
+            "смотреть на" => (vec2(-0.10, 0.56), vec2(0.12, 0.56)),
+            _ => {
+                let wave = (t * 4.0).sin() * 0.10;
+                (vec2(-0.30, 0.74 - wave), vec2(0.36, 0.86 + wave))
+            }
+        },
+        _ if s.carry.is_some() => (vec2(0.10, 0.68), vec2(0.26, 0.66)),
+        _ if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) => {
+            (idle.0, vec2(0.18, 0.95 + (t * 5.0).sin() * 0.07))
+        }
+        _ => idle,
+    };
+    // Факел держат на отлёте, даже если вторая рука занята.
+    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) {
+        (pose.0, vec2(0.36, 0.92))
+    } else {
+        pose
+    }
+}
+
+/// Ноша в охапке у груди; ближняя рука ложится поверх.
+fn held_behind(pen: &Pen, s: &Settler, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    match s.carry {
+        Some((Item::Wood, n)) => {
+            for k in 0..(n / 3).clamp(2, 4) {
+                let y = 0.64 + 0.085 * k as f32;
+                pen.limb(vec2(-0.12, y), vec2(0.40, y + 0.03), 0.085, paint(0.50, 0.32, 0.18));
+                pen.dot(vec2(0.40, y + 0.03), 0.034, paint(0.82, 0.64, 0.42));
+            }
+        }
+        Some((Item::Berries, _)) => {
+            for (x, y) in [(0.08, 0.80), (0.16, 0.83), (0.24, 0.81), (0.30, 0.78)] {
+                pen.dot(vec2(x, y), 0.05, paint(0.90, 0.18, 0.26));
+            }
+            let basket = [vec2(0.02, 0.78), vec2(0.36, 0.78), vec2(0.31, 0.58), vec2(0.07, 0.58)];
+            pen.shape(&basket, paint(0.60, 0.43, 0.24));
+        }
+        Some((Item::Stew, _)) => {
+            let bowl = [vec2(0.08, 0.76), vec2(0.34, 0.76), vec2(0.28, 0.65), vec2(0.14, 0.65)];
+            pen.shape(&bowl, paint(0.45, 0.28, 0.17));
+            pen.oval(vec2(0.21, 0.76), vec2(0.12, 0.03), paint(0.80, 0.30, 0.22));
+        }
+        Some((Item::Fiber, _)) => {
+            for k in 0..5 {
+                let x = 0.08 + 0.05 * k as f32;
+                pen.limb(vec2(0.18, 0.58), vec2(x - 0.04, 0.98), 0.03, paint(0.50, 0.66, 0.28));
+            }
+        }
+        Some((Item::Pelt, _)) => {
+            pen.oval(vec2(0.18, 0.70), vec2(0.20, 0.11), paint(0.24, 0.20, 0.34));
+            pen.oval(vec2(0.16, 0.74), vec2(0.15, 0.06), paint(0.34, 0.29, 0.46));
+        }
+        None => {}
+    }
+}
+
+/// Инструмент по делу: его видно в ближней руке.
+fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
+    let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
+    let steel = look.paint(Color::new(0.75, 0.76, 0.80, 1.0));
+    if s.torch > 0 {
+        pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood);
+    }
+    if s.work == 0 {
+        return;
+    }
+    match s.doing(Slots::HANDS) {
+        Some(Action::Chop(_) | Action::Strike(_)) => {
+            let blow = (t * 9.0).sin();
+            let dir = Vec2::from_angle(0.5 + blow * 0.8);
+            let tip = hand + dir * 0.36;
+            pen.limb(hand - dir * 0.10, tip, 0.045, wood);
+            let side = dir.perp();
+            pen.shape(
+                &[tip + side * 0.02, tip - side * 0.14 + dir * 0.06, tip - side * 0.14 - dir * 0.10, tip - dir * 0.07],
+                steel,
+            );
+        }
+        Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
+        Some(Action::Sew(_)) => {
+            let patch = [vec2(0.0, 0.72), vec2(0.17, 0.75), vec2(0.15, 0.52), vec2(-0.02, 0.50)];
+            pen.shape(&patch, look.paint(Color::new(0.70, 0.62, 0.45, 1.0)));
+            pen.limb(vec2(0.12, 0.70), hand, 0.012, look.paint(WHITE));
+        }
+        Some(Action::Pastime(_)) if s.doing(Slots::HANDS).is_some_and(|a| a.verb() == "вырезать") => {
+            pen.limb(vec2(0.14, 0.66), vec2(0.14, 0.82), 0.07, wood);
+            pen.limb(hand, hand + vec2(-0.07, 0.05), 0.025, steel);
+        }
+        _ => {}
+    }
+}
+
+fn draw_sleeping(pen: Pen, s: &Settler, look: Look, t: f32) {
+    // Спят под плащом, а без него — под дерюгой.
+    let blanket = look.paint(cloth(s, Wear::Cloak).unwrap_or(Color::new(0.50, 0.42, 0.33, 1.0)));
+    let breath = (t * 1.4).sin() * 0.015;
+    pen.oval(vec2(0.0, 0.05), vec2(0.66, 0.12), look.paint(Color::new(0.45, 0.38, 0.22, 1.0)));
+    let lying = Pen { at: pen.to_screen(vec2(-0.42, 0.22)), turn: -0.45 * pen.flip, ..pen };
+    draw_head(lying, s, look, t);
+    let cover = [
+        vec2(-0.26, 0.06),
+        vec2(-0.22, 0.28 + breath),
+        vec2(0.02, 0.36 + breath),
+        vec2(0.38, 0.28),
+        vec2(0.62, 0.20),
+        vec2(0.66, 0.05),
+    ];
+    pen.shape(&cover, blanket);
+    pen.limb(vec2(-0.22, 0.26 + breath), vec2(-0.25, 0.08), 0.05, darker(blanket, 1.3));
+}

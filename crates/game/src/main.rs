@@ -1,7 +1,9 @@
+mod figure;
 mod hud;
+mod pen;
 mod view;
 
-use hud::Hud;
+use hud::{Command, Hud};
 use macroquad::prelude::*;
 use tlr_sim::{Hex, World, world};
 use view::{Camera, View};
@@ -27,8 +29,8 @@ fn new_world() -> World {
 async fn main() {
     let mut world = new_world();
     let mut view = View::new();
-    let hud = Hud::new();
-    let mut camera = Camera { center: Vec2::ZERO, zoom: 30.0 };
+    let mut hud = Hud::new();
+    let mut camera = Camera { center: Vec2::ZERO, zoom: 62.0 };
     let mut selected: Option<u32> = None;
     let mut follow = false;
     let mut speed = 1;
@@ -51,23 +53,24 @@ async fn main() {
         let wheel = mouse_wheel().1;
         if wheel != 0.0 {
             let anchor = camera.to_plane(mouse);
-            camera.zoom = (camera.zoom * (wheel.signum() * 0.08).exp()).clamp(8.0, 90.0);
+            camera.zoom = (camera.zoom * (wheel.signum() * 0.08).exp()).clamp(16.0, 150.0);
             camera.center += anchor - camera.to_plane(mouse);
         }
         let pointed = camera.to_plane(mouse);
         let hovered = Hex::from_plane(pointed.x, pointed.y);
-        if is_mouse_button_pressed(MouseButton::Left) {
+        let on_world = !hud.covers(mouse);
+        if on_world && is_mouse_button_pressed(MouseButton::Left) {
             selected = world
                 .settlers()
                 .iter()
                 // Целятся в фигурку, а она стоит выше своей точки на земле.
-                .map(|s| (s.id, (view.body(s) - vec2(0.0, 0.3)).distance(pointed)))
+                .map(|s| (s.id, (view.body(s) - vec2(0.0, 0.7)).distance(pointed)))
                 .filter(|&(_, d)| d < 0.8)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(id, _)| id);
             follow = selected.is_some();
         }
-        if is_mouse_button_pressed(MouseButton::Right) {
+        if on_world && is_mouse_button_pressed(MouseButton::Right) {
             world.toggle_site(hovered);
         }
         for (key, value) in [(KeyCode::Key1, 1), (KeyCode::Key2, 3), (KeyCode::Key3, 10)] {
@@ -107,7 +110,14 @@ async fn main() {
             camera.center = camera.center.lerp(view.body(s), 1.0 - (-4.0 * dt).exp());
         }
         view.draw(&world, &camera, hovered, selected);
-        hud.draw(&world, &view, &camera, person, speed);
+        match hud.draw(&world, &view, &camera, person, speed) {
+            Some(Command::Select(id)) => {
+                selected = Some(id);
+                follow = true;
+            }
+            Some(Command::Speed(value)) => speed = value,
+            None => {}
+        }
         next_frame().await
     }
 }

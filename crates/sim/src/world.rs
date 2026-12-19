@@ -1,7 +1,7 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use crate::settler::{FEAR_MAX, NAMES};
-use crate::{Goal, Hex, HexMap, HexSet, Item, Settler, Terrain, noise, terrain};
+use crate::settler::{FEAR_MAX, Garment, Trait};
+use crate::{Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Сколько тиков тьма ещё помнит гекс, с которого ушёл свет.
@@ -14,12 +14,12 @@ pub(crate) const POT_SIZE: u32 = 4;
 pub(crate) const STEW_PER_POT: u32 = 3;
 /// С огня слабее этого факел не зажигают.
 pub(crate) const TORCH_MIN_FUEL: f32 = 8.0;
-pub(crate) const STEP_TICKS: u64 = 3;
+pub(crate) const STEP_TICKS: u64 = 5;
 
 const THINK_TICKS: u64 = 10;
-const START_PEOPLE: usize = 5;
-const MAX_PEOPLE: usize = 12;
-const ARRIVAL_TICKS: u64 = 1_800;
+const START_PEOPLE: usize = 3;
+const MAX_PEOPLE: usize = 5;
+const ARRIVAL_TICKS: u64 = 4_000;
 
 #[derive(Clone, Debug)]
 pub struct Tile {
@@ -28,11 +28,18 @@ pub struct Tile {
     pub growth: u8,
     /// Тик, в который гекс погрузился во тьму; `None` — освещён.
     pub dark_since: Option<u64>,
+    /// Мех, оставшийся от рассеянных теней.
+    pub pelts: u32,
 }
 
 impl Tile {
     pub fn ripe(&self) -> bool {
         self.growth >= GROWTH_MAX
+    }
+
+    /// Трава, годная на пряжу. С запасом: сборщик приминает её, подходя.
+    pub fn lush(&self) -> bool {
+        self.growth >= GROWTH_MAX / 5 * 4
     }
 }
 
@@ -54,7 +61,7 @@ impl Lamp {
     }
 
     fn burn_per_tick(&self) -> f32 {
-        if self.is_fire() { 1.0 / 70.0 } else { 1.0 / 300.0 }
+        if self.is_fire() { 1.0 / 130.0 } else { 1.0 / 450.0 }
     }
 
     /// `None` — погас.
@@ -64,6 +71,17 @@ impl Lamp {
         let level = (self.fuel / self.capacity() * 2.0).min(1.0);
         (self.fuel > 0.0).then(|| (min + (max - min) * level).round() as u32)
     }
+}
+
+/// Счётчики за всю жизнь поселения.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub trips: u32,
+    pub talks: u32,
+    pub sewn: u32,
+    pub bites: u32,
+    pub kills: u32,
+    pub deaths: u32,
 }
 
 pub struct World {
@@ -80,9 +98,15 @@ pub struct World {
     pub(crate) sites: Vec<Hex>,
     pub(crate) settlers: Vec<Settler>,
     /// Запас у костра, по `Item as usize`.
-    stock: [u32; 3],
+    stock: [u32; Item::COUNT],
     /// Засыпаны ли ягоды в котёл над костром.
     pub(crate) pot: bool,
+    /// Сшитое, но ещё никем не надетое.
+    pub(crate) wardrobe: Vec<Garment>,
+    pub(crate) shades: Vec<Shade>,
+    /// Отношения пар, от -100 до 100; ключ — номера по возрастанию.
+    bonds: HashMap<(u32, u32), f32>,
+    pub(crate) stats: Stats,
     next_id: u32,
     log: VecDeque<(u64, String)>,
 }
@@ -103,7 +127,7 @@ impl World {
     fn uninhabited(seed: u64) -> Self {
         let mut tiles = HexMap::default();
         for h in Hex::ORIGIN.neighbors().into_iter().chain([Hex::ORIGIN]) {
-            let tile = Tile { terrain: Terrain::Dirt, growth: 0, dark_since: None };
+            let tile = Tile { terrain: Terrain::Dirt, growth: 0, dark_since: None, pelts: 0 };
             tiles.insert(h, tile);
         }
         let mut world = Self {
@@ -115,8 +139,12 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0 }],
             sites: Vec::new(),
             settlers: Vec::new(),
-            stock: [10, 15, 0],
+            stock: [20, 18, 0, 0, 0],
             pot: false,
+            wardrobe: Vec::new(),
+            shades: Vec::new(),
+            bonds: HashMap::new(),
+            stats: Stats::default(),
             next_id: 0,
             log: VecDeque::new(),
         };
@@ -129,28 +157,13 @@ impl World {
     }
 
     fn spawn(&mut self, pos: Hex) {
-        let id = self.next_id;
+        let id = self.fresh_id();
+        self.settlers.push(Settler::new(self.seed, id, pos));
+    }
+
+    pub(crate) fn fresh_id(&mut self) -> u32 {
         self.next_id += 1;
-        let roll = |salt| noise::hash01(self.seed ^ 13, id as i64, salt, 0);
-        let offset = (noise::hash(self.seed, 17, 0, 0) % NAMES.len() as u64) as usize;
-        self.settlers.push(Settler {
-            id,
-            name: NAMES[(offset + id as usize) % NAMES.len()],
-            pos,
-            hunger: 10.0 + 30.0 * roll(0),
-            fatigue: 40.0 * roll(1),
-            health: 100.0,
-            fear: 0,
-            bravery: 0.7 + 0.6 * roll(2),
-            torch: 0,
-            carry: None,
-            goal: Goal::Idle,
-            plan: VecDeque::new(),
-            work: 0,
-            side: None,
-            options: Vec::new(),
-            path: Vec::new(),
-        });
+        self.next_id - 1
     }
 
     pub fn tick(&mut self) {
@@ -159,6 +172,7 @@ impl World {
         for i in 0..self.settlers.len() {
             self.live(i);
         }
+        self.haunt();
         self.bury();
         self.welcome();
         self.relight();
@@ -251,7 +265,7 @@ impl World {
                     Terrain::Bush => GROWTH_MAX,
                     _ => (roll % 60) as u8,
                 };
-                Tile { terrain, growth, dark_since: None }
+                Tile { terrain, growth, dark_since: None, pelts: 0 }
             })
             .terrain
     }
@@ -288,20 +302,51 @@ impl World {
     // --- люди ---
 
     fn live(&mut self, i: usize) {
-        let safe = self.is_safe(self.settlers[i].pos);
+        let pos = self.settlers[i].pos;
+        let safe = self.is_safe(pos);
+        let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
+        let now = self.tick;
         let s = &mut self.settlers[i];
-        s.hunger = (s.hunger + 100.0 / 2_400.0).min(100.0);
+        let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
+
         let asleep = s.asleep();
-        s.fatigue = (s.fatigue + if asleep { -0.25 } else { 100.0 / 4_000.0 }).clamp(0.0, 100.0);
+        let appetite = if s.is(Trait::Hungry) { 1.3 } else { 1.0 };
+        rise(&mut s.hunger, appetite * 100.0 / 2_800.0);
+        rise(&mut s.fatigue, if asleep { -0.25 } else { 100.0 / 4_000.0 });
+        rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
+        rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
+        let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
+        rise(
+            &mut s.chill,
+            match (safe, by_fire) {
+                (false, _) => 100.0 / 900.0 * (1.0 - warmth),
+                (true, false) => -0.08,
+                (true, true) => -0.35,
+            },
+        );
         s.torch = s.torch.saturating_sub(1);
-        s.health += if s.hunger >= 100.0 { -0.15 } else { 0.05 };
+        let suffering = (s.hunger >= 100.0) as u32 + (s.chill >= 100.0) as u32;
+        s.health += if suffering > 0 { -0.12 * suffering as f32 } else { 0.05 };
         s.health = s.health.min(100.0);
         if safe || s.torch > 0 {
             s.fear = s.fear.saturating_sub(2);
         } else {
             s.fear += 1;
         }
-        if (self.tick + i as u64).is_multiple_of(THINK_TICKS) || self.settlers[i].options.is_empty() {
+
+        for g in &mut s.garments {
+            // Во тьме вещи рвутся быстрее.
+            g.state -= if safe { 1.0 / 30_000.0 } else { 1.0 / 8_000.0 };
+        }
+        s.garments.retain(|g| g.state > 0.0);
+        s.moodlets.retain(|m| m.until > now);
+        s.speech = s.speech.filter(|&(_, until)| until > now);
+        s.listening = s.listening.filter(|&(_, until)| until > now && safe);
+
+        // На прыгнувшую тень отвечают сразу, не дожидаясь своей очереди думать.
+        let pounced = self.threat_to(i).is_some_and(|t| t.windup == 1 || t.stun == 1);
+        let turn = (self.tick + i as u64).is_multiple_of(THINK_TICKS);
+        if turn || pounced || self.settlers[i].options.is_empty() {
             self.decide(i);
         }
         self.act(i);
@@ -313,11 +358,15 @@ impl World {
             if s.fear >= FEAR_MAX {
                 news.push(format!("{}: тьма больше не помнит это имя", s.name));
             } else if s.health <= 0.0 {
-                news.push(format!("{}: смерть от голода", s.name));
+                news.push(format!("{}: смерть", s.name));
             }
             s.fear < FEAR_MAX && s.health > 0.0
         });
         for line in news {
+            self.stats.deaths += 1;
+            for s in &mut self.settlers {
+                s.feel(("утрата", -22.0), self.tick + 4_000);
+            }
             self.log(line);
         }
     }
@@ -416,6 +465,32 @@ impl World {
         &mut self.stock[item as usize]
     }
 
+    pub(crate) fn has_sewn(&self, wear: Wear) -> bool {
+        self.wardrobe.iter().any(|g| g.kind == wear)
+    }
+
+    pub fn person(&self, id: u32) -> Option<&Settler> {
+        self.settlers.iter().find(|s| s.id == id)
+    }
+
+    /// Отношения двоих, от -100 до 100.
+    pub fn bond(&self, a: u32, b: u32) -> f32 {
+        self.bonds.get(&(a.min(b), a.max(b))).copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn change_bond(&mut self, a: u32, b: u32, by: f32) {
+        let bond = self.bonds.entry((a.min(b), a.max(b))).or_insert(0.0);
+        *bond = (*bond + by).clamp(-100.0, 100.0);
+    }
+
+    pub fn shades(&self) -> &[Shade] {
+        &self.shades
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
     /// Варится ли что-то над костром.
     pub fn pot(&self) -> bool {
         self.pot
@@ -430,7 +505,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::settler::Side;
-    use crate::{Action, Slots};
+    use crate::{Action, Goal, Slots};
 
     const ENDLESS: f32 = 1e6;
 
@@ -531,13 +606,13 @@ mod tests {
             .min_by_key(|h| (h.q, h.r))
             .unwrap();
         world.toggle_site(site);
-        run(&mut world, 1_500);
+        run(&mut world, 3_000);
         assert!(world.lamps.iter().any(|l| l.pos == site), "{:?}", world.log);
     }
 
     fn chain(world: &World, goal: Goal) -> Vec<String> {
         let plan = world.plan(&world.settlers[0], goal).unwrap();
-        plan.iter().map(|a| format!("{} {}", a.verb(), a.object())).collect()
+        plan.iter().map(|a| format!("{} {}", a.verb(), a.object(world))).collect()
     }
 
     #[test]
@@ -549,12 +624,44 @@ mod tests {
             [
                 "идти костёр",
                 "взять ягоды ×4",
-                "положить ягоды → котёл",
+                "положить ягоды в котёл",
                 "взять дрова ×1",
-                "положить дрова → костёр",
+                "положить дрова в костёр",
                 "варить похлёбку",
             ]
         );
+    }
+
+    #[test]
+    fn clothes_are_sewn_when_there_are_none() {
+        let mut world = World::new(1);
+        world.settlers[0].pos = Hex::new(4, 0);
+        *world.stock_mut(Item::Pelt) = 2;
+        assert_eq!(
+            chain(&world, Goal::Dress(Wear::Cloak)),
+            ["идти костёр", "взять тёмный мех ×2", "шить плащ", "надеть плащ"]
+        );
+    }
+
+    #[test]
+    fn shades_never_enter_lamp_light() {
+        let mut world = World::new(3);
+        for _ in 0..12_000 {
+            let lit = world.safe.clone();
+            world.tick();
+            for s in &world.shades {
+                // Край света дрожит вместе с огнём: задеть его можно, войти нельзя.
+                assert!(!lit.contains(&s.pos) || s.health < crate::shade::SHADE_HEALTH);
+            }
+        }
+    }
+
+    #[test]
+    fn talking_builds_bonds() {
+        let mut world = World::new(1);
+        run(&mut world, 6_000);
+        assert!(world.stats.talks > 5, "{:?}", world.stats);
+        assert!(world.bonds.values().any(|b| b.abs() > 5.0));
     }
 
     #[test]
@@ -564,7 +671,7 @@ mod tests {
         world.settlers[0].carry = Some((Item::Wood, 4));
         assert_eq!(
             chain(&world, Goal::Eat),
-            ["идти костёр", "положить дрова → запас", "взять ягоды ×1", "есть ягоды"]
+            ["идти костёр", "положить дрова в запас", "взять ягоды ×1", "есть ягоды"]
         );
     }
 
@@ -600,33 +707,32 @@ mod tests {
             println!("{}", r.2);
         }
         let alive = results.iter().filter(|r| r.0 > 0).count();
+        let total = |f: fn(&Stats) -> u32| results.iter().map(|r| f(&r.1)).sum::<u32>();
+        assert!(total(|s| s.talks) > 200 && total(|s| s.sewn) > 10 && total(|s| s.kills) > 5);
         // Тысячи вылазок — это не жизнь, а метание между целями.
-        assert!(results.iter().all(|r| r.1 < 400), "люди мечутся");
+        assert!(results.iter().all(|r| r.1.trips < 400), "люди мечутся");
         assert!(alive >= 7, "выжило поселений: {alive} из 8");
     }
 
-    fn half_an_hour(seed: u64) -> (usize, u32, String) {
+    fn half_an_hour(seed: u64) -> (usize, Stats, String) {
         let mut world = World::new(seed);
-        let (mut lost, mut starved, mut trips, mut max_tiles) = (0, 0, 0, 0);
-        let mut low_fire = f32::MAX;
+        let (mut max_tiles, mut low_fire, mut mood) = (0, f32::MAX, 0.0);
         for _ in 0..18_000 {
             world.tick();
             max_tiles = max_tiles.max(world.known_count());
             low_fire = low_fire.min(world.lamps[0].fuel);
-            for (_, line) in world.log.iter().rev().take_while(|e| e.0 == world.tick) {
-                lost += line.contains("не помнит") as u32;
-                starved += line.contains("голода") as u32;
-                trips += line.contains("во тьму") as u32;
-            }
+            let people = world.settlers.len().max(1) as f32;
+            mood += world.settlers.iter().map(Settler::mood).sum::<f32>() / people / 18_000.0;
         }
         assert!(max_tiles < 8_000);
+        let wearing: usize = world.settlers.iter().map(|s| s.garments.len()).sum();
         let report = format!(
-            "{} человек, дров {}, ягод {}, похлёбки {}, пропало {lost}, голод {starved}, вылазок {trips}, минимум костра {low_fire:.0}, гексов до {max_tiles}",
+            "{} человек, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
             world.settlers.len(),
-            world.stock(Item::Wood),
-            world.stock(Item::Berries),
-            world.stock(Item::Stew),
+            world.stock,
+            world.bonds.values().collect::<Vec<_>>(),
+            world.stats
         );
-        (world.settlers.len(), trips, report)
+        (world.settlers.len(), world.stats, report)
     }
 }

@@ -1,0 +1,328 @@
+//! Чем люди занимают друг друга и себя. Это таблицы: новое взаимодействие —
+//! новая строка, код менять не нужно.
+
+use crate::Slots;
+
+const BODY: Slots = Slots::ALL;
+const HEAD: Slots = Slots::HEAD;
+const TALK_HANDS: Slots = Slots::HEAD.and(Slots::HANDS);
+
+/// Взаимодействие с другим человеком.
+pub struct Talk {
+    pub verb: &'static str,
+    /// Как это назовёт летопись.
+    pub event: &'static str,
+    pub slots: Slots,
+    pub ticks: u32,
+    /// При каких отношениях уместно.
+    pub bond: (f32, f32),
+    pub cross: bool,
+    /// Годится, только когда собеседнику плохо.
+    pub for_sad: bool,
+    /// Как меняются отношения, если удалось и если нет.
+    pub gain: f32,
+    pub loss: f32,
+    pub good: (&'static str, f32),
+    pub bad: (&'static str, f32),
+    pub line: &'static str,
+    pub reply: &'static str,
+    pub reply_bad: &'static str,
+}
+
+const NICE: Talk = Talk {
+    verb: "болтать",
+    event: "болтовня ни о чём",
+    slots: HEAD,
+    ticks: 40,
+    bond: (-30.0, 100.0),
+    cross: false,
+    for_sad: false,
+    gain: 4.0,
+    loss: -2.0,
+    good: ("приятная болтовня", 5.0),
+    bad: ("неловкий разговор", -3.0),
+    line: "Как ты?",
+    reply: "Живём!",
+    reply_bad: "Угу…",
+};
+
+const CROSS: Talk = Talk {
+    verb: "ссориться",
+    event: "ссора",
+    slots: TALK_HANDS,
+    ticks: 40,
+    bond: (-100.0, 25.0),
+    cross: true,
+    for_sad: false,
+    gain: -6.0,
+    loss: -14.0,
+    good: ("выпущенный пар", 2.0),
+    bad: ("обидные слова", -11.0),
+    line: "Опять ты!",
+    reply: "Ладно тебе…",
+    reply_bad: "Отстань!",
+};
+
+pub const TALKS: &[Talk] = &[
+    NICE,
+    Talk {
+        verb: "шутить",
+        event: "шутка у костра",
+        ticks: 30,
+        gain: 6.0,
+        loss: -5.0,
+        good: ("смешная шутка", 9.0),
+        bad: ("глупая шутка", -4.0),
+        line: "Заходит тень в круг света…",
+        reply: "Ха-ха-ха!",
+        reply_bad: "Не смешно.",
+        ..NICE
+    },
+    Talk {
+        verb: "сплетничать",
+        event: "сплетни шёпотом",
+        bond: (10.0, 100.0),
+        gain: 5.0,
+        loss: -4.0,
+        good: ("чужие секреты", 6.0),
+        line: "Только никому…",
+        reply: "Да ну!",
+        reply_bad: "Не хочу знать.",
+        ..NICE
+    },
+    Talk {
+        verb: "рассказывать",
+        event: "история о мире до тьмы",
+        slots: TALK_HANDS,
+        ticks: 80,
+        bond: (0.0, 100.0),
+        gain: 7.0,
+        good: ("история о солнце", 11.0),
+        bad: ("тоска по солнцу", -6.0),
+        line: "А помнишь солнце?",
+        reply: "Расскажи ещё…",
+        reply_bad: "Не надо об этом.",
+        ..NICE
+    },
+    Talk {
+        verb: "хвалить",
+        event: "доброе слово",
+        ticks: 25,
+        gain: 6.0,
+        loss: -2.0,
+        good: ("приятная похвала", 8.0),
+        bad: ("пустая лесть", -2.0),
+        line: "Без тебя бы пропали",
+        reply: "Спасибо!",
+        reply_bad: "Подлизываешься?",
+        ..NICE
+    },
+    Talk {
+        verb: "делиться страхом",
+        event: "разговор о тьме",
+        ticks: 60,
+        bond: (25.0, 100.0),
+        gain: 9.0,
+        loss: -3.0,
+        good: ("разделённый страх", 10.0),
+        bad: ("тревожные мысли", -7.0),
+        line: "Она смотрит на нас…",
+        reply: "Мы вместе.",
+        reply_bad: "Теперь и мне жутко.",
+        ..NICE
+    },
+    Talk {
+        verb: "обнимать",
+        event: "объятия",
+        slots: BODY,
+        ticks: 25,
+        bond: (40.0, 100.0),
+        gain: 8.0,
+        loss: -6.0,
+        good: ("тёплые объятия", 12.0),
+        bad: ("неловкие объятия", -4.0),
+        line: "Иди сюда",
+        reply: "…",
+        reply_bad: "Не сейчас.",
+        ..NICE
+    },
+    Talk {
+        verb: "танцевать с",
+        event: "танец вдвоём",
+        slots: BODY,
+        ticks: 70,
+        bond: (45.0, 100.0),
+        gain: 9.0,
+        loss: -4.0,
+        good: ("танец у огня", 13.0),
+        bad: ("отдавленные ноги", -3.0),
+        line: "Раз-два-три!",
+        reply: "Кружи!",
+        reply_bad: "Ай, нога!",
+        ..NICE
+    },
+    Talk {
+        verb: "утешать",
+        event: "утешение",
+        ticks: 60,
+        bond: (-20.0, 100.0),
+        for_sad: true,
+        gain: 10.0,
+        loss: -2.0,
+        good: ("чужая забота", 15.0),
+        bad: ("ненужная жалость", -3.0),
+        line: "Всё наладится",
+        reply: "Спасибо, что рядом",
+        reply_bad: "Оставь меня.",
+        ..NICE
+    },
+    Talk {
+        verb: "мириться",
+        event: "перемирие",
+        slots: TALK_HANDS,
+        ticks: 50,
+        bond: (-100.0, -15.0),
+        gain: 22.0,
+        loss: -4.0,
+        good: ("конец ссоры", 10.0),
+        bad: ("отвергнутый мир", -6.0),
+        line: "Давай забудем",
+        reply: "И ты прости",
+        reply_bad: "Нет уж.",
+        ..NICE
+    },
+    CROSS,
+    Talk {
+        verb: "ворчать на",
+        event: "ворчание",
+        slots: HEAD,
+        ticks: 30,
+        bond: (-100.0, 60.0),
+        gain: -2.0,
+        loss: -6.0,
+        bad: ("чужое ворчание", -5.0),
+        line: "Кто так дрова кладёт?",
+        reply: "Как умею!",
+        reply_bad: "Сам попробуй!",
+        ..CROSS
+    },
+    Talk {
+        verb: "дразнить",
+        event: "дразнилка",
+        slots: HEAD,
+        ticks: 25,
+        bond: (-60.0, 50.0),
+        gain: 3.0,
+        loss: -9.0,
+        good: ("весёлая перепалка", 5.0),
+        bad: ("насмешка", -8.0),
+        line: "Трусишка!",
+        reply: "Ха, на себя глянь",
+        reply_bad: "Это было обидно.",
+        ..CROSS
+    },
+];
+
+/// Занятие для себя, от скуки.
+pub struct Pastime {
+    pub verb: &'static str,
+    pub object: &'static str,
+    pub slots: Slots,
+    pub ticks: u32,
+    /// Насколько развеивает скуку.
+    pub relief: f32,
+    pub mood: (&'static str, f32),
+    pub line: Option<&'static str>,
+    pub by_fire: bool,
+}
+
+const REST: Pastime = Pastime {
+    verb: "смотреть на",
+    object: "огонь",
+    slots: BODY,
+    ticks: 80,
+    relief: 45.0,
+    mood: ("треск костра", 5.0),
+    line: None,
+    by_fire: true,
+};
+
+pub const PASTIMES: &[Pastime] = &[
+    REST,
+    Pastime {
+        verb: "петь",
+        object: "песню",
+        slots: HEAD,
+        ticks: 70,
+        mood: ("песня у огня", 7.0),
+        line: Some("Ой, светлым-светло…"),
+        ..REST
+    },
+    Pastime {
+        verb: "плясать",
+        object: "вокруг костра",
+        ticks: 60,
+        relief: 60.0,
+        mood: ("разудалая пляска", 8.0),
+        line: Some("Эх!"),
+        ..REST
+    },
+    Pastime {
+        verb: "вырезать",
+        object: "фигурку",
+        slots: Slots::HANDS.and(Slots::LEGS),
+        ticks: 120,
+        relief: 65.0,
+        mood: ("ладная фигурка", 8.0),
+        ..REST
+    },
+    Pastime {
+        verb: "жевать",
+        object: "травинку",
+        slots: HEAD,
+        ticks: 50,
+        relief: 18.0,
+        mood: ("сладкая травинка", 2.0),
+        by_fire: false,
+        ..REST
+    },
+    Pastime {
+        verb: "жевать",
+        object: "чай",
+        slots: HEAD,
+        ticks: 60,
+        relief: 25.0,
+        mood: ("бодрящий чай", 4.0),
+        by_fire: false,
+        ..REST
+    },
+    Pastime {
+        verb: "считать",
+        object: "искры",
+        slots: HEAD,
+        ticks: 70,
+        relief: 30.0,
+        mood: ("сто одна искра", 4.0),
+        line: Some("…сорок два, сорок три…"),
+        ..REST
+    },
+    Pastime {
+        verb: "показывать",
+        object: "тени руками",
+        slots: TALK_HANDS,
+        relief: 50.0,
+        mood: ("ручные тени", 6.0),
+        line: Some("Это зайка"),
+        ..REST
+    },
+    Pastime {
+        verb: "говорить с",
+        object: "собой",
+        slots: HEAD,
+        ticks: 40,
+        relief: 22.0,
+        mood: ("умный собеседник", 3.0),
+        line: Some("Так, на чём я…"),
+        by_fire: false,
+    },
+];

@@ -1,19 +1,24 @@
 //! Как поселенец выбирает цель.
 //!
 //! Каждая доступная цель получает оценку полезности, побеждает лучшая,
-//! к которой удалось построить план.
-//! Приказов нет: поселение держится на том, что общие нехватки (дрова, еда,
-//! гаснущий свет) видны каждому и превращаются в личные оценки.
+//! к которой удалось построить план. Приказов нет: поселение держится на том,
+//! что общие нехватки (дрова, еда, гаснущий свет) видны каждому и
+//! превращаются в личные оценки, а характер их перекашивает.
 
 use std::collections::VecDeque;
 
-use crate::settler::{CARRY_LIMIT, Side};
+use crate::settler::{CARRY_LIMIT, Side, Trait, Wear};
+use crate::social::{PASTIMES, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Settler, Slots, Terrain, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
-const EXPLORE_DISTANCE: f32 = 45.0;
+const EXPLORE_DISTANCE: f32 = 38.0;
+/// Слабее этого желание не стоит того, чтобы отвлекаться на ходу.
+const WORTH_ASIDE: f32 = 0.12;
+const HEARING: u32 = 25;
+const CALL_TICKS: u64 = 80;
 
 impl World {
     pub(crate) fn decide(&mut self, i: usize) {
@@ -30,14 +35,17 @@ impl World {
         let aside = options
             .iter()
             .enumerate()
+            .filter(|(_, o)| o.1 >= WORTH_ASIDE)
             .find_map(|(at, &(goal, _))| Some((at, goal, self.fits_aside(i, goal)?)));
         if let Some((at, goal, action)) = aside {
             options.remove(at);
             self.settlers[i].side = Some(Side { goal, action, work: 0 });
         }
         // Недостижимое отпадает; у `Idle` план есть всегда.
-        while !options[0].0.same_kind(current) {
-            let best = options[0].0;
+        while let Some(&(best, _)) = options.first() {
+            if best.same_kind(current) {
+                break;
+            }
             if let Some(plan) = self.plan(&self.settlers[i], best) {
                 self.start(i, best, plan);
                 break;
@@ -65,12 +73,18 @@ impl World {
         s.plan = plan;
         s.work = 0;
         s.path.clear();
-        let name = s.name;
-        if let Goal::Explore(item, _) = goal
-            && self.is_safe(self.settlers[i].pos)
-        {
-            let what = if item == Item::Wood { "за дровами" } else { "за едой" };
-            self.log(format!("{name}: во тьму {what}"));
+        let (name, pos) = (s.name, s.pos);
+        match goal {
+            Goal::Explore(item, _) if self.is_safe(pos) => {
+                let what = if item == Item::Wood { "за дровами" } else { "за едой" };
+                self.stats.trips += 1;
+                self.log(format!("{name}: во тьму {what}"));
+            }
+            Goal::Help(id) if self.is_safe(pos) => {
+                let friend = self.person(id).map_or("", |p| p.name);
+                self.log(format!("{name}: на помощь! ({friend})"));
+            }
+            _ => {}
         }
     }
 
@@ -78,50 +92,102 @@ impl World {
     fn weigh(&self, i: usize) -> Vec<(Goal, f32)> {
         let s = &self.settlers[i];
         let safe = self.is_safe(s.pos);
+        let mut options = Vec::new();
+
+        let threat = self.threat_to(i);
+        let can_call = s.called_at.is_none_or(|at| self.tick - at > CALL_TICKS);
+        if threat.is_some() && can_call && self.settlers.len() > 1 {
+            options.push((Goal::Shout, 0.9));
+        }
         if !safe && s.torch == 0 {
-            return vec![(Goal::Flee, 10.0)];
+            options.push((Goal::Flee, 10.0));
+            return options;
         }
 
-        let mut options = vec![(Goal::Idle, 0.05)];
+        options.push((Goal::Idle, 0.05));
         let hunger = s.hunger / 100.0;
         let fatigue = s.fatigue / 100.0;
-
+        let chill = s.chill / 100.0;
         if hunger > 0.35 && s.side.is_none() && self.food_for(s).is_some() {
-            options.push((Goal::Eat, hunger.powf(1.5) * 1.6));
+            let appetite = if s.is(Trait::Hungry) { 2.1 } else { 1.6 };
+            options.push((Goal::Eat, hunger.powf(1.5) * appetite));
         }
-        let sleeping = s.goal == Goal::Sleep;
-        if safe && (sleeping || fatigue > 0.5) {
-            // Начав спать, досыпает, а не вскакивает на полпути.
-            let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
-            options.push((Goal::Sleep, depth.powf(2.0) * 1.2));
+
+        if let Some(shade) = threat {
+            let allies = self
+                .settlers
+                .iter()
+                .filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 4)
+                .count() as f32;
+            let health = s.health / 100.0;
+            options.push((Goal::Return, 1.5 * (1.5 - s.courage()) + (1.0 - health) * 2.5));
+            if health > 0.35 {
+                options.push((Goal::Fight(shade.id), 1.5 * s.courage() * health + 0.4 * allies));
+            }
+            return options;
         }
 
         // Хватит ли факела на дорогу домой, с запасом на обходы.
         let way_home = s.pos.distance(Hex::ORIGIN) * STEP_TICKS as u32;
-        let must_turn_back = !safe && s.torch < way_home * 8 / 5 + 80;
-        if must_turn_back {
+        if !safe && (s.torch < way_home * 8 / 5 + 80 || s.health < 40.0 || chill > 0.8) {
             options.push((Goal::Return, 5.0));
             return options;
         }
+        self.weigh_help(i, &mut options);
+
         if let Some((_, amount)) = s.carry {
             let full = amount >= CARRY_LIMIT;
             options.push((Goal::Return, if full { 0.95 } else { 0.5 }));
         } else if s.torch > 0 {
-            options.push((Goal::Return, if safe { 0.06 } else { 0.1 }));
+            // У огня факел гасят, если не собираются с ним уходить.
+            let leaving = matches!(s.goal, Goal::Explore(..) | Goal::Help(_));
+            options.push((Goal::Return, if safe && !leaving { 0.5 } else { 0.08 }));
         }
-
         self.weigh_gathering(i, safe, &mut options);
+
         if safe {
+            let sleeping = s.goal == Goal::Sleep;
+            let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
+            if sleeping || fatigue > 0.5 {
+                // Начав спать, досыпает, а не вскакивает на полпути.
+                let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
+                options.push((Goal::Sleep, depth.powf(2.0) * sleepy));
+            }
+            let warming = s.goal == Goal::Warm;
+            if warming || chill > 0.3 {
+                let depth = if warming { chill.max(0.5) } else { chill };
+                options.push((Goal::Warm, depth.powf(1.4) * 1.3));
+            }
             self.weigh_lights(i, &mut options);
             self.weigh_cooking(i, &mut options);
+            self.weigh_dressing(i, &mut options);
+            self.weigh_company(i, &mut options);
+            let idea = self.whim(s, 37, PASTIMES.len()) as u8;
+            options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
         options
+    }
+
+    fn weigh_help(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if s.health < 50.0 || s.carry.is_some() {
+            return;
+        }
+        for o in &self.settlers {
+            let calling = o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS);
+            let distance = o.pos.distance(s.pos);
+            if o.id != s.id && calling && !self.is_safe(o.pos) && (2..=HEARING).contains(&distance) {
+                let care = 1.0 + self.bond(s.id, o.id) / 100.0;
+                let kind = if s.is(Trait::Kind) { 1.4 } else { 1.0 };
+                options.push((Goal::Help(o.id), 1.1 * s.courage() * care * kind));
+            }
+        }
     }
 
     fn weigh_gathering(&self, i: usize, safe: bool, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         let dist = self.reachable(s.pos, s.torch > 0);
-        for item in [Item::Wood, Item::Berries] {
+        for item in [Item::Wood, Item::Berries, Item::Fiber, Item::Pelt] {
             // В руках одно — за другим не тянемся.
             if s.carry.is_some_and(|(k, n)| k != item || n >= CARRY_LIMIT) {
                 continue;
@@ -129,9 +195,9 @@ impl World {
             let others = self
                 .settlers
                 .iter()
-                .enumerate()
-                .filter(|&(j, o)| {
-                    j != i && matches!(o.goal, Goal::Gather(k, _) | Goal::Explore(k, _) if k == item)
+                .filter(|o| {
+                    o.id != s.id
+                        && matches!(o.goal, Goal::Gather(k, _) | Goal::Explore(k, _) if k == item)
                 })
                 .count() as f32;
             let mut need = self.need(item) / (1.0 + 0.4 * others);
@@ -144,26 +210,35 @@ impl World {
                 .filter(|&(&h, _)| self.yields(h, item) && !self.claimed(i, h))
                 .map(|(&h, &d)| (d, h.q, h.r))
                 .min();
+            let vital = matches!(item, Item::Wood | Item::Berries);
             if let Some((d, q, r)) = nearest {
                 let mut score = need - d as f32 * 0.01;
-                if !safe {
+                if !safe && item != Item::Fiber && need > 0.0 {
                     // Во тьму ходят не ради одной ветки.
                     score = score.max(0.6);
-                } else if s.carry.is_some() && d <= 6 {
+                } else if s.carry.is_some() && d <= 6 && need > 0.0 {
                     score = score.max(0.55);
                 }
-                options.push((Goal::Gather(item, Hex::new(q, r)), score));
+                if score > 0.0 {
+                    options.push((Goal::Gather(item, Hex::new(q, r)), score));
+                }
             }
 
-            let rested = s.hunger < 60.0 && s.fatigue < 65.0;
+            let fit = s.health > 60.0 && s.chill < 40.0;
+            let rested = fit && s.hunger < 60.0 && s.fatigue < 65.0;
             let desperate = item == Item::Berries && self.meals() == 0 && s.fatigue < 90.0;
             let torch = s.torch > 0 || self.lamps[0].fuel > TORCH_MIN_FUEL;
             let can_leave = torch && (!safe || rested || desperate);
-            if can_leave && s.carry.is_none() && need > 0.15 {
+            if vital && can_leave && s.carry.is_none() && need > 0.15 {
                 // Если рядом есть что собирать, тьма подождёт.
                 let patience = if nearest.is_some() { 0.45 } else { 0.9 };
                 let goal = self.explore_goal(i);
-                options.push((Goal::Explore(item, goal), need * patience * s.bravery));
+                let mut score = need * patience * s.courage();
+                if s.goal.same_kind(Goal::Explore(item, goal)) && s.torch > 0 {
+                    // С зажжённым факелом на полпути не передумывают.
+                    score = score.max(0.6);
+                }
+                options.push((Goal::Explore(item, goal), score));
             }
         }
     }
@@ -190,9 +265,10 @@ impl World {
     }
 
     fn weigh_cooking(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
-        let busy = self.settlers.iter().enumerate().any(|(j, o)| j != i && o.goal == Goal::Cook);
+        let s = &self.settlers[i];
+        let busy = self.settlers.iter().any(|o| o.id != s.id && o.goal == Goal::Cook);
         let berries = self.pot || self.stock(Item::Berries) >= POT_SIZE;
-        let cooking = self.settlers[i].goal == Goal::Cook;
+        let cooking = s.goal == Goal::Cook;
         if !busy && (cooking || (berries && self.stock(Item::Wood) > 0)) {
             let want = self.settlers.len() as f32 * 1.5;
             let lack = 1.0 - self.stock(Item::Stew) as f32 / want;
@@ -200,25 +276,103 @@ impl World {
         }
     }
 
+    fn weigh_dressing(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        let missing = Wear::ALL.into_iter().filter(|&w| s.wears(w).is_none());
+        let possible = missing.into_iter().find(|&w| {
+            let (item, n) = w.cost();
+            s.goal == Goal::Dress(w) || self.has_sewn(w) || self.stock(item) >= n
+        });
+        if let Some(wear) = possible {
+            options.push((Goal::Dress(wear), 0.38 + wear.warmth()));
+        }
+    }
+
+    fn weigh_company(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if let Goal::Talk(_, id) = s.goal
+            && self.person(id).is_some_and(|o| self.is_safe(o.pos))
+        {
+            options.push((s.goal, 0.6));
+            return;
+        }
+        let free = |o: &&Settler| {
+            o.id != s.id
+                && self.is_safe(o.pos)
+                && !o.asleep()
+                && o.listening.is_none()
+                && !matches!(o.goal, Goal::Talk(..))
+                && o.pos.distance(s.pos) <= 14
+        };
+        // К близким тянет, но не всегда к одному и тому же.
+        let charm = |o: &Settler| {
+            let chance = noise::hash01(self.seed ^ 41, (s.id * 97 + o.id) as i64, self.hour(), 0);
+            self.bond(s.id, o.id) / 100.0 + chance - o.pos.distance(s.pos) as f32 * 0.03
+        };
+        let friend = self.settlers.iter().filter(free).max_by(|a, b| charm(a).total_cmp(&charm(b)));
+        let Some(o) = friend else { return };
+
+        let bond = self.bond(s.id, o.id);
+        let temper = 0.35 * (1.0 - s.mood() / 100.0) + if s.is(Trait::Grumpy) { 0.2 } else { 0.0 };
+        let cross = noise::hash01(self.seed ^ 43, s.id as i64, self.hour(), 0) < temper;
+        let sad = o.mood() < 40.0;
+        let fitting: Vec<usize> = (0..TALKS.len())
+            .filter(|&t| {
+                let talk = &TALKS[t];
+                talk.cross == cross && (!talk.for_sad || sad) && (talk.bond.0..=talk.bond.1).contains(&bond)
+            })
+            .collect();
+        if fitting.is_empty() {
+            return;
+        }
+        let comfort = fitting.iter().copied().find(|&t| TALKS[t].for_sad && s.is(Trait::Kind));
+        let talk = comfort.unwrap_or_else(|| fitting[self.whim(s, 47, fitting.len())]);
+        let longing = (s.loneliness / 100.0).powf(1.3) * 0.75;
+        let eager = if s.is(Trait::Chatty) { 1.5 } else { 1.0 };
+        let pity = if comfort.is_some() { 0.3 } else { 0.0 };
+        options.push((Goal::Talk(talk as u8, o.id), longing * eager + pity));
+    }
+
+    /// Прихоть: случайна, но держится какое-то время.
+    fn whim(&self, s: &Settler, salt: u64, choices: usize) -> usize {
+        (noise::hash(self.seed ^ salt, s.id as i64, self.hour(), 0) % choices as u64) as usize
+    }
+
+    fn hour(&self) -> i64 {
+        (self.tick / 100) as i64
+    }
+
     /// Сколько порций любой еды в запасе.
-    fn meals(&self) -> u32 {
+    pub(crate) fn meals(&self) -> u32 {
         self.stock(Item::Berries) + self.stock(Item::Stew)
     }
 
     /// Насколько поселению не хватает ресурса, 0..1.
     fn need(&self, item: Item) -> f32 {
         let people = self.settlers.len() as f32;
-        let (have, want) = match item {
-            Item::Wood => (self.stock(Item::Wood), 15.0 + 10.0 * self.lamps.len() as f32),
-            _ => (self.meals(), people * 4.0),
+        let lack = |have: u32, want: f32| (1.0 - have as f32 / want).max(0.0);
+        // Материал нужен, только если кому-то есть что из него сшить.
+        let bare = |item: Item| {
+            let lacks = |s: &Settler| {
+                Wear::ALL.iter().any(|w| w.cost().0 == item && s.wears(*w).is_none())
+            };
+            self.settlers.iter().any(lacks)
         };
-        (1.0 - have as f32 / want).max(0.0)
+        match item {
+            Item::Wood => lack(self.stock(Item::Wood), 15.0 + 8.0 * self.lamps.len() as f32),
+            Item::Berries | Item::Stew => lack(self.meals(), people * 5.0),
+            Item::Fiber if bare(item) => 0.4 * lack(self.stock(item), 6.0),
+            Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
+            _ => 0.0,
+        }
     }
 
     pub(crate) fn yields(&self, hex: Hex, item: Item) -> bool {
         self.tiles.get(&hex).is_some_and(|t| match item {
             Item::Wood => t.terrain == Terrain::Tree,
             Item::Berries => t.terrain == Terrain::Bush && t.ripe(),
+            Item::Fiber => t.terrain == Terrain::Grass && t.lush(),
+            Item::Pelt => t.pelts > 0 && t.terrain.passable(),
             Item::Stew => false,
         })
     }

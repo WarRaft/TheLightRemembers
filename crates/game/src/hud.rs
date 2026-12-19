@@ -1,24 +1,81 @@
-//! Надписи поверх мира: запасы, события и ход мыслей выбранного человека.
+//! Интерфейс поверх мира: запасы, портреты, досье, реплики, летопись.
+//!
+//! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
 use macroquad::prelude::*;
-use tlr_sim::{Item, Settler, Slots, World, world};
+use tlr_sim::{Item, Settler, Slots, Wear, World, world};
 
-use crate::view::{Camera, FLAME, View};
+use crate::figure;
+use crate::pen::Pen;
+use crate::view::{Camera, FLAME, Look, View};
 
-const PALE: Color = Color::new(0.86, 0.82, 0.76, 1.0);
-const DIM: Color = Color::new(0.55, 0.52, 0.50, 1.0);
-const PANEL_WIDTH: f32 = 320.0;
+const PALE: Color = Color::new(0.90, 0.86, 0.80, 1.0);
+const DIM: Color = Color::new(0.62, 0.58, 0.56, 1.0);
+const PAPER: Color = Color::new(0.075, 0.062, 0.078, 0.93);
+const GOOD: Color = Color::new(0.50, 0.76, 0.42, 1.0);
+const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
+const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
+const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0 };
+const PANEL: f32 = 330.0;
+const MARGIN: f32 = 14.0;
+
+pub enum Command {
+    Select(u32),
+    Speed(u32),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Now,
+    Soul,
+    Things,
+}
 
 pub struct Hud {
     font: Font,
+    tab: Tab,
+    /// Занятые интерфейсом места: клики по ним не достаются миру.
+    taken: Vec<Rect>,
+    clicked: Option<Vec2>,
 }
 
 impl Hud {
     pub fn new() -> Self {
         let bytes = include_bytes!("../../../assets/fonts/PTSans-Regular.ttf");
         let font = load_ttf_font_from_bytes(bytes).expect("шрифт вшит в программу");
-        Self { font }
+        Self { font, tab: Tab::Now, taken: Vec::new(), clicked: None }
     }
+
+    /// Находится ли точка на интерфейсе (по прошлому кадру).
+    pub fn covers(&self, p: Vec2) -> bool {
+        self.taken.iter().any(|r| r.contains(p))
+    }
+
+    pub fn draw(
+        &mut self,
+        world: &World,
+        view: &View,
+        camera: &Camera,
+        selected: Option<&Settler>,
+        speed: u32,
+    ) -> Option<Command> {
+        self.taken.clear();
+        self.clicked = is_mouse_button_pressed(MouseButton::Left).then(|| mouse_position().into());
+
+        self.bubbles(world, view, camera);
+        let edge = self.stock(world);
+        let mut command = self.speeds(speed, edge + 10.0);
+        command = self.people(world, selected).or(command);
+        self.chronicle(world);
+        match selected {
+            Some(s) => self.dossier(world, s),
+            None if world.settlers().is_empty() => self.ending(world),
+            None => {}
+        }
+        command
+    }
+
+    // --- кирпичики ---
 
     fn text(&self, text: &str, x: f32, y: f32, size: f32, color: Color) {
         // Буквы растеризуются в физических пикселях, иначе на Retina они мылятся.
@@ -33,111 +90,355 @@ impl Hud {
         draw_text_ex(text, x.round(), y.round(), params);
     }
 
-    pub fn draw(
-        &self,
-        world: &World,
-        view: &View,
-        camera: &Camera,
-        selected: Option<&Settler>,
-        speed: u32,
-    ) {
-        let fire = &world.lamps()[0];
-        let pace = if speed == 0 { "пауза".to_string() } else { format!("×{speed}") };
-        let stock = format!(
-            "Костёр {:.0}%     Дрова {}     Ягоды {}     Похлёбка {}     Людей {}     {pace}",
-            fire.fuel / fire.capacity() * 100.0,
-            world.stock(Item::Wood),
-            world.stock(Item::Berries),
-            world.stock(Item::Stew),
-            world.settlers().len(),
-        );
-        self.text(&stock, 18.0, 32.0, 22.0, FLAME);
+    fn width(&self, text: &str, size: f32) -> f32 {
+        measure_text(text, Some(&self.font), size as u16, 1.0).width
+    }
 
+    fn centered(&self, text: &str, x: f32, y: f32, size: f32, color: Color) {
+        self.text(text, x - self.width(text, size) / 2.0, y, size, color);
+    }
+
+    fn card(&mut self, r: Rect, edge: Color) {
+        self.taken.push(r);
+        rounded(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), 11.0, edge);
+        rounded(r, 10.0, PAPER.with_alpha(1.0));
+    }
+
+    fn pressed(&self, r: Rect) -> bool {
+        self.clicked.is_some_and(|p| r.contains(p))
+    }
+
+    fn hovered(&self, r: Rect) -> bool {
+        r.contains(mouse_position().into())
+    }
+
+    fn gauge(&self, name: &str, level: f32, x: f32, y: f32, width: f32, color: Color) {
+        self.text(name, x, y, 15.0, PALE);
+        let bar = Rect::new(x + 104.0, y - 10.0, width - 104.0, 9.0);
+        rounded(bar, 4.5, WHITE.with_alpha(0.10));
+        let fill = (bar.w * level.clamp(0.0, 1.0)).max(9.0);
+        rounded(Rect::new(bar.x, bar.y, fill, bar.h), 4.5, color);
+    }
+
+    // --- части ---
+
+    /// Возвращает правый край полосы.
+    fn stock(&mut self, world: &World) -> f32 {
+        let fire = &world.lamps()[0];
+        let level = fire.fuel / fire.capacity();
+        let dots = [
+            (Item::Wood, "Дрова", Color::new(0.62, 0.42, 0.24, 1.0)),
+            (Item::Berries, "Ягоды", Color::new(0.90, 0.25, 0.32, 1.0)),
+            (Item::Stew, "Похлёбка", Color::new(0.92, 0.58, 0.28, 1.0)),
+            (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
+            (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
+        ];
+        let labels = dots.map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color));
+        let total: f32 = labels.iter().map(|l| self.width(&l.0, 16.0) + 30.0).sum();
+        let width = 172.0 + total;
+        self.card(Rect::new(MARGIN, MARGIN, width, 40.0), FLAME.with_alpha(0.25));
+        let y = MARGIN + 26.0;
+        self.text("Костёр", MARGIN + 16.0, y, 16.0, FLAME);
+        let bar = Rect::new(MARGIN + 72.0, y - 10.0, 80.0, 9.0);
+        rounded(bar, 4.5, WHITE.with_alpha(0.10));
+        rounded(Rect::new(bar.x, bar.y, (bar.w * level).max(9.0), bar.h), 4.5, grade(level));
+        let mut x = MARGIN + 176.0;
+        for (label, color) in &labels {
+            draw_circle(x, y - 5.0, 5.0, *color);
+            self.text(label, x + 11.0, y, 16.0, PALE);
+            x += self.width(label, 16.0) + 30.0;
+        }
+        MARGIN + width
+    }
+
+    fn speeds(&mut self, speed: u32, left: f32) -> Option<Command> {
+        let mut command = None;
+        for (k, (label, value)) in [("II", 0), ("×1", 1), ("×3", 3), ("×10", 10)].iter().enumerate() {
+            let r = Rect::new(left + 46.0 * k as f32, MARGIN, 40.0, 40.0);
+            let on = speed == *value;
+            let edge = if on || self.hovered(r) { FLAME } else { FLAME.with_alpha(0.25) };
+            self.card(r, edge);
+            self.centered(label, r.x + 20.0, r.y + 26.0, 16.0, if on { FLAME } else { DIM });
+            if self.pressed(r) {
+                command = Some(Command::Speed(*value));
+            }
+        }
+        command
+    }
+
+    /// Портреты слева: кто здесь живёт, как настроение и что делает.
+    fn people(&mut self, world: &World, selected: Option<&Settler>) -> Option<Command> {
+        let mut command = None;
+        for (k, s) in world.settlers().iter().enumerate() {
+            let r = Rect::new(MARGIN, 68.0 + 70.0 * k as f32, 212.0, 62.0);
+            let on = selected.is_some_and(|x| x.id == s.id);
+            let in_dark = !world.is_safe(s.pos);
+            let edge = if on || self.hovered(r) {
+                FLAME
+            } else if in_dark {
+                BAD.with_alpha(0.7)
+            } else {
+                FLAME.with_alpha(0.25)
+            };
+            self.card(r, edge);
+            portrait(s, vec2(r.x + 32.0, r.y + 33.0), 60.0);
+            let x = r.x + 66.0;
+            self.text(s.name, x, r.y + 20.0, 17.0, if on { FLAME } else { PALE });
+            self.text(s.goal.label(), x, r.y + 38.0, 14.0, DIM);
+            let mood = s.mood() / 100.0;
+            rounded(Rect::new(x, r.y + 47.0, 132.0, 6.0), 3.0, WHITE.with_alpha(0.10));
+            rounded(Rect::new(x, r.y + 47.0, (132.0 * mood).max(6.0), 6.0), 3.0, grade(mood));
+            if self.pressed(r) {
+                command = Some(Command::Select(s.id));
+            }
+        }
+        command
+    }
+
+    fn chronicle(&self, world: &World) {
         for (k, (tick, line)) in world.events().rev().take(6).enumerate() {
             let age = (world.now() - tick) as f32 / world::TICKS_PER_SECOND as f32;
-            let alpha = (1.0 - age / 60.0).clamp(0.25, 1.0);
-            let y = screen_height() - 46.0 - 22.0 * k as f32;
-            self.text(line, 18.0, y, 17.0, PALE.with_alpha(alpha));
+            let alpha = (1.0 - age / 60.0).clamp(0.0, 1.0);
+            let y = screen_height() - 44.0 - 21.0 * k as f32;
+            self.text(line, MARGIN + 1.0, y + 1.0, 16.0, BLACK.with_alpha(alpha));
+            self.text(line, MARGIN, y, 16.0, PALE.with_alpha(alpha));
         }
-        self.text(
-            "ЛКМ выбрать человека    ПКМ попросить фонарь    WASD, колесо камера    Пробел пауза    1 2 3 скорость    C к костру",
-            18.0,
-            screen_height() - 14.0,
-            15.0,
-            DIM,
-        );
+        let keys = "ЛКМ выбрать    ПКМ попросить фонарь    WASD, колесо камера    Пробел пауза    C к костру";
+        let y = screen_height() - 14.0;
+        self.text(keys, MARGIN + 1.0, y + 1.0, 14.0, BLACK);
+        self.text(keys, MARGIN, y, 14.0, PALE.with_alpha(0.8));
+    }
 
-        match selected {
-            Some(s) => {
-                let at = camera.to_screen(view.body(s));
-                self.text(s.name, at.x + 14.0, at.y - camera.zoom * 0.9, 16.0, WHITE);
-                self.mind_panel(s);
+    fn bubbles(&self, world: &World, view: &View, camera: &Camera) {
+        let mut placed: Vec<Rect> = Vec::new();
+        for s in world.settlers() {
+            let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
+            if let Some((line, _)) = s.speech {
+                let size = 16.0;
+                let w = self.width(line, size) + 22.0;
+                let mut r = Rect::new(head.x - w / 2.0, head.y - 38.0, w, 28.0);
+                // Занято — реплика всплывает выше.
+                while placed.iter().any(|p| p.overlaps(&r)) {
+                    r.y -= 32.0;
+                }
+                placed.push(r);
+                let paper = Color::new(0.97, 0.94, 0.87, 1.0);
+                rounded(r, 12.0, paper);
+                let (x, y) = (head.x, r.y + r.h - 1.0);
+                draw_triangle(vec2(x - 6.0, y), vec2(x + 6.0, y), vec2(x, y + 9.0), paper);
+                self.text(line, r.x + 11.0, r.y + 19.0, size, Color::new(0.16, 0.12, 0.12, 1.0));
             }
-            None if world.settlers().is_empty() => {
-                let x = screen_width() / 2.0 - 170.0;
-                self.text("Тьма забыла их всех", x, 90.0, 34.0, PALE);
-                self.text("R: зажечь новый костёр", x, 122.0, 20.0, DIM);
-            }
-            None => {}
         }
     }
 
-    fn mind_panel(&self, s: &Settler) {
-        let options = &s.options[..s.options.len().min(7)];
-        let height = 366.0 + 24.0 * options.len() as f32 + 22.0 * s.plan.len() as f32;
-        let (left, top) = (screen_width() - PANEL_WIDTH - 16.0, 16.0);
-        draw_rectangle(left, top, PANEL_WIDTH, height, Color::new(0.05, 0.045, 0.06, 0.88));
-        draw_rectangle_lines(left, top, PANEL_WIDTH, height, 1.0, FLAME.with_alpha(0.35));
-        let x = left + 16.0;
-        self.text(s.name, x, top + 32.0, 24.0, FLAME);
-        self.text(s.goal.label(), x, top + 54.0, 17.0, PALE);
+    fn ending(&self, world: &World) {
+        let x = screen_width() / 2.0;
+        self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
+        let stats = world.stats();
+        let minutes = world.now() / (60 * world::TICKS_PER_SECOND as u64);
+        let line = format!(
+            "Прожито минут: {minutes}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.",
+            stats.talks, stats.trips, stats.kills
+        );
+        self.centered(&line, x, 162.0, 18.0, DIM);
+        self.centered("R: зажечь новый костёр", x, 192.0, 18.0, FLAME);
+    }
 
-        let bars = [
-            ("Здоровье", s.health, Color::new(0.45, 0.70, 0.40, 1.0)),
-            ("Голод", s.hunger, Color::new(0.85, 0.50, 0.25, 1.0)),
-            ("Усталость", s.fatigue, Color::new(0.45, 0.55, 0.80, 1.0)),
-            ("Храбрость", (s.bravery - 0.7) / 0.6 * 100.0, Color::new(0.75, 0.45, 0.55, 1.0)),
-        ];
-        let mut y = top + 84.0;
-        for (name, value, color) in bars {
-            self.bar(name, value / 100.0, "", x, y, color);
-            y += 24.0;
+    fn dossier(&mut self, world: &World, s: &Settler) {
+        let (left, top) = (screen_width() - PANEL - MARGIN, MARGIN);
+        let height = match self.tab {
+            Tab::Now => 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32,
+            Tab::Soul => 272.0 + 21.0 * (s.moodlets.len().min(7) + world.settlers().len()) as f32,
+            Tab::Things => 350.0,
+        };
+        self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
+        let (x, width) = (left + 18.0, PANEL - 36.0);
+
+        portrait(s, vec2(x + 36.0, top + 48.0), 82.0);
+        self.text(s.name, x + 86.0, top + 36.0, 25.0, FLAME);
+        let nature = format!("{}, {}", s.traits[0].label(), s.traits[1].label());
+        self.text(&nature, x + 86.0, top + 56.0, 14.0, DIM);
+        self.text(&format!("хочет {}", s.goal.label()), x + 86.0, top + 75.0, 14.0, PALE);
+
+        let tabs = [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::Things, "Вещи")];
+        for (k, (tab, label)) in tabs.into_iter().enumerate() {
+            let w = width / 3.0;
+            let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
+            let on = self.tab == tab;
+            let fill = if on { 0.22 } else if self.hovered(r) { 0.12 } else { 0.05 };
+            rounded(r, 8.0, FLAME.with_alpha(fill));
+            self.centered(label, r.x + r.w / 2.0, r.y + 19.0, 15.0, if on { FLAME } else { DIM });
+            if self.pressed(r) {
+                self.tab = tab;
+            }
         }
-        y += 16.0;
-        self.text("Чем занято тело", x, y, 15.0, DIM);
-        y += 24.0;
+        let y = top + 148.0;
+        match self.tab {
+            Tab::Now => self.tab_now(world, s, x, y, width),
+            Tab::Soul => self.tab_soul(world, s, x, y, width),
+            Tab::Things => self.tab_things(s, x, y, width),
+        }
+    }
+
+    fn tab_now(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
         for (name, slot) in [("Ноги", Slots::LEGS), ("Руки", Slots::HANDS), ("Голова", Slots::HEAD)] {
             let doing = s.doing(slot);
-            let text = doing.map_or("—".into(), |a| format!("{} {}", a.verb(), a.object()));
-            self.text(name, x, y, 16.0, DIM);
-            self.text(&text, x + 92.0, y, 16.0, if doing.is_some() { FLAME } else { DIM });
-            y += 22.0;
+            let text = doing.map_or("свободно".into(), |a| format!("{} — {}", a.verb(), a.object(world)));
+            self.text(name, x, y, 15.0, PALE);
+            let color = if doing.is_some() { FLAME } else { DIM.with_alpha(0.6) };
+            self.text(&text, x + 70.0, y, 15.0, color);
+            y += 21.0;
         }
         y += 14.0;
-        self.text("План", x, y, 15.0, DIM);
-        y += 24.0;
-        for (k, action) in s.plan.iter().enumerate() {
+        self.text("План", x, y, 14.0, DIM);
+        y += 21.0;
+        for (k, action) in s.plan.iter().take(7).enumerate() {
             let color = if k == 0 { PALE } else { DIM };
-            self.text(action.verb(), x, y, 16.0, color);
-            self.text(&action.object(), x + 92.0, y, 16.0, color);
-            y += 22.0;
+            draw_circle(x + 4.0, y - 5.0, 3.0, if k == 0 { FLAME } else { DIM.with_alpha(0.5) });
+            self.text(&format!("{} — {}", action.verb(), action.object(world)), x + 16.0, y, 15.0, color);
+            y += 21.0;
         }
         y += 14.0;
-        self.text("Чего хочет", x, y, 15.0, DIM);
-        y += 26.0;
-        let best = options.first().map_or(1.0, |o| o.1).max(0.01);
-        for (k, (goal, score)) in options.iter().enumerate() {
-            let color = if k == 0 { FLAME } else { DIM };
-            self.bar(goal.label(), score / best, &format!("{score:.2}"), x, y, color);
-            y += 24.0;
+        self.text("Желания", x, y, 14.0, DIM);
+        y += 21.0;
+        let best = s.options.first().map_or(1.0, |o| o.1).max(0.01);
+        for (k, (goal, score)) in s.options.iter().take(5).enumerate() {
+            self.text(goal.label(), x, y, 15.0, if k == 0 { PALE } else { DIM });
+            let bar = Rect::new(x + 170.0, y - 9.0, width - 170.0, 7.0);
+            rounded(bar, 3.5, WHITE.with_alpha(0.08));
+            let fill = (bar.w * (score / best).clamp(0.0, 1.0)).max(7.0);
+            let color = if k == 0 { FLAME } else { DIM.with_alpha(0.7) };
+            rounded(Rect::new(bar.x, bar.y, fill, bar.h), 3.5, color);
+            y += 21.0;
+        }
+        y += 14.0;
+        // Полная полоска — всё хорошо, у всех нужд одинаково.
+        let needs = [
+            ("Здоровье", s.health),
+            ("Сытость", 100.0 - s.hunger),
+            ("Бодрость", 100.0 - s.fatigue),
+            ("Тепло", 100.0 - s.chill),
+        ];
+        for (name, value) in needs {
+            self.gauge(name, value / 100.0, x, y, width, grade(value / 100.0));
+            y += 21.0;
         }
     }
 
-    fn bar(&self, name: &str, level: f32, note: &str, x: f32, y: f32, color: Color) {
-        let (at, width) = (x + 168.0, 78.0);
-        self.text(name, x, y, 16.0, PALE);
-        draw_rectangle(at, y - 10.0, width, 8.0, WHITE.with_alpha(0.08));
-        draw_rectangle(at, y - 10.0, width * level.clamp(0.0, 1.0), 8.0, color);
-        self.text(note, at + width + 10.0, y, 14.0, DIM);
+    fn tab_soul(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
+        let feelings = [
+            ("Настроение", s.mood()),
+            ("Общение", 100.0 - s.loneliness),
+            ("Интерес", 100.0 - s.boredom),
+        ];
+        for (name, value) in feelings {
+            self.gauge(name, value / 100.0, x, y, width, grade(value / 100.0));
+            y += 21.0;
+        }
+        y += 12.0;
+        self.text("На душе", x, y, 14.0, DIM);
+        y += 21.0;
+        for m in s.moodlets.iter().rev().take(7) {
+            let color = if m.value >= 0.0 { GOOD } else { BAD };
+            self.text(m.label, x, y, 15.0, PALE);
+            let value = format!("{:+.0}", m.value);
+            self.text(&value, x + width - self.width(&value, 15.0), y, 15.0, color);
+            y += 21.0;
+        }
+        y += 12.0;
+        self.text("Отношения", x, y, 14.0, DIM);
+        y += 21.0;
+        for o in world.settlers().iter().filter(|o| o.id != s.id) {
+            let bond = world.bond(s.id, o.id);
+            self.text(o.name, x, y, 15.0, PALE);
+            self.text(bond_label(bond), x + 78.0, y, 14.0, DIM);
+            // Полоска растёт из середины: вправо дружба, влево вражда.
+            let bar = Rect::new(x + 190.0, y - 9.0, width - 190.0, 7.0);
+            rounded(bar, 3.5, WHITE.with_alpha(0.08));
+            let half = bar.w / 2.0 * bond / 100.0;
+            let middle = bar.x + bar.w / 2.0;
+            let color = if bond >= 0.0 { GOOD } else { BAD };
+            draw_rectangle(middle + half.min(0.0), bar.y, half.abs().max(1.0), bar.h, color);
+            y += 21.0;
+        }
     }
+
+    fn tab_things(&self, s: &Settler, x: f32, mut y: f32, width: f32) {
+        for wear in Wear::ALL {
+            match s.wears(wear) {
+                Some(g) => {
+                    let color = figure::cloth(s, wear).unwrap_or(DIM);
+                    draw_circle(x + 6.0, y - 5.0, 6.0, color);
+                    self.text(wear.label(), x + 20.0, y, 15.0, PALE);
+                    let bar = Rect::new(x + 104.0, y - 10.0, width - 104.0, 9.0);
+                    rounded(bar, 4.5, WHITE.with_alpha(0.10));
+                    rounded(Rect::new(bar.x, bar.y, (bar.w * g.state).max(9.0), bar.h), 4.5, grade(g.state));
+                }
+                None => {
+                    draw_circle_lines(x + 6.0, y - 5.0, 5.0, 1.0, DIM.with_alpha(0.6));
+                    let (item, n) = wear.cost();
+                    let recipe = format!("{}: нужно {} ×{n}", wear.label(), item.label());
+                    self.text(&recipe, x + 20.0, y, 15.0, DIM);
+                }
+            }
+            y += 24.0;
+        }
+        y += 14.0;
+        let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
+        let armor: f32 = s.garments.iter().map(|g| g.kind.armor()).sum();
+        self.gauge("Греет", warmth, x, y, width, FAIR);
+        self.gauge("Защищает", armor, x, y + 21.0, width, FAIR);
+        let carry = match s.carry {
+            Some((item, n)) => format!("В руках: {} ×{n}", item.label()),
+            None => "Руки свободны".into(),
+        };
+        self.text(&carry, x, y + 52.0, 15.0, PALE);
+    }
+}
+
+fn portrait(s: &Settler, center: Vec2, size: f32) {
+    draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
+    let pen = Pen { at: center + vec2(-1.0, size * 0.03), scale: size * 1.25, flip: 1.0, turn: 0.0 };
+    figure::draw_head(pen, s, BRIGHT, get_time() as f32 + s.id as f32 * 1.7);
+}
+
+fn bond_label(bond: f32) -> &'static str {
+    match bond {
+        b if b > 70.0 => "родная душа",
+        b if b > 40.0 => "дружба",
+        b if b > 12.0 => "приятельство",
+        b if b > -12.0 => "знакомство",
+        b if b > -45.0 => "неприязнь",
+        _ => "вражда",
+    }
+}
+
+fn grade(level: f32) -> Color {
+    match level {
+        l if l > 0.6 => GOOD,
+        l if l > 0.3 => FAIR,
+        _ => BAD,
+    }
+}
+
+/// Прямоугольник со скруглёнными углами одной сеткой, чтобы прозрачность не двоилась.
+fn rounded(r: Rect, radius: f32, color: Color) {
+    let radius = radius.min(r.w / 2.0).min(r.h / 2.0);
+    let vertex = |p: Vec2| Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, color);
+    let mut vertices = vec![vertex(vec2(r.x + r.w / 2.0, r.y + r.h / 2.0))];
+    let corners = [
+        vec2(r.x + r.w - radius, r.y + r.h - radius),
+        vec2(r.x + radius, r.y + r.h - radius),
+        vec2(r.x + radius, r.y + radius),
+        vec2(r.x + r.w - radius, r.y + radius),
+    ];
+    for (k, corner) in corners.into_iter().enumerate() {
+        for step in 0..=5 {
+            let angle = (k as f32 + step as f32 / 5.0) * std::f32::consts::FRAC_PI_2;
+            vertices.push(vertex(corner + Vec2::from_angle(angle) * radius));
+        }
+    }
+    let n = vertices.len() as u16 - 1;
+    let indices = (0..n).flat_map(|k| [0, k + 1, (k + 1) % n + 1]).collect();
+    draw_mesh(&Mesh { vertices, indices, texture: None });
 }
