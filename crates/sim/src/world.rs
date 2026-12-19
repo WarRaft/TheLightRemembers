@@ -226,6 +226,16 @@ impl World {
         self.settlers.push(Settler::new(self.seed, id, pos));
     }
 
+    /// Для проверок, где важно не само открытие, а жизнь после него.
+    #[cfg(test)]
+    pub(crate) fn enlighten(&mut self) {
+        for s in &mut self.settlers {
+            for truth in Truth::VITAL {
+                s.realize(truth, Source::Seen);
+            }
+        }
+    }
+
     pub(crate) fn fresh_id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id - 1
@@ -432,6 +442,7 @@ impl World {
         } else {
             s.fear += 1;
         }
+        let dawning = s.heedless() && s.spell.is_none() && s.fear >= s.alarm() && s.holds(Truth::Vanishing);
 
         for g in &mut s.garments {
             // Во тьме вещи рвутся быстрее.
@@ -445,6 +456,9 @@ impl World {
         s.speech = s.speech.filter(|&(_, until)| until > now);
         s.listening = s.listening.filter(|&(_, until)| until > now && safe);
 
+        if dawning {
+            self.dawn_on(i);
+        }
         self.soften(i);
         self.bear(i);
 
@@ -589,10 +603,17 @@ mod tests {
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
-    use crate::{Action, Belief, Deed, Food, Goal, Outburst, Piece, Slots, Tide, Value};
+    use crate::{Action, Belief, Deed, Food, Fuel, Goal, Outburst, Piece, Slots, Thing, Tide, Value};
 
     const ENDLESS: f32 = 1e6;
     const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
+
+    /// Мир, где самое важное уже открыли.
+    fn wise(seed: u64) -> World {
+        let mut world = World::new(seed);
+        world.enlighten();
+        world
+    }
 
     fn run(world: &mut World, ticks: u64) {
         for _ in 0..ticks {
@@ -606,7 +627,7 @@ mod tests {
 
     /// Безлюдный мир с неугасимым костром.
     fn still_world() -> World {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers.clear();
         world.lamps[0].fuel = ENDLESS;
         world.tick();
@@ -718,7 +739,7 @@ mod tests {
 
     #[test]
     fn darkness_takes_those_without_light() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.lamps[0].fuel = 0.0;
         world.woodpile = Logs::default();
         run(&mut world, FEAR_MAX as u64 + 5);
@@ -728,7 +749,7 @@ mod tests {
     #[test]
     fn flight_never_ends_at_a_rock() {
         for seed in 0..10 {
-            let mut world = World::new(seed);
+            let mut world = wise(seed);
             for k in 0..60 {
                 let angle = k as f32 / 60.0 * std::f32::consts::TAU;
                 world.settlers[0].pos = Hex::from_plane(angle.cos() * 22.0, angle.sin() * 22.0);
@@ -750,6 +771,7 @@ mod tests {
             }
             light_post(&mut world, Hex::new(distance, 0));
             world.spawn(Hex::new(distance + 1, 0));
+            world.enlighten();
             assert!(world.is_safe(world.settlers[0].pos));
             assert!(!world.around_fire(u32::MAX).contains(&world.settlers[0].pos));
             world
@@ -764,7 +786,7 @@ mod tests {
 
     #[test]
     fn nobody_besieges_the_unreachable() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         let den = Hex::new(6, 0);
         for h in den.neighbors().into_iter().chain([den]) {
             world.remember(h);
@@ -784,7 +806,7 @@ mod tests {
 
     #[test]
     fn requested_lantern_gets_built() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         let site = world
             .reachable(Hex::new(1, 0), false)
             .into_keys()
@@ -803,7 +825,7 @@ mod tests {
 
     #[test]
     fn cooking_unfolds_into_verbs() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
         assert_eq!(
             chain(&world, Goal::Cook),
@@ -820,7 +842,7 @@ mod tests {
 
     #[test]
     fn clothes_are_sewn_when_there_are_none() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
         *world.stock_mut(Item::Pelt) = 2;
         assert_eq!(
@@ -835,7 +857,7 @@ mod tests {
 
     #[test]
     fn bed_is_framed_then_stuffed() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(1, 0);
         *world.stock_mut(Item::Fiber) = 4;
         let spot = world.spot_for(&world.settlers[0], Piece::Bed).unwrap();
@@ -861,7 +883,7 @@ mod tests {
 
     #[test]
     fn meals_are_taken_to_the_table() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(1, 0);
         let table = world.spot_for(&world.settlers[0], Piece::Table).unwrap();
         furnish(&mut world, Piece::Table, table, None);
@@ -880,7 +902,7 @@ mod tests {
 
     #[test]
     fn things_of_the_dead_are_inherited() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         furnish(&mut world, Piece::Bed, Hex::new(3, 0), Some(0));
         world.settlers[0].health = -5.0;
         run(&mut world, 12);
@@ -889,7 +911,7 @@ mod tests {
 
     #[test]
     fn shades_never_enter_lamp_light() {
-        let mut world = World::new(3);
+        let mut world = wise(3);
         for _ in 0..12_000 {
             let lit = world.safe.clone();
             world.tick();
@@ -902,7 +924,7 @@ mod tests {
 
     #[test]
     fn talking_builds_bonds() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         run(&mut world, 6_000);
         assert!(world.stats.talks > 5, "{:?}", world.stats);
         assert!(world.regards.values().any(|r| r.liking.abs() > 5.0));
@@ -910,7 +932,7 @@ mod tests {
 
     #[test]
     fn busy_hands_are_freed_first() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
         world.settlers[0].carry = Some((Item::Wood, 4));
         let meal = world.food_for(&Settler::new(1, 0, Hex::new(1, 0))).unwrap().label();
@@ -922,7 +944,7 @@ mod tests {
 
     #[test]
     fn eats_on_the_go_but_not_asleep() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers.truncate(1);
         let eat = Side { goal: Goal::Eat, action: Action::Eat(Item::Stew(RED_ROUND)), work: 1 };
         let s = &mut world.settlers[0];
@@ -942,7 +964,7 @@ mod tests {
 
     /// Разгар прилива, все спят у костра, теней нет. Столько он ещё продлится.
     fn onslaught(people: usize, left: u64) -> World {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers.truncate(people);
         world.tick = 2_400;
         world.sea = Sea { tide: Tide::High, until: 2_400 + left, level: 1.0, strength: 1.0, count: 1 };
@@ -1026,7 +1048,7 @@ mod tests {
 
     #[test]
     fn the_dead_are_named_mourned_and_inherited() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         run(&mut world, 300);
         world.change_bond(0, 1, 60.0);
         world.settlers[0].health = -5.0;
@@ -1045,7 +1067,7 @@ mod tests {
 
     #[test]
     fn shades_keep_what_the_dark_took() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers[0].pos = Hex::new(25, 0);
         world.settlers[0].fear = FEAR_MAX;
         world.tick();
@@ -1078,7 +1100,7 @@ mod tests {
     fn what_looks_the_same_works_the_same() {
         let food = Food { kind: RED_ROUND, stewed: false };
         let item = |size| Item::Fruit(Fruit { kind: RED_ROUND, size });
-        let mut world = World::new(1);
+        let mut world = wise(1);
         let law = |w: &World| {
             let s = w.savour(food);
             (s.satiety, s.taste, s.force)
@@ -1095,7 +1117,7 @@ mod tests {
         let power = Size::ALL.map(|size| world.power(item(size)));
         assert!(power[0] < power[1] && power[1] == 1.0 && power[1] < power[2]);
         // А в другом мире те же плоды уже другие.
-        assert_ne!(law(&World::new(2)), born);
+        assert_ne!(law(&wise(2)), born);
     }
 
     #[test]
@@ -1140,22 +1162,72 @@ mod tests {
     #[test]
     fn simple_truths_drive_deeds() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
-        assert!(world.settlers.iter().all(|s| Truth::ALL.iter().all(|&t| s.holds(t))), "с этим приходят");
         world.lamps[0].fuel = 6.0;
-        let wants = |w: &World, goal: fn(&Goal) -> bool| w.weigh(0).iter().any(|o| goal(&o.0));
-        let refuel: fn(&Goal) -> bool = |g| matches!(g, Goal::Refuel(_));
-        let leave: fn(&Goal) -> bool = |g| matches!(g, Goal::Explore(..));
         world.woodpile = [1, 0, 0, 0, 0, 0];
-        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
-        assert!(wants(&world, refuel) && wants(&world, leave));
+        let refuels = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Refuel(_)));
+        assert!(refuels(&world));
         world.settlers[0].truths.clear();
-        assert!(!wants(&world, refuel) && !wants(&world, leave));
+        assert!(!refuels(&world));
         // Рассказали — и человек снова может то же, что другие.
-        for _ in Truth::ALL {
-            let truth = world.truth_for(&world.settlers[1], &world.settlers[0]).unwrap();
+        while let Some(truth) = world.truth_for(&world.settlers[1], &world.settlers[0]) {
             world.teach_truth(1, 0, truth);
         }
-        assert!(wants(&world, refuel) && wants(&world, leave));
+        assert!(refuels(&world));
+    }
+
+    #[test]
+    fn newcomers_know_neither_wood_nor_the_dark() {
+        let world = World::new(1);
+        for s in &world.settlers {
+            assert!(s.holds(Truth::FireParts) && s.holds(Truth::Vanishing));
+            assert!(s.heedless() && !s.holds(Truth::Burns(Fuel::Wood)) && !s.holds(Truth::Yields(Thing::Tree)));
+        }
+        // Кто не знает, уходит без факела, а кто знает — только с огнём.
+        let goal = Goal::Explore(crate::Quest::Wood, Hex::new(30, 0));
+        let lights = |w: &World| w.plan(&w.settlers[0], goal).unwrap().contains(&Action::LightTorch);
+        assert!(!lights(&world) && lights(&wise(1)));
+    }
+
+    #[test]
+    fn vanishing_teaches_to_fear_the_dark() {
+        let mut world = World::new(1);
+        world.settlers.truncate(2);
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        for q in 1..=20 {
+            world.remember(Hex::new(q, 0));
+            let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
+            (tile.terrain, tile.crop) = (Terrain::Dirt, None);
+        }
+        world.settlers[0].pos = Hex::new(20, 0);
+        until(&mut world, 60, "прозрение", |w| !w.settlers[0].heedless());
+        assert!(world.settlers[1].heedless(), "знает только тот, кто исчезал");
+        until(&mut world, 120, "бегство к свету", |w| w.is_safe(w.settlers[0].pos));
+        assert_eq!(world.settlers.len(), 2);
+        assert_eq!(world.truth_for(&world.settlers[0], &world.settlers[1]), Some(Truth::DarkTakes));
+    }
+
+    #[test]
+    fn hands_and_fire_question_the_world() {
+        let mut world = World::new(1);
+        let tree = Hex::new(2, 0);
+        let tile = world.tiles.get_mut(&tree).unwrap();
+        (tile.terrain, tile.crop, tile.growth) = (Terrain::Tree, None, 0);
+        world.settlers[0].pos = tree;
+        world.settlers[1].pos = Hex::new(9, 0);
+        world.extract(0, tree, Thing::Tree);
+        assert_eq!(world.settlers[0].carried(Item::Wood), 4);
+        assert!(world.settlers[0].holds(Truth::Yields(Thing::Tree)));
+        assert!(!world.settlers[1].holds(Truth::Yields(Thing::Tree)), "издалека не видно");
+        // Камень не даётся, но теперь известно и это.
+        world.extract(0, tree, Thing::Rock);
+        assert_eq!(world.settlers[0].carried(Item::Wood), 4);
+        assert!(world.settlers[0].holds(Truth::Yields(Thing::Rock)));
+        // И сами, без подсказок, они догадаются подбросить дров раньше, чем погаснет костёр.
+        let mut world = World::new(1);
+        until(&mut world, 3_900, "дерево горит", |w| {
+            w.settlers.iter().any(|s| s.holds(Truth::Burns(Fuel::Wood)))
+        });
     }
 
     #[test]
@@ -1188,7 +1260,7 @@ mod tests {
 
     #[test]
     fn logs_of_one_breed_burn_alike() {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         let breeds = Breed::all();
         let mut burn = |breed: Breed, tick| {
             world.tick = tick;
@@ -1241,7 +1313,7 @@ mod tests {
 
     /// Двое рядом у костра: первому дорого первое, второму второе.
     fn pair_of(a: [Trait; 2], b: [Trait; 2]) -> World {
-        let mut world = World::new(1);
+        let mut world = wise(1);
         world.settlers.truncate(2);
         (world.settlers[0].traits, world.settlers[1].traits) = (a, b);
         for (s, q) in world.settlers.iter_mut().zip([1, 2]) {

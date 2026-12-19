@@ -23,8 +23,8 @@ const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
 /// Сколько последних впечатлений помещается в досье.
 const SOUL_LINES: usize = 5;
-const LORE_LINES: usize = 5;
-const GUESS_LINES: usize = 3;
+const LORE_LINES: usize = 9;
+const GUESS_LINES: usize = 5;
 /// Сколько видов еды видно в запасе сразу.
 const LARDER: usize = 5;
 const MARGIN: f32 = 14.0;
@@ -38,7 +38,8 @@ pub enum Command {
 enum Tab {
     Now,
     Soul,
-    Lore,
+    World,
+    Food,
     Things,
 }
 
@@ -343,6 +344,7 @@ impl Hud {
 
     fn dossier(&mut self, world: &World, s: &Settler) {
         let (left, top) = (screen_width() - PANEL - MARGIN, MARGIN);
+        let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
         let height = match self.tab {
             Tab::Now => 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32,
             Tab::Soul => {
@@ -352,12 +354,11 @@ impl Hud {
                 324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 408.0,
-            Tab::Lore => {
-                let lines = [s.lore.len().min(LORE_LINES), guesses(world, s).len(), s.embers.len()];
-                let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
-                let empty = if lines == [0; 3] && s.truths.is_empty() { 33.0 } else { 0.0 };
-                let world_wise = part(s.truths.len(), 20.0);
-                142.0 + world_wise + part(lines[0], 37.0) + part(lines[1], 37.0) + part(lines[2], 22.0) + empty
+            Tab::World => 142.0 + part(s.truths.len(), 20.0) + part(s.embers.len(), 22.0),
+            Tab::Food => {
+                let (guesses, known) = (guesses(world, s).len(), s.lore.len().min(LORE_LINES));
+                let empty = if guesses + known == 0 { 33.0 } else { 0.0 };
+                142.0 + part(guesses, 37.0) + part(known, 37.0) + empty
             }
         };
         self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
@@ -369,9 +370,10 @@ impl Hud {
         self.text(&nature, x + 86.0, top + 56.0, 14.0, DIM);
         self.text(&format!("хочет {}", s.goal.label()), x + 86.0, top + 75.0, 14.0, PALE);
 
-        let tabs = [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::Lore, "Знания"), (Tab::Things, "Вещи")];
+        let tabs =
+            [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::World, "Мир"), (Tab::Food, "Еда"), (Tab::Things, "Вещи")];
+        let w = width / tabs.len() as f32;
         for (k, (tab, label)) in tabs.into_iter().enumerate() {
-            let w = width / 4.0;
             let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
             let on = self.tab == tab;
             let fill = if on {
@@ -391,7 +393,8 @@ impl Hud {
         match self.tab {
             Tab::Now => self.tab_now(world, s, x, y, width),
             Tab::Soul => self.tab_soul(world, s, x, y, width),
-            Tab::Lore => self.tab_lore(world, s, x, y),
+            Tab::World => self.tab_world(world, s, x, y),
+            Tab::Food => self.tab_food(world, s, x, y),
             Tab::Things => self.tab_things(world, s, x, y, width),
         }
     }
@@ -508,19 +511,9 @@ impl Hud {
         }
     }
 
-    /// Что человек знает, что слышал и о чём догадывается. Чужих знаний здесь нет,
-    /// а чего не знает никто, того не узнает и игрок.
-    fn tab_lore(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
-        let source = |told_by: Option<u32>| match told_by {
-            None => "на своём опыте".into(),
-            Some(id) => {
-                world.person(id).map_or("со слов погибшего".into(), |p| format!("со слов: {}", p.name))
-            }
-        };
-        let guesses = guesses(world, s);
-        if s.lore.is_empty() && guesses.is_empty() && s.embers.is_empty() && s.truths.is_empty() {
-            self.text("Мир ещё не изведан", x, y, 15.0, DIM);
-        }
+    /// Что человек знает о мире. Чужих знаний здесь нет, а чего не знает никто,
+    /// того не узнает и игрок.
+    fn tab_world(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
         if !s.truths.is_empty() {
             self.text("Знает о мире", x, y, 14.0, DIM);
             y += 22.0;
@@ -529,14 +522,41 @@ impl Hud {
                 let line = format!("{what} = {how}");
                 self.text(&line, x, y, 14.0, PALE);
                 let from = match from {
-                    Source::Before => "знает с самого начала".into(),
-                    Source::Seen => source(None),
-                    Source::Told(id) => source(Some(*id)),
+                    Source::Before => "с самого начала".into(),
+                    Source::Seen => "на своём опыте".into(),
+                    Source::Told(id) => source(world, Some(*id)),
                 };
                 self.text(&from, x + self.width(&line, 14.0) + 10.0, y, 12.0, DIM);
                 y += 20.0;
             }
             y += 11.0;
+        }
+        if !s.embers.is_empty() {
+            self.text("Знает о дровах", x, y, 14.0, DIM);
+            y += 22.0;
+            for e in &s.embers {
+                let at = vec2(x + 10.0, y + 3.0);
+                draw_line(at.x, at.y + 8.0, at.x, at.y, 4.0, produce::bark(e.breed));
+                let leaves = produce::foliage(e.breed);
+                match e.breed.crown {
+                    Crown::Sharp => {
+                        draw_triangle(at + vec2(-7.0, 3.0), at + vec2(7.0, 3.0), at - vec2(0.0, 10.0), leaves)
+                    }
+                    Crown::Round => draw_circle(at.x, at.y - 3.0, 6.5, leaves),
+                }
+                let line = format!("= {}", e.heat.label());
+                self.text(&line, x + 28.0, y + 4.0, 14.0, PALE);
+                self.text(&source(world, e.told_by), x + 38.0 + self.width(&line, 14.0), y + 4.0, 12.0, DIM);
+                y += 22.0;
+            }
+        }
+    }
+
+    /// Что он пробовал, что слышал и о чём догадывается.
+    fn tab_food(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
+        let guesses = guesses(world, s);
+        if s.lore.is_empty() && guesses.is_empty() {
+            self.text("Ещё ничего не попробовано", x, y, 15.0, DIM);
         }
         if !guesses.is_empty() {
             self.text("Догадки", x, y, 14.0, DIM);
@@ -570,28 +590,8 @@ impl Hud {
                 self.text(&format!("{} = {first}", b.food.kind.label()), x + 28.0, y, 14.0, color);
                 let rest = if rest.is_empty() { String::new() } else { format!("{rest}; ") };
                 let rest = if b.food.stewed { format!("варёный, {rest}") } else { rest };
-                self.text(&format!("{rest}{}", source(b.told_by)), x + 28.0, y + 16.0, 12.0, DIM);
+                self.text(&format!("{rest}{}", source(world, b.told_by)), x + 28.0, y + 16.0, 12.0, DIM);
                 y += 37.0;
-            }
-            y += 11.0;
-        }
-        if !s.embers.is_empty() {
-            self.text("Знает о дровах", x, y, 14.0, DIM);
-            y += 22.0;
-            for e in &s.embers {
-                let at = vec2(x + 10.0, y + 3.0);
-                draw_line(at.x, at.y + 8.0, at.x, at.y, 4.0, produce::bark(e.breed));
-                let leaves = produce::foliage(e.breed);
-                match e.breed.crown {
-                    Crown::Sharp => {
-                        draw_triangle(at + vec2(-7.0, 3.0), at + vec2(7.0, 3.0), at - vec2(0.0, 10.0), leaves)
-                    }
-                    Crown::Round => draw_circle(at.x, at.y - 3.0, 6.5, leaves),
-                }
-                let line = format!("= {}", e.heat.label());
-                self.text(&line, x + 28.0, y + 4.0, 14.0, PALE);
-                self.text(&source(e.told_by), x + 38.0 + self.width(&line, 14.0), y + 4.0, 12.0, DIM);
-                y += 22.0;
             }
         }
     }
@@ -658,6 +658,16 @@ fn food_icon(food: Food, at: Vec2, size: f32) {
         produce::bowl(&pen, Vec2::ZERO, size, food.kind, BRIGHT);
     } else {
         produce::fruit(&pen, Vec2::ZERO, size * 0.72, food.kind, BRIGHT);
+    }
+}
+
+/// Откуда человек это знает.
+fn source(world: &World, told_by: Option<u32>) -> String {
+    match told_by {
+        None => "на своём опыте".into(),
+        Some(id) => {
+            world.person(id).map_or("со слов погибшего".into(), |p| format!("со слов: {}", p.name))
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::fruit::{Food, Fruit, Kind, Size};
-use crate::lore::{Belief, Source, Truth};
+use crate::lore::{Belief, Source, Thing, Truth};
 use crate::society::{Deed, Grudge};
 use crate::wood::{Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
@@ -222,6 +222,10 @@ pub enum Goal {
     /// Вернуться к костру и сложить ношу.
     Return,
     Gather(Item, Hex),
+    /// Приложить руки к незнакомому и посмотреть, что выйдет.
+    Probe(Thing, Hex),
+    /// Бросить в огонь и посмотреть, что будет.
+    Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
     Explore(Quest, Hex),
     /// Позвать кого-нибудь посветить: находку не унести одной рукой.
@@ -267,7 +271,12 @@ impl Goal {
     /// Место, которое незачем занимать двоим.
     pub fn target(self) -> Option<Hex> {
         match self {
-            Goal::Gather(_, h) | Goal::Refuel(h) | Goal::Build(h) | Goal::Furnish(_, h) | Goal::Bury(_, h) => Some(h),
+            Goal::Gather(_, h)
+            | Goal::Probe(_, h)
+            | Goal::Refuel(h)
+            | Goal::Build(h)
+            | Goal::Furnish(_, h)
+            | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
     }
@@ -276,6 +285,8 @@ impl Goal {
     pub fn same_kind(self, other: Goal) -> bool {
         match (self, other) {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
+            (Goal::Probe(a, _), Goal::Probe(b, _)) => a == b,
+            (Goal::Burn(_), Goal::Burn(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Drink(_), Goal::Drink(_)) => true,
@@ -301,6 +312,7 @@ impl Goal {
                 | Goal::Furnish(..)
                 | Goal::Gathering
                 | Goal::Gather(..)
+                | Goal::Probe(..)
                 | Goal::Watch(_)
         )
     }
@@ -322,6 +334,11 @@ impl Goal {
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "собрать плоды",
+            Goal::Probe(Thing::Tree, _) => "потрогать дерево",
+            Goal::Probe(Thing::Grass, _) => "потрогать траву",
+            Goal::Probe(Thing::Rock, _) => "потрогать камень",
+            Goal::Probe(Thing::Water, _) => "потрогать воду",
+            Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Escort(_) => "посветить",
             Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
@@ -458,7 +475,7 @@ impl Settler {
             torch: 0,
             carry: None,
             lore: Vec::new(),
-            truths: Truth::ALL.map(|t| (t, Source::Before)).to_vec(),
+            truths: Truth::INBORN.map(|t| (t, Source::Before)).to_vec(),
             embers: Vec::new(),
             logs: Logs::default(),
             goal: Goal::Idle,

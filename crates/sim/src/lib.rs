@@ -27,7 +27,7 @@ pub use body::Slots;
 pub use fruit::{Food, Fruit, Kind};
 pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Piece};
-pub use lore::{Belief, Guess, Truth};
+pub use lore::{Belief, Fuel, Guess, Thing, Truth};
 pub use memory::Fallen;
 pub use plan::Action;
 pub use settler::{Goal, Item, Quest, Settler, Wear};

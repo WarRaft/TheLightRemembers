@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use tlr_sim::fruit::{Crop, Place as Grows};
+use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
     Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Terrain, Tile, World, noise, world,
@@ -725,7 +726,10 @@ impl View {
 
     fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
         let under = self.look(s.pos);
-        let look = Look { brightness: under.brightness.clamp(0.42, 0.96), warmth: 1.0, ..under };
+        // Тьма стирает человека понемногу: сперва гаснут краски, потом и он сам.
+        let gone = (s.fear as f32 / FEAR_MAX as f32).clamp(0.0, 1.0);
+        let brightness = under.brightness.clamp(0.42, 0.96) * (1.0 - 0.65 * gone);
+        let look = Look { brightness, warmth: 1.0 - 0.8 * gone, ..under };
         let body = self.bodies.get(&s.id);
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
@@ -747,6 +751,15 @@ impl View {
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
         figure::draw(pen, s, look, motion, self.time);
+        // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
+        let flakes = (gone * 26.0) as usize;
+        for k in 0..flakes {
+            let own = |salt: i64| noise::hash01(s.face, k as i64, salt, 3);
+            let rise = (self.time * (0.35 + 0.3 * own(0)) + own(1)).fract();
+            let from = vec2((own(2) - 0.5) * 0.7, 0.35 + own(3) * 0.95);
+            let at = from + vec2((self.time * 1.3 + k as f32).sin() * 0.06 + from.x * rise, rise * 0.55);
+            pen.dot(at, 0.055 * (1.0 - rise), Color::new(0.62, 0.58, 0.78, 0.85 * (1.0 - rise)));
+        }
         if s.torch > 0 && !s.asleep() {
             self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32);
         }
@@ -787,7 +800,7 @@ impl View {
             return world.table().map(|t| camera.to_screen(t.to_plane()).x);
         }
         match *s.plan.front()? {
-            Action::Chop(h) | Action::Pick(_, h) | Action::Drink(h) | Action::Craft(_, h) | Action::Stuff(h) => {
+            Action::Extract(_, h) | Action::Pick(_, h) | Action::Drink(h) | Action::Craft(_, h) | Action::Stuff(h) => {
                 Some(camera.to_screen(h.to_plane()).x)
             }
             Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),

@@ -5,7 +5,10 @@
 //! сходству — цвету и форме — и поэтому нередко ошибаются.
 
 use crate::fruit::{Food, Gift, Kind, Savour};
-use crate::{Item, Settler, Value, World};
+use crate::{Item, Settler, Terrain, Tile, Value, World};
+
+/// С какого расстояния видно, что у соседа получилось.
+const SIGHT: u32 = 4;
 
 /// То, в чём человек уверен.
 #[derive(Clone, Copy, Debug)]
@@ -16,24 +19,133 @@ pub struct Belief {
     pub told_by: Option<u32>,
 }
 
-/// Простые истины, без которых у огня не выжить. С ними люди приходят, но это
-/// такие же знания, как остальные: кто не знает, тот так и не поступит.
+/// То, к чему можно приложить руки. «Добывать» — один глагол на всё:
+/// что из этого выйдет, узнают, только попробовав.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thing {
+    Tree,
+    Grass,
+    Rock,
+    Water,
+}
+
+impl Thing {
+    /// Что здесь можно тронуть. Плоды берут иначе, их не добывают.
+    pub fn at(tile: &Tile) -> Option<Thing> {
+        match tile.terrain {
+            _ if tile.crop.is_some() => None,
+            Terrain::Tree => Some(Thing::Tree),
+            Terrain::Grass if tile.lush() => Some(Thing::Grass),
+            Terrain::Rock => Some(Thing::Rock),
+            Terrain::Water => Some(Thing::Water),
+            _ => None,
+        }
+    }
+
+    /// Что из этого выходит и сколько; камень и вода голым рукам не даются.
+    pub(crate) fn gives(self) -> Option<(Item, u32)> {
+        match self {
+            Thing::Tree => Some((Item::Wood, 4)),
+            Thing::Grass => Some((Item::Fiber, 2)),
+            Thing::Rock | Thing::Water => None,
+        }
+    }
+
+    /// Из чего добывают эту вещь.
+    pub(crate) fn source_of(item: Item) -> Option<Thing> {
+        [Thing::Tree, Thing::Grass].into_iter().find(|t| t.gives().is_some_and(|g| g.0 == item))
+    }
+
+    /// С какого расстояния дотянуться: на скалу и в воду не встать.
+    pub(crate) fn reach(self) -> u32 {
+        matches!(self, Thing::Rock | Thing::Water) as u32
+    }
+
+    pub(crate) fn effort(self) -> u32 {
+        match self {
+            Thing::Tree => 35,
+            Thing::Grass | Thing::Water => 20,
+            Thing::Rock => 45,
+        }
+    }
+
+    pub fn object(self) -> &'static str {
+        match self {
+            Thing::Tree => "из дерева",
+            Thing::Grass => "из травы",
+            Thing::Rock => "из камня",
+            Thing::Water => "из воды",
+        }
+    }
+}
+
+/// То, что можно бросить в огонь.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fuel {
+    Wood,
+    Fiber,
+    Pelt,
+    Fruit,
+}
+
+impl Fuel {
+    pub fn of(item: Item) -> Option<Fuel> {
+        match item {
+            Item::Wood => Some(Fuel::Wood),
+            Item::Fiber => Some(Fuel::Fiber),
+            Item::Pelt => Some(Fuel::Pelt),
+            Item::Fruit(_) => Some(Fuel::Fruit),
+            Item::Stew(_) => None,
+        }
+    }
+
+    /// Сколько огня в том, что не дрова: у дров это решает порода.
+    pub(crate) fn fire(self) -> f32 {
+        if self == Fuel::Fiber { 0.2 } else { 0.0 }
+    }
+}
+
+/// Простые истины о мире: вещь и её свойство. Кто не знает, тот так и не поступит.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Truth {
+    /// Этого боятся все, ещё ничего не зная о мире.
+    Vanishing,
     /// Без этого не берут факел и не ставят фонарь.
     FireParts,
-    /// Без этого не подбросят дров и не сварят похлёбку.
-    WoodBurns,
+    /// Без этого выходят во тьму без света, как в соседнюю комнату.
+    DarkTakes,
+    /// Что выходит, если добывать.
+    Yields(Thing),
+    /// Что выходит, если бросить в огонь.
+    Burns(Fuel),
 }
 
 impl Truth {
-    pub const ALL: [Truth; 2] = [Truth::FireParts, Truth::WoodBurns];
+    /// С чем приходят люди. Остальное придётся узнать на ощупь.
+    pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
+    /// Без чего не выжить. Об этом рассказывают раньше всего остального.
+    pub const VITAL: [Truth; 5] = [
+        Truth::DarkTakes,
+        Truth::Burns(Fuel::Wood),
+        Truth::FireParts,
+        Truth::Yields(Thing::Tree),
+        Truth::Yields(Thing::Grass),
+    ];
 
     /// Вещь и её свойство.
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
+            Truth::Vanishing => ("исчезнуть", "большая опасность"),
             Truth::FireParts => ("огонь", "разгоняет тьму"),
-            Truth::WoodBurns => ("дерево", "горит"),
+            Truth::DarkTakes => ("тьма", "исчезновение"),
+            Truth::Yields(Thing::Tree) => ("дерево", "даёт дрова"),
+            Truth::Yields(Thing::Grass) => ("трава", "даёт волокно"),
+            Truth::Yields(Thing::Rock) => ("камень", "не поддаётся рукам"),
+            Truth::Yields(Thing::Water) => ("вода", "утекает сквозь пальцы"),
+            Truth::Burns(Fuel::Wood) => ("дерево", "горит"),
+            Truth::Burns(Fuel::Fiber) => ("трава", "вспыхивает и гаснет"),
+            Truth::Burns(Fuel::Pelt) => ("тёмный мех", "чадит и не горит"),
+            Truth::Burns(Fuel::Fruit) => ("плод", "шипит и не горит"),
         }
     }
 }
@@ -71,6 +183,16 @@ fn likeness(a: Food, b: Food) -> f32 {
 impl Settler {
     pub fn holds(&self, truth: Truth) -> bool {
         self.truths.iter().any(|t| t.0 == truth)
+    }
+
+    /// Не знает, что тьма забирает: ходит в неё без света и без страха.
+    pub fn heedless(&self) -> bool {
+        !self.holds(Truth::DarkTakes)
+    }
+
+    /// Когда человек замечает, что исчезает. Смелый смотрит на свои руки дольше.
+    pub(crate) fn alarm(&self) -> u32 {
+        (10.0 + 25.0 * self.courage()) as u32
     }
 
     pub(crate) fn realize(&mut self, truth: Truth, source: Source) {
@@ -153,8 +275,40 @@ impl World {
             .filter(|&food| Item::foods().any(|item| item.food() == Some(food) && self.stock(item) > 0))
     }
 
-    /// Простая истина, которую первый знает, а второй нет.
+    /// Открытие на глазах у всех, кто рядом и не спит.
+    pub(crate) fn witness(&mut self, i: usize, truth: Truth) {
+        let (pos, name) = (self.settlers[i].pos, self.settlers[i].name);
+        let news = !self.settlers.iter().any(|s| s.holds(truth));
+        for (j, s) in self.settlers.iter_mut().enumerate() {
+            if j == i || (s.pos.distance(pos) <= SIGHT && !s.asleep()) {
+                s.realize(truth, Source::Seen);
+            }
+        }
+        if news {
+            let (what, how) = truth.label();
+            self.log(format!("{name}, открытие: {what} = {how}"));
+        }
+    }
+
+    /// Человек видит, как исчезают его руки, и делает вывод: это тьма.
+    pub(crate) fn dawn_on(&mut self, i: usize) {
+        self.witness(i, Truth::DarkTakes);
+        let now = self.tick;
+        self.rethink(i);
+        let s = &mut self.settlers[i];
+        s.side = None;
+        s.speech = Some(("Руки… Я исчезаю!", now + 40));
+        s.feel(("руки таяли во тьме", -10.0), now + 1_500);
+        self.stress(i, 12.0);
+    }
+
+    /// Простая истина, которую первый знает, а второй нет. Сперва жизненно важное.
     pub(crate) fn truth_for(&self, from: &Settler, to: &Settler) -> Option<Truth> {
+        Truth::VITAL.into_iter().find(|&t| from.holds(t) && !to.holds(t))
+    }
+
+    /// Не так важно, но тоже знание: чего трогать незачем.
+    pub(crate) fn trifle_for(&self, from: &Settler, to: &Settler) -> Option<Truth> {
         from.truths.iter().map(|t| t.0).find(|&t| !to.holds(t))
     }
 

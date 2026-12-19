@@ -3,7 +3,7 @@
 //! один раз на мир, по нормальному распределению: обычно средний, но бывает
 //! и крайний, поэтому заранее дрова во время не пересчитать.
 
-use crate::lore::{Source, Truth};
+use crate::lore::{Fuel, Truth};
 use crate::{Settler, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,10 +138,7 @@ impl World {
     /// ушло и сколько это дало огня.
     pub(crate) fn kindle(&mut self, i: usize, n: u32, space: f32) -> (u32, f32) {
         // Кто видит, как дрова занимаются, тому объяснять уже не нужно.
-        let pos = self.settlers[i].pos;
-        for s in self.settlers.iter_mut().filter(|s| s.pos.distance(pos) <= 4 && !s.asleep()) {
-            s.realize(Truth::WoodBurns, Source::Seen);
-        }
+        self.witness(i, Truth::Burns(Fuel::Wood));
         let (mut used, mut fire) = (0, 0.0);
         while used < n && (used == 0 || fire + 0.5 <= space) {
             let logs = self.spend_logs(i, 1, true);

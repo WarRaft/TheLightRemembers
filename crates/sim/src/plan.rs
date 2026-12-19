@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 
 use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
+use crate::lore::Thing;
 use crate::memory::POST_WOOD;
 use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
@@ -40,9 +41,9 @@ pub enum Action {
     Approach(Who),
     Take(Item, u32),
     Put(Item, u32, Into),
-    Chop(Hex),
     Pick(Fruit, Hex),
-    Mow(Hex),
+    /// Добывать: приложить руки и взять, что выйдет.
+    Extract(Thing, Hex),
     PickUp(Hex),
     Eat(Item),
     Sleep,
@@ -121,6 +122,8 @@ struct Sketch {
     sewn: Option<Wear>,
     framed: Option<Hex>,
     beside: Option<Who>,
+    /// Не знает, что во тьме нужен свет.
+    heedless: bool,
     plan: VecDeque<Action>,
 }
 
@@ -130,7 +133,7 @@ impl Sketch {
             Fact::Near(hex, reach) => self.pos.distance(hex) + self.slack <= reach,
             Fact::Holding(item, n) => self.carry.is_some_and(|(i, have)| i == item && have >= n),
             Fact::HandsFree => self.carry.is_none(),
-            Fact::TorchLit => self.fresh_torch,
+            Fact::TorchLit => self.fresh_torch || self.heedless,
             Fact::TorchOut => !self.torch,
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
@@ -207,7 +210,8 @@ impl Action {
                 let place = if let Into::Lamp(hex) = into { hex } else { Hex::ORIGIN };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
-            Action::Chop(hex) | Action::Pick(_, hex) | Action::Mow(hex) | Action::PickUp(hex) => {
+            Action::Extract(thing, hex) => vec![Fact::Near(hex, thing.reach())],
+            Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
             Action::Sew(wear) => {
@@ -246,9 +250,8 @@ impl Action {
             Action::Search(..) => Slots::LEGS.and(Slots::HEAD),
             Action::Take(..) | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
-            Action::Chop(_)
+            Action::Extract(..)
             | Action::Pick(..)
-            | Action::Mow(_)
             | Action::PickUp(_)
             | Action::Cook
             | Action::Build(_)
@@ -287,8 +290,8 @@ impl Action {
             Action::Approach(_) => "подойти",
             Action::Take(..) => "взять",
             Action::Put(..) => "положить",
-            Action::Chop(_) => "рубить",
-            Action::Pick(..) | Action::Mow(_) => "собирать",
+            Action::Extract(..) => "добывать",
+            Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
             Action::Eat(_) => "есть",
             Action::Sleep => "спать",
@@ -344,7 +347,7 @@ impl Action {
                 };
                 format!("{} в {place}", item.label())
             }
-            Action::Chop(_) => "дерево".into(),
+            Action::Extract(thing, _) => thing.object().into(),
             // Пока не выкопан, это просто цветок.
             Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
                 Some(Grows::Bush) => "плоды с куста",
@@ -366,7 +369,6 @@ impl Action {
             Action::Stuff(_) => "постель".into(),
             Action::Approach(Who::Person(id)) | Action::Talk(_, id) | Action::Rouse(id) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) => "тень".into(),
-            Action::Mow(_) => "траву".into(),
             Action::PickUp(_) => "мех".into(),
             Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
@@ -408,6 +410,7 @@ impl World {
             sewn: None,
             framed: None,
             beside: None,
+            heedless: s.heedless(),
             plan: VecDeque::new(),
         };
         for fact in self.wanted(s, goal)? {
@@ -438,12 +441,14 @@ impl World {
             Goal::Cook => vec![Fact::Done(Action::Cook)],
             Goal::Return => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 1), Fact::TorchOut],
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
-                Item::Wood => Action::Chop(hex),
+                Item::Wood => Action::Extract(Thing::Tree, hex),
                 Item::Fruit(fruit) => Action::Pick(fruit, hex),
-                Item::Fiber => Action::Mow(hex),
+                Item::Fiber => Action::Extract(Thing::Grass, hex),
                 Item::Pelt => Action::PickUp(hex),
                 Item::Stew(_) => return None,
             })],
+            Goal::Probe(thing, hex) => vec![Fact::Done(Action::Extract(thing, hex))],
+            Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(Hex::ORIGIN)))],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],

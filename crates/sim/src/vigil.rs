@@ -112,6 +112,8 @@ impl World {
             Some(s.id) != not
                 && self.is_safe(s.pos)
                 && s.spell.is_none()
+                // Не зная, чем грозит тьма, стеречь нечего.
+                && !s.heedless()
                 && s.health > 50.0
                 && s.hunger < 80.0
                 && s.fatigue < 75.0
@@ -383,7 +385,7 @@ impl World {
     /// Увидевший, как кто-то уходит во тьму, бросает всё.
     pub(crate) fn weigh_rescue(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if s.asleep() {
+        if s.asleep() || s.heedless() {
             return;
         }
         for o in self.settlers.iter().filter(|o| o.id != s.id && o.spell.is_some()) {

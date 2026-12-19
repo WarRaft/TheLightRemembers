@@ -4,6 +4,7 @@
 //! справили поминки или пока его вещь у теней, они зовут живых его голосом.
 
 use crate::house::HOME_RADIUS;
+use crate::lore::{Source, Truth};
 use crate::settler::{FEAR_MAX, Garment};
 use crate::society::Deed;
 use crate::{Goal, Hex, Settler, World};
@@ -79,6 +80,12 @@ impl World {
             s if s.chill >= 100.0 => ("холод", "смерть от холода"),
             _ => ("раны", "смерть от ран"),
         };
+        // Кто видел, как человека не стало, понимает, чьих это рук дело.
+        if cause == "тьма" {
+            for s in self.settlers.iter_mut().filter(|s| s.pos.distance(dead.pos) <= 12 && !s.asleep()) {
+                s.realize(Truth::DarkTakes, Source::Seen);
+            }
+        }
         self.stats.deaths += 1;
         self.log(format!("{}: {news}", dead.name));
         for i in 0..self.settlers.len() {

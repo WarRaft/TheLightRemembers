@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Wear, strain};
+use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Thing, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -312,12 +312,12 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let torch = s.torch > 0;
     let working = s.work > 0;
     let pose = match s.doing(Slots::HANDS) {
-        Some(Action::Chop(_) | Action::Strike(_)) if working => {
+        Some(Action::Extract(Thing::Tree | Thing::Rock, _) | Action::Strike(_)) if working => {
             let blow = (t * 9.0).sin();
             let y = 0.95 + 0.32 * blow;
             (vec2(0.22, y - 0.08), vec2(0.36, y))
         }
-        Some(Action::Pick(..) | Action::Mow(_) | Action::PickUp(_)) if working => {
+        Some(Action::Pick(..) | Action::Extract(..) | Action::PickUp(_)) if working => {
             let reach = (t * 6.0).sin() * 0.10;
             (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
         }
@@ -443,7 +443,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
         return;
     }
     match s.doing(Slots::HANDS) {
-        Some(Action::Chop(_) | Action::Strike(_)) => {
+        Some(Action::Extract(Thing::Tree | Thing::Rock, _) | Action::Strike(_)) => {
             let blow = (t * 9.0).sin();
             let dir = Vec2::from_angle(0.5 + blow * 0.8);
             let tip = hand + dir * 0.36;

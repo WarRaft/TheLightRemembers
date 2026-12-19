@@ -2,6 +2,7 @@
 
 use crate::fruit::{Place, Size};
 use crate::house::{BED_FIBER, Furniture};
+use crate::lore::{Fuel, Thing, Truth};
 use crate::memory::POST_WOOD;
 use crate::plan::{Into, Who};
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
@@ -10,7 +11,6 @@ use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Fruit, Goal, Hex, Item, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
-const CHOP_TICKS: u32 = 35;
 const PICK_TICKS: u32 = 25;
 /// Копать дольше, чем срывать.
 const DIG_TICKS: u32 = 45;
@@ -18,10 +18,8 @@ const DIG_TICKS: u32 = 45;
 const BECKON_TICKS: u32 = 220;
 const BECKON_PAUSE: u64 = 900;
 const COOK_TICKS: u32 = 60;
+const WATCH_FIRE_TICKS: u32 = 30;
 const EAT_TICKS: u32 = 12;
-const TREE_YIELD: u32 = 4;
-const MOW_TICKS: u32 = 20;
-const GRASS_YIELD: u32 = 2;
 const SEW_TICKS: u32 = 90;
 const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
@@ -148,7 +146,7 @@ impl World {
                     return Failed;
                 }
                 if item == Item::Wood {
-                    let for_fire = matches!(self.settlers[i].goal, Goal::Refuel(_) | Goal::Cook);
+                    let for_fire = matches!(self.settlers[i].goal, Goal::Refuel(_) | Goal::Cook | Goal::Burn(_));
                     self.take_logs(i, n, for_fire);
                 } else {
                     *self.stock_mut(item) -= n;
@@ -159,18 +157,32 @@ impl World {
                 }
                 Done
             }
-            Action::Put(item, n, into) => self.put(i, item, n, into),
-            Action::Chop(hex) => {
-                if !self.yields(hex, Item::Wood) {
-                    return Failed;
-                }
-                if !labour(work, CHOP_TICKS) {
+            Action::Put(item, n, into) => {
+                // С незнакомым медлят у огня: что-то сейчас будет.
+                let trying = matches!(self.settlers[i].goal, Goal::Burn(_)) && matches!(into, Into::Lamp(_));
+                if trying && !labour(work, WATCH_FIRE_TICKS) {
                     return Going;
                 }
-                let breed = self.tiles[&hex].breed;
-                let n = TREE_YIELD.min(self.settlers[i].room(Item::Wood));
-                self.settlers[i].logs[breed.index()] += n;
-                self.harvest(i, hex, Item::Wood, TREE_YIELD)
+                let progress = self.put(i, item, n, into);
+                if trying && matches!(progress, Done) {
+                    let line = if item == Item::Wood {
+                        "Смотрите, горит!"
+                    } else {
+                        "Нет, это не горит"
+                    };
+                    self.settlers[i].speech = Some((line, self.tick + 40));
+                }
+                progress
+            }
+            Action::Extract(thing, hex) => {
+                if self.tiles.get(&hex).and_then(Thing::at) != Some(thing) {
+                    return Failed;
+                }
+                if !labour(work, thing.effort()) {
+                    return Going;
+                }
+                self.extract(i, hex, thing);
+                Done
             }
             Action::Pick(fruit, hex) => {
                 if !self.yields(hex, Item::Fruit(fruit)) {
@@ -271,15 +283,6 @@ impl World {
                 s.feel(("находка осталась во тьме", -5.0), now + FEELING_TICKS);
                 s.speech = Some(("Эх… не унести", now + 40));
                 Failed
-            }
-            Action::Mow(hex) => {
-                if !self.yields(hex, Item::Fiber) {
-                    return Failed;
-                }
-                if !labour(work, MOW_TICKS) {
-                    return Going;
-                }
-                self.harvest(i, hex, Item::Fiber, GRASS_YIELD)
             }
             Action::PickUp(hex) => {
                 let Some(tile) = self.tiles.get_mut(&hex).filter(|t| t.pelts > 0) else {
@@ -757,12 +760,15 @@ impl World {
         // Сперва главное, потом еда, а о дровах — когда больше нечего рассказать.
         let truth = self.truth_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let ember = self.ember_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
+        let trifle = self.trifle_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         if let Some(truth) = truth.filter(|_| good) {
             self.teach_truth(i, j, truth);
         } else if let Some((from, to, belief)) = lesson.filter(|_| good) {
             self.teach(from, to, belief);
         } else if let Some(ember) = ember.filter(|_| good) {
             self.teach_wood(i, j, ember);
+        } else if let Some(truth) = trifle.filter(|_| good) {
+            self.teach_truth(i, j, truth);
         }
         if talk.teasing && !good {
             self.deed(i, Deed::Tease, Some(id));
@@ -779,7 +785,7 @@ impl World {
         }
         self.stats.talks += 1;
         let (a, b) = (self.settlers[i].name, self.settlers[j].name);
-        if (lesson.is_none() && ember.is_none() && truth.is_none()) || !good {
+        if (lesson.is_none() && ember.is_none() && trifle.is_none()) || !good {
             self.log(format!("{a} и {b}: {}", talk.event));
         }
         Done
@@ -821,9 +827,19 @@ impl World {
                 let Some(k) = self.lamps.iter().position(|l| l.pos == hex) else {
                     return Failed;
                 };
-                // Сколько поленьев понадобится, заранее не угадать: подбрасывают по одному.
-                let (used, fire) = self.kindle(i, n, self.lamps[k].capacity() - self.lamps[k].fuel);
-                n = used;
+                let fire = match Fuel::of(item) {
+                    Some(Fuel::Wood) => {
+                        // Сколько поленьев понадобится, заранее не угадать: подбрасывают по одному.
+                        let (used, fire) = self.kindle(i, n, self.lamps[k].capacity() - self.lamps[k].fuel);
+                        n = used;
+                        fire
+                    }
+                    Some(fuel) => {
+                        self.witness(i, Truth::Burns(fuel));
+                        fuel.fire() * n as f32
+                    }
+                    None => return Failed,
+                };
                 let lamp = &mut self.lamps[k];
                 lamp.fuel = (lamp.fuel + fire).min(lamp.capacity());
             }
@@ -832,16 +848,22 @@ impl World {
         Done
     }
 
-    fn harvest(&mut self, i: usize, hex: Hex, item: Item, amount: u32) -> Progress {
+    pub(crate) fn extract(&mut self, i: usize, hex: Hex, thing: Thing) {
+        self.witness(i, Truth::Yields(thing));
+        let Some((item, amount)) = thing.gives() else {
+            // Тоже ответ, хоть и с пустыми руками.
+            self.settlers[i].speech = Some(("Нет, не даётся", self.tick + 30));
+            return;
+        };
+        let Some(tile) = self.tiles.get_mut(&hex) else { return };
+        (tile.terrain, tile.growth) = (Terrain::Grass, 0);
+        let breed = tile.breed;
         let s = &mut self.settlers[i];
-        s.carry = Some((item, s.carried(item) + amount.min(s.room(item))));
-        if let Some(tile) = self.tiles.get_mut(&hex) {
-            tile.growth = 0;
-            if tile.terrain == Terrain::Tree {
-                tile.terrain = Terrain::Grass;
-            }
+        let n = amount.min(s.room(item));
+        if item == Item::Wood {
+            s.logs[breed.index()] += n;
         }
-        Done
+        s.carry = (n > 0).then(|| (item, s.carried(item) + n)).or(s.carry);
     }
 
     /// Берут столько, сколько помещается в руках; остальное ждёт на ветке.
@@ -888,7 +910,7 @@ impl World {
             return Going;
         }
         let s = &self.settlers[i];
-        let bold = s.torch > 0 || !self.is_safe(pos) || matches!(s.goal, Goal::Flee | Goal::Stray(_));
+        let bold = s.torch > 0 || s.heedless() || !self.is_safe(pos) || matches!(s.goal, Goal::Flee | Goal::Stray(_));
         let mut path = std::mem::take(&mut self.settlers[i].path);
         // Во тьме карта меняется на ходу, поэтому там путь ищется каждый шаг.
         if path.is_empty() || bold {
