@@ -91,6 +91,58 @@ pub fn bowl(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
     fruit(pen, at + vec2(0.0, 0.52) * r, r * 0.34, kind, look);
 }
 
+pub const CLAY: Color = Color::new(0.63, 0.35, 0.24, 1.0);
+
+/// Горшок дном в `at`. Сырой тёмный и блестит, сухой бледный, обожжённый рыжий.
+pub fn crock(pen: &Pen, at: Vec2, r: f32, skin: Color, look: Look) {
+    let skin = look.paint(skin);
+    pen.oval(at + vec2(0.0, 0.62) * r, vec2(0.95, 0.66) * r, darker(skin, 0.8));
+    pen.oval(at + vec2(-0.12, 0.66) * r, vec2(0.72, 0.52) * r, skin);
+    pen.oval(at + vec2(0.0, 1.22) * r, vec2(0.74, 0.22) * r, darker(skin, 1.15));
+    pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.56, 0.14) * r, darker(skin, 0.35));
+}
+
+/// 0 — только вылеплен, 1 — сухой.
+pub fn raw_clay(dryness: f32) -> Color {
+    let mix = |wet: f32, dry: f32| wet + (dry - wet) * dryness;
+    Color::new(mix(0.40, 0.80), mix(0.23, 0.66), mix(0.17, 0.54), 1.0)
+}
+
+pub const FIRED: Color = Color::new(0.80, 0.42, 0.22, 1.0);
+
+/// Обожжённый горшок: чем он старше, тем больше копоти и трещин.
+pub fn old_crock(pen: &Pen, at: Vec2, r: f32, wear: f32, brew: Option<Kind>, look: Look) {
+    crock(pen, at, r, darker(FIRED, 1.0 - 0.35 * wear), look);
+    let cracks =
+        [(-0.45, 0.95, -0.25), (0.40, 1.0, 0.62), (0.05, 0.90, -0.08), (-0.70, 0.75, -0.62), (0.66, 0.8, 0.48)];
+    let dark = look.paint(Color::new(0.14, 0.08, 0.06, 1.0));
+    for &(x, top, to) in cracks.iter().take((wear * 6.0) as usize) {
+        let knee = at + vec2((x + to) / 2.0 + 0.10, top - 0.28) * r;
+        pen.limb(at + vec2(x, top) * r, knee, 0.07 * r, dark);
+        pen.limb(knee, at + vec2(to, top - 0.60) * r, 0.05 * r, dark);
+    }
+    if let Some(kind) = brew {
+        pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.56, 0.14) * r, look.paint(hue(kind.hue)));
+        fruit(pen, at + vec2(0.0, 1.46) * r, r * 0.26, kind, look);
+    }
+}
+
+pub fn shards(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let skin = look.paint(FIRED);
+    for (x, y, k, c) in [(-0.7, 0.1, 1.0, 0.8), (0.1, -0.15, 1.2, 1.0), (0.75, 0.2, 0.8, 0.9)] {
+        let c0 = at + vec2(x, y) * r;
+        let edge = [vec2(-0.45, -0.1), vec2(0.35, -0.25), vec2(0.5, 0.2), vec2(-0.1, 0.45)];
+        pen.shape(&edge.map(|p| c0 + p * r * k), darker(skin, c));
+    }
+}
+
+/// Ком сырой глины.
+pub fn lump(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let skin = look.paint(CLAY);
+    pen.oval(at, vec2(1.0, 0.72) * r, darker(skin, 0.75));
+    pen.oval(at + vec2(-0.1, 0.12) * r, vec2(0.8, 0.5) * r, skin);
+}
+
 /// У каждой породы свой тон: жар у них разный, а у полена кроны уже не видно.
 pub fn bark(breed: Breed) -> Color {
     let (r, g, b) = match (breed.bark, breed.crown) {
@@ -165,23 +217,26 @@ pub fn timber(pen: &Pen, (from, to): (Vec2, Vec2), r: f32, cut: Cut, bark: Color
         Cut::Plank => {
             let up = vec2(0.0, 0.22) * r;
             pen.shape(&[from - up, to - up, to + up, from + up], pith);
-            pen.limb(from - up, to - up, r * 0.10, darker(pith, 0.7));
+            // Кромка с корой: порода видна и по доске.
+            pen.limb(from - up, to - up, r * 0.12, skin);
         }
     }
 }
 
 /// Охапка у груди.
-pub fn bundle(pen: &Pen, cut: Cut, n: u32, breed: Breed, tied: bool, look: Look) {
-    let bark = bark(breed);
+pub fn bundle(pen: &Pen, cut: Cut, n: u32, s: &Settler, look: Look) {
+    let tied = s.has_rope && matches!(cut, Cut::Stick | Cut::Billet);
     if cut == Cut::Log {
-        timber(pen, (vec2(-0.34, 0.86), vec2(0.62, 0.92)), 0.24, cut, bark, look);
+        for breed in s.held_breeds(1) {
+            timber(pen, (vec2(-0.34, 0.86), vec2(0.62, 0.92)), 0.24, cut, bark(breed), look);
+        }
         return;
     }
     let rows = (n / 2).clamp(1, if tied { 7 } else { 5 });
-    for k in 0..rows {
+    for (k, breed) in s.held_breeds(rows).into_iter().enumerate() {
         let y = 0.62 + 0.075 * k as f32;
         let tilt = if k % 2 == 0 { 0.04 } else { -0.02 };
-        timber(pen, (vec2(-0.12, y), vec2(0.42, y + tilt)), 0.13, cut, bark, look);
+        timber(pen, (vec2(-0.12, y), vec2(0.42, y + tilt)), 0.13, cut, bark(breed), look);
     }
     if tied {
         let top = 0.62 + 0.075 * rows as f32;
@@ -305,6 +360,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Thing::Fiber => blades(pen, c, paint(0.62, 0.55, 0.25)),
                 Thing::Grass => blades(pen, c, paint(0.20, 0.48, 0.18)),
                 Thing::Rock => stone(pen, c, 0.075, look),
+                Thing::Clay => lump(pen, c, 0.07, look),
                 Thing::Water => pen.oval(c, vec2(0.07, 0.04), paint(0.20, 0.40, 0.75)),
             }
             match tool {
@@ -320,6 +376,11 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 (Tool::Axe, Thing::Log) => piece(right, Cut::Billet),
                 (Tool::Axe, Thing::Billet) => piece(right, Cut::Plank),
                 (Tool::Flake, Thing::Trunk) => piece(right, Cut::Bark),
+                // Вмятина от пальцев.
+                (_, Thing::Clay) => {
+                    lump(pen, at + vec2(right, 0.0), 0.07, look);
+                    pen.dot(at + vec2(right, 0.015), 0.022, look.paint(darker(CLAY, 0.45)));
+                }
                 (_, Thing::Fiber) => rope(pen, at + vec2(right, 0.0), 0.055, look),
                 (Tool::Stone, Thing::Rock) => flake(pen, at + vec2(right, 0.0), vec2(0.3, 0.95), 0.06, look),
                 (_, Thing::Grass) => blades(pen, at + vec2(right, 0.0), paint(0.62, 0.55, 0.25)),
@@ -332,6 +393,14 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
             rope(pen, at + vec2(0.02, 0.0), 0.04, look);
             axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, look);
+        }
+        Note::Truth(Truth::WetCracks | Truth::DryHardens) => {
+            let wet = matches!(note, Note::Truth(Truth::WetCracks));
+            let skin = raw_clay(if wet { 0.0 } else { 1.0 });
+            crock(pen, at + vec2(left, -0.06), 0.07, skin, look);
+            blaze(pen, at, look);
+            let end = at + vec2(right, 0.0);
+            if wet { shards(pen, end, 0.06, look) } else { crock(pen, end - vec2(0.0, 0.06), 0.07, FIRED, look) }
         }
         Note::Truth(Truth::Burns(fuel)) => {
             if *fuel == Fuel::Wood {

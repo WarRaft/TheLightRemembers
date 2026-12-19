@@ -24,7 +24,7 @@ const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
 const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
 /// Строки вкладки «Мир»: знаний много, а влезть должны все.
-const TRUTH_ROW: f32 = 17.0;
+const TRUTH_ROW: f32 = 16.0;
 const VAIN_ROW: f32 = 16.0;
 const WOOD_ROW: f32 = 20.0;
 /// Ширина кнопок скорости вместе с зазором.
@@ -153,8 +153,12 @@ impl Hud {
         let dots = [
             (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
             (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
+            (Item::Clay, "Глина", produce::CLAY),
         ];
-        let labels = dots.map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color));
+        // Глину показывают, только пока она лежит у костра.
+        let dots = dots.into_iter().filter(|d| d.0 != Item::Clay || world.stock(d.0) > 0);
+        let labels: Vec<(String, Color)> =
+            dots.map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color)).collect();
         let total: f32 = labels.iter().map(|l| self.width(&l.0, 16.0) + 30.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
         let count =
@@ -188,8 +192,23 @@ impl Hud {
         let mut x = MARGIN + 176.0;
         for (cut, n) in timber {
             let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
-            let bark = produce::bark(world.stocked_breed(cut));
-            produce::timber(&pen, (vec2(-11.0, -3.0), vec2(9.0, 3.0)), 12.0, cut, bark, BRIGHT);
+            // В кучке видны все породы, какие в ней есть.
+            let breeds = world.stocked_breeds(cut, 3);
+            let mid = (breeds.len().max(1) - 1) as f32 / 2.0;
+            for (k, breed) in breeds.into_iter().enumerate() {
+                let up = vec2(0.0, (k as f32 - mid) * 6.0);
+                produce::timber(
+                    &pen,
+                    (vec2(-11.0, -2.0) + up, vec2(9.0, 2.0) + up),
+                    9.0,
+                    cut,
+                    produce::bark(breed),
+                    BRIGHT,
+                );
+            }
+            if n == 0 {
+                produce::timber(&pen, (vec2(-11.0, -3.0), vec2(9.0, 3.0)), 12.0, cut, DIM, BRIGHT);
+            }
             let n = n.to_string();
             self.text(&n, x + 23.0, y, 16.0, PALE);
             x += self.width(&n, 16.0) + 42.0;

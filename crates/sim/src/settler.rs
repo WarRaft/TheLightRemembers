@@ -16,13 +16,14 @@ pub enum Item {
     Wood(Cut),
     Fiber,
     Pelt,
+    Clay,
     Fruit(Fruit),
     /// Порция похлёбки из плодов этого вида.
     Stew(Kind),
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 2;
+    const PLAIN: usize = Cut::ALL.len() + 3;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
@@ -30,6 +31,7 @@ impl Item {
             Item::Wood(cut) => cut as usize,
             Item::Fiber => Cut::ALL.len(),
             Item::Pelt => Cut::ALL.len() + 1,
+            Item::Clay => Cut::ALL.len() + 2,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -59,6 +61,7 @@ impl Item {
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) => hands,
+            Item::Clay => 1 + 2 * hands,
         }
     }
 
@@ -67,6 +70,7 @@ impl Item {
             Item::Wood(cut) => cut.label().into(),
             Item::Fiber => "трава".into(),
             Item::Pelt => "тёмный мех".into(),
+            Item::Clay => "глина".into(),
             Item::Fruit(f) => {
                 let size = match f.size {
                     Size::Small => "мелкий ",
@@ -229,6 +233,10 @@ pub enum Goal {
     Fell(Hex),
     /// Скрутить себе верёвку.
     Twist,
+    /// Слепить горшок.
+    Mould,
+    /// Поставить горшок в огонь.
+    Harden,
     /// Связать палку, скол и верёвку и посмотреть, что выйдет.
     Bind,
     /// Бросить в огонь и посмотреть, что будет.
@@ -332,6 +340,7 @@ impl Goal {
                 | Goal::Fell(_)
                 | Goal::Twist
                 | Goal::Bind
+                | Goal::Mould
                 | Goal::Watch(_)
         )
     }
@@ -356,6 +365,9 @@ impl Goal {
             Goal::Fell(_) => "повалить ствол",
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
+            Goal::Mould => "слепить горшок",
+            Goal::Harden => "обжечь горшок",
+            Goal::Gather(Item::Clay, _) => "набрать глины",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "собрать плоды",
@@ -370,6 +382,7 @@ impl Goal {
             Goal::Probe(_, Thing::Grass, _) => "потрогать траву",
             Goal::Probe(_, Thing::Rock, _) => "потрогать скалу",
             Goal::Probe(_, Thing::Water, _) => "потрогать воду",
+            Goal::Probe(_, Thing::Clay, _) => "помять глину",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Escort(_) => "посветить",

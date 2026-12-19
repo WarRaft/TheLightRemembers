@@ -260,6 +260,7 @@ impl World {
             self.weigh_memory(i, &mut options);
             self.weigh_records(i, &mut options);
             self.weigh_crafts(i, &mut options);
+            self.weigh_clay(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
@@ -351,6 +352,9 @@ impl World {
         };
         if s.holds(Truth::Yields(Tool::Hand, Thing::Grass)) {
             push(Item::Fiber, around[Thing::Grass as usize], false);
+        }
+        if s.holds(Truth::Yields(Tool::Hand, Thing::Clay)) {
+            push(Item::Clay, around[Thing::Clay as usize], false);
         }
         if need(Item::Pelt) > 0.0 {
             let dist = self.reachable(s.pos, s.torch > 0 || s.heedless());
@@ -727,6 +731,9 @@ impl World {
 
     fn weigh_cooking(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
+        if self.crock().is_none() {
+            return;
+        }
         let busy = self.settlers.iter().any(|o| o.id != s.id && o.goal == Goal::Cook);
         let filled = self.pot.is_some() || self.pot_choice(s).is_some();
         let cooking = s.goal == Goal::Cook;
@@ -914,6 +921,7 @@ impl World {
         let ropeless = self.settlers.iter().any(twister);
         match item {
             Item::Fiber if bare(item) || lacks(Piece::Bed) || ropeless => 0.4 * lack(self.stock(item), 6.0),
+            Item::Clay => self.clay_need(),
             Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
             _ => 0.0,
         }

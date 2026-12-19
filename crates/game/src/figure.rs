@@ -2,7 +2,7 @@
 
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Cut, Item, Outburst, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -330,6 +330,12 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let (sin, cos) = (t * 4.0).sin_cos();
             (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
         }
+        // Мнут с двух сторон.
+        Some(Action::Mould) if working => {
+            let press = (t * 5.0).sin() * 0.04;
+            (vec2(0.10 + press, 0.64), vec2(0.36 - press, 0.66))
+        }
+        Some(Action::Harden) if working => (vec2(0.20, 0.60), vec2(0.42, 0.58 + 0.03 * (t * 3.0).sin())),
         Some(Action::Craft(..)) if working => (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin())),
         Some(Action::Stuff(_)) if working => {
             let push = (t * 6.0).sin() * 0.08;
@@ -416,10 +422,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
 fn held_behind(pen: &Pen, s: &Settler, look: Look) {
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     match s.carry {
-        Some((Item::Wood(cut), n)) => {
-            let tied = s.has_rope && matches!(cut, Cut::Stick | Cut::Billet);
-            produce::bundle(pen, cut, n, s.held_breed(), tied, look)
-        }
+        Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, s, look),
         Some((Item::Fruit(f), n)) => produce::armful(pen, f, n, look),
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Fiber, _)) => {
@@ -428,6 +431,7 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
                 pen.limb(vec2(0.18, 0.58), vec2(x - 0.04, 0.98), 0.03, paint(0.50, 0.66, 0.28));
             }
         }
+        Some((Item::Clay, _)) => produce::lump(pen, vec2(0.18, 0.74), 0.17, look),
         Some((Item::Pelt, _)) => {
             pen.oval(vec2(0.18, 0.70), vec2(0.20, 0.11), paint(0.24, 0.20, 0.34));
             pen.oval(vec2(0.16, 0.74), vec2(0.15, 0.06), paint(0.34, 0.29, 0.46));
@@ -468,6 +472,8 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
         }
         Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, look),
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
+        // Горшок в огне двигают палкой.
+        Some(Action::Harden) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..)) => {
             // Камнем, как молотком.

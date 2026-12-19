@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
+use crate::clay::{Earth, Ware};
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
 use crate::settler::{Garment, NAMES, Trait};
@@ -17,7 +18,7 @@ pub const MEMORY_TICKS: u64 = 20 * TICKS_PER_SECOND as u64;
 pub const TORCH_RADIUS: u32 = 4;
 pub const GROWTH_MAX: u8 = 100;
 pub const LAMP_COST: u32 = 5;
-/// Сколько порций похлёбки выходит из котла.
+/// Сколько порций похлёбки выходит из горшка.
 pub(crate) const STEW_PER_POT: u32 = 3;
 /// С огня слабее этого факел не зажигают.
 pub(crate) const TORCH_MIN_FUEL: f32 = 3.0;
@@ -123,6 +124,10 @@ pub struct Stats {
     pub carved: u32,
     pub perused: u32,
     pub together: u32,
+    /// Горшки готовые и треснувшие в огне, и сколько раз варили.
+    pub pots: u32,
+    pub cracked: u32,
+    pub stews: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
     pub burnt: u32,
     pub deaths: u32,
@@ -143,7 +148,10 @@ pub struct World {
     pub(crate) settlers: Vec<Settler>,
     /// Запас у костра, по `Item as usize`.
     stock: [u32; Item::COUNT],
-    /// Что засыпано в котёл над костром.
+    /// Законы глины и всё, что из неё вылепили.
+    pub(crate) earth: Earth,
+    pub(crate) ware: Ware,
+    /// Что засыпано в горшок.
     pub(crate) pot: Option<Kind>,
     /// Законы о плодах, по `Kind::index`.
     pub(crate) laws: [Law; Kind::COUNT],
@@ -171,10 +179,11 @@ pub struct World {
 
 impl World {
     pub fn new(seed: u64) -> Self {
-        // Костёр не должен оказаться запертым в скалах или озером.
+        // Костёр не должен оказаться запертым в скалах или озером. И разводят его там,
+        // где у воды есть глина: без горшка одними сырыми плодами не прокормиться.
         let mut world = (0..)
             .map(|attempt| Self::uninhabited(seed.wrapping_add(attempt)))
-            .find(World::has_way_out)
+            .find(World::habitable)
             .expect("бесконечный перебор");
         for i in 0..START_PEOPLE {
             world.spawn(Hex::ORIGIN.neighbors()[i]);
@@ -208,6 +217,8 @@ impl World {
             sites: Vec::new(),
             settlers: Vec::new(),
             stock: [0; Item::COUNT],
+            earth: Earth::new(seed),
+            ware: Ware::default(),
             pot: None,
             laws: Law::all(seed),
             heats: Heat::all(seed),
@@ -243,8 +254,10 @@ impl World {
         world
     }
 
-    fn has_way_out(&self) -> bool {
-        self.reachable(Hex::new(1, 0), false).keys().any(|h| h.distance(Hex::ORIGIN) >= 8)
+    fn habitable(&self) -> bool {
+        let near = self.reachable(Hex::new(1, 0), false);
+        let clay = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Clay);
+        near.keys().any(|h| h.distance(Hex::ORIGIN) >= 8) && near.keys().any(clay)
     }
 
     fn spawn(&mut self, pos: Hex) {
@@ -267,6 +280,7 @@ impl World {
     /// Для проверок, где важно не само открытие, а жизнь после него.
     #[cfg(test)]
     pub(crate) fn enlighten(&mut self) {
+        self.give_crock();
         for s in &mut self.settlers {
             for truth in Truth::VITAL {
                 s.realize(truth, Source::Seen);
@@ -283,6 +297,7 @@ impl World {
         self.tick += 1;
         self.breathe();
         self.burn();
+        self.dry();
         self.besiege();
         for i in 0..self.settlers.len() {
             self.live(i);
@@ -633,7 +648,7 @@ impl World {
         &self.stats
     }
 
-    /// Что варится над костром.
+    /// Что варится в горшке.
     pub fn pot(&self) -> Option<Kind> {
         self.pot
     }
@@ -647,6 +662,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::act::ROPE_FIBER;
+    use crate::clay::POT_CLAY;
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
@@ -871,6 +887,34 @@ mod tests {
     }
 
     #[test]
+    fn a_pot_is_moulded_dried_and_fired() {
+        let mut world = wise(1);
+        (world.ware, world.settlers[0].carry) = (Ware::default(), None);
+        assert!(world.plan(&world.settlers[0], Goal::Cook).is_none(), "без горшка не варят");
+        // Сырой горшок огонь разрывает.
+        world.settlers[0].carry = Some((Item::Clay, POT_CLAY));
+        assert!(world.mould(0) && world.settlers[0].carry.is_none());
+        assert!(world.fire_clay(0) && world.crock().is_none() && world.shards());
+        assert!(!world.fire_clay(0), "обжигать больше нечего");
+        // Сухой становится горшком.
+        world.settlers[0].carry = Some((Item::Clay, POT_CLAY));
+        world.mould(0);
+        while world.drying().unwrap() < 1.0 {
+            world.dry();
+        }
+        assert!(world.fire_clay(0) && world.crock() == Some(0.0));
+        assert!(world.plan(&world.settlers[0], Goal::Cook).is_some());
+        // Он стареет на глазах и однажды раскалывается.
+        let mut wear = 0.0;
+        while let Some(now) = world.crock() {
+            assert!(now >= wear);
+            wear = now;
+            world.wear_crock();
+        }
+        assert!(wear > 0.8 && world.shards());
+    }
+
+    #[test]
     fn cooking_unfolds_into_verbs() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
@@ -879,7 +923,7 @@ mod tests {
             [
                 "идти костёр",
                 "взять мелкий красный и круглый плод ×4",
-                "положить мелкий красный и круглый плод в котёл",
+                "положить мелкий красный и круглый плод в горшок",
                 "взять палки ×1",
                 "положить палки в костёр",
                 "варить похлёбку",

@@ -3,6 +3,7 @@
 
 mod act;
 pub mod body;
+mod clay;
 pub mod fruit;
 pub mod hex;
 pub mod house;

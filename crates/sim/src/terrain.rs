@@ -6,6 +6,8 @@ use crate::{Hex, noise};
 pub enum Terrain {
     Grass,
     Dirt,
+    /// Глина: полоса вдоль воды.
+    Clay,
     Tree,
     /// Куст: плоды на нём спелые, когда `growth` полон.
     Bush,
@@ -42,6 +44,8 @@ pub fn generate(seed: u64, hex: Hex, drift: f32) -> Terrain {
         Terrain::Rock
     } else if height < 0.30 {
         Terrain::Water
+    } else if height < 0.315 {
+        Terrain::Clay
     } else if roll < (moisture - 0.35) * 1.2 {
         Terrain::Tree
     } else if moisture < 0.38 {

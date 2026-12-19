@@ -8,8 +8,7 @@ use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Tablet, Terrain, Tile, World, noise, record,
-    world,
+    Action, Fallen, Furniture, Hex, HexMap, Piece, Settler, Shade, Tablet, Terrain, Tile, World, noise, record, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -351,7 +350,7 @@ impl View {
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
         for (hex, tile) in world.tiles() {
-            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass)
+            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass | Terrain::Clay)
                 || tile.pelts > 0
                 || tile.logs > 0
             {
@@ -389,7 +388,8 @@ impl View {
                 Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
-                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.pot());
+                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity());
+                    self.draw_crockery(world, p, camera.zoom);
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
@@ -462,6 +462,14 @@ impl View {
                 draw_circle(p.x - z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.34));
                 draw_circle(p.x + z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.32));
                 draw_circle(p.x + sway * 0.7, p.y - z * 0.30, z * 0.31, leaf(0.42));
+            }
+            // Мокрые комья и лужицы: с голой землёй не спутать.
+            Terrain::Clay => {
+                let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+                pen.oval(vec2(0.22, 0.18), vec2(0.24, 0.09), look.paint(Color::new(0.30, 0.34, 0.44, 1.0)));
+                for (k, (x, y)) in [(-0.34, 0.12), (0.10, -0.28), (-0.12, 0.34)].into_iter().enumerate() {
+                    produce::lump(&pen, vec2(x, y), 0.13 + 0.05 * roll(5 + k as u64), look);
+                }
             }
             Terrain::Rock => {
                 let top: Vec<Vec2> = (0..7)
@@ -552,7 +560,7 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, level: f32, pot: Option<Kind>) {
+    fn draw_fire(&self, p: Vec2, z: f32, level: f32) {
         for k in 0..8 {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
             let stone = p + vec2(a.cos() * 0.58, a.sin() * 0.42) * z;
@@ -564,15 +572,21 @@ impl View {
         if level > 0.0 {
             self.flame(p, z * (0.45 + 0.6 * level.min(1.0)), 0.0);
         }
-        if let Some(kind) = pot {
-            let iron = Color::new(0.16, 0.14, 0.15, 1.0);
-            let y = p.y - z * 0.62;
-            for side in [-1.0, 1.0] {
-                draw_line(p.x + side * z * 0.62, p.y, p.x, y - z * 0.5, z * 0.07, iron);
-            }
-            draw_line(p.x, y - z * 0.5, p.x, y, z * 0.04, iron);
-            draw_ellipse(p.x, y + z * 0.06, z * 0.28, z * 0.22, 0.0, iron);
-            draw_ellipse(p.x, y - z * 0.06, z * 0.24, z * 0.08, 0.0, produce::hue(kind.hue));
+    }
+
+    /// Глина у костра: справа сохнет вылепленное, слева на камнях стоит готовый горшок.
+    fn draw_crockery(&self, world: &World, p: Vec2, z: f32) {
+        let look = self.look(Hex::ORIGIN);
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        if let Some(dryness) = world.drying() {
+            let at = if world.baking() { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
+            produce::crock(&pen, at, 0.24, produce::raw_clay(dryness), look);
+        }
+        if world.shards() {
+            produce::shards(&pen, vec2(0.42, -0.50), 0.13, look);
+        }
+        if let Some(wear) = world.crock() {
+            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, wear, world.pot(), look);
         }
     }
 
@@ -954,6 +968,7 @@ fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
         }
         Terrain::Bush => Color::new(0.30, 0.44, 0.22, 1.0),
         Terrain::Dirt => Color::new(0.46, 0.36, 0.26, 1.0),
+        Terrain::Clay => Color::new(0.56, 0.31, 0.22, 1.0),
         Terrain::Rock => Color::new(0.34, 0.33, 0.37, 1.0),
         Terrain::Water => {
             let (x, y) = hex.to_plane();

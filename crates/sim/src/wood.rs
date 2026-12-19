@@ -148,9 +148,9 @@ pub struct Ember {
 }
 
 impl Settler {
-    /// Какой породы дерево в руках. Горят они по-разному, поэтому и видно их должно быть.
-    pub fn held_breed(&self) -> Breed {
-        most(&self.logs)
+    /// Каких пород дерево в руках. Горят они по-разному, поэтому и видно их должно быть.
+    pub fn held_breeds(&self, rows: u32) -> Vec<Breed> {
+        spread(&self.logs, rows)
     }
 
     pub fn ember(&self, breed: Breed) -> Option<&Ember> {
@@ -175,15 +175,24 @@ impl Settler {
     }
 }
 
-/// Порода, которой в куче больше всего.
-fn most(pile: &Logs) -> Breed {
-    Breed::all().into_iter().max_by_key(|b| pile[b.index()]).unwrap_or(Breed::all()[0])
+/// Породы кучи, разложенные на `rows` штук: каких больше, те и видны чаще.
+fn spread(pile: &Logs, rows: u32) -> Vec<Breed> {
+    let total: u32 = pile.iter().sum();
+    let nth = |n: u32| {
+        let mut seen = 0;
+        Breed::all().into_iter().find(|b| {
+            seen += pile[b.index()];
+            seen > n
+        })
+    };
+    let rows = rows.min(total);
+    (0..rows).filter_map(|k| nth((2 * k + 1) * total / (2 * rows))).collect()
 }
 
 impl World {
-    /// Порода, которой в запасе больше всего.
-    pub fn stocked_breed(&self, cut: Cut) -> Breed {
-        most(&self.woodpile[cut as usize])
+    /// Какие породы лежат в запасе.
+    pub fn stocked_breeds(&self, cut: Cut, rows: u32) -> Vec<Breed> {
+        spread(&self.woodpile[cut as usize], rows)
     }
 
     /// Сколько дерева в запасе, если мерить огнём. Доски жечь жалко.

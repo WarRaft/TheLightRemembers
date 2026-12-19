@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 
 use crate::act::ROPE_FIBER;
+use crate::clay::POT_CLAY;
 use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
 use crate::lore::{Thing, Tool, Truth};
@@ -53,6 +54,10 @@ pub enum Action {
     Twist,
     /// Привязать скол к палке.
     Bind,
+    /// Лепить горшок.
+    Mould,
+    /// Держать горшок в огне.
+    Harden,
     PickUp(Hex),
     Eat(Item),
     Sleep,
@@ -132,7 +137,7 @@ struct Sketch {
     torch: bool,
     fresh_torch: bool,
     pot: bool,
-    /// Чем наполнить котёл, если он пуст.
+    /// Чем наполнить горшок, если он пуст.
     recipe: Option<(Item, u32)>,
     stoked: bool,
     sewn: Option<Wear>,
@@ -209,6 +214,7 @@ impl Sketch {
                 self.spend(ROPE_FIBER);
                 self.rope = true;
             }
+            Action::Mould => self.spend(POT_CLAY),
             Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
             Action::LightTorch => (self.torch, self.fresh_torch) = (true, true),
@@ -264,6 +270,8 @@ impl Action {
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Mould => vec![Fact::Holding(Item::Clay, POT_CLAY), BY_FIRE],
+            Action::Harden => vec![Fact::HandsFree, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
@@ -308,6 +316,8 @@ impl Action {
             | Action::Hew(_)
             | Action::Twist
             | Action::Bind
+            | Action::Mould
+            | Action::Harden
             | Action::Pick(..)
             | Action::PickUp(_)
             | Action::Cook
@@ -353,6 +363,8 @@ impl Action {
             Action::Arm => "заткнуть",
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
+            Action::Mould => "лепить",
+            Action::Harden => "обжигать",
             Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
             Action::Eat(_) => "есть",
@@ -405,7 +417,7 @@ impl Action {
             Action::Put(item, _, into) => {
                 let place = match into {
                     Into::Stock => "запас",
-                    Into::Pot => "котёл",
+                    Into::Pot => "горшок",
                     Into::Lamp(Hex::ORIGIN) => "костёр",
                     Into::Lamp(_) => "фонарь",
                 };
@@ -416,6 +428,7 @@ impl Action {
             Action::Hew(_) => "доски топором".into(),
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
+            Action::Mould | Action::Harden => "горшок".into(),
             Action::Arm => "палку за пояс".into(),
             // Пока не выкопан, это просто цветок.
             Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
@@ -519,6 +532,8 @@ impl World {
                 let bed = self.bed_for(s).map(|bed| Fact::Near(bed, 0));
                 bed.into_iter().chain([Fact::Done(Action::Sleep)]).collect()
             }
+            // Без горшка не варят.
+            Goal::Cook if self.crock().is_none() => return None,
             Goal::Cook => vec![Fact::Done(Action::Cook)],
             Goal::Return => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 1), Fact::TorchOut],
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
@@ -533,11 +548,14 @@ impl World {
                     Action::Extract(if sharp { Tool::Flake } else { Tool::Hand }, Thing::Grass, hex)
                 }
                 Item::Pelt => Action::PickUp(hex),
+                Item::Clay => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Stew(_) => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
+            Goal::Mould => vec![Fact::Done(Action::Mould)],
+            Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
             Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(Hex::ORIGIN)))],

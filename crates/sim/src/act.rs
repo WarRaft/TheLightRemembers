@@ -1,5 +1,6 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
+use crate::clay::POT_CLAY;
 use crate::fruit::{Place, Size};
 use crate::house::{BED_FIBER, Furniture};
 use crate::lore::{Fuel, Thing, Tool, Truth};
@@ -22,6 +23,8 @@ const WATCH_FIRE_TICKS: u32 = 30;
 const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
+const MOULD_TICKS: u32 = 120;
+const HARDEN_TICKS: u32 = 120;
 /// Столько волокна уходит на верёвку.
 pub(crate) const ROPE_FIBER: u32 = 3;
 /// Нет палки — факелом служит головня, и костру это дороже.
@@ -215,6 +218,24 @@ impl World {
                 }
                 if self.twist(i) { Done } else { Failed }
             }
+            Action::Mould => {
+                if self.settlers[i].carried(Item::Clay) < POT_CLAY || self.drying().is_some() {
+                    return Failed;
+                }
+                if !labour(work, MOULD_TICKS) {
+                    return Going;
+                }
+                if self.mould(i) { Done } else { Failed }
+            }
+            Action::Harden => {
+                if self.drying().is_none() || self.lamps[0].fuel <= 0.0 {
+                    return Failed;
+                }
+                if !labour(work, HARDEN_TICKS) {
+                    return Going;
+                }
+                if self.fire_clay(i) { Done } else { Failed }
+            }
             Action::Bind => {
                 let s = &self.settlers[i];
                 if !(s.has_stick && s.has_flake && s.has_rope) {
@@ -280,7 +301,7 @@ impl World {
                 Done
             }
             Action::Cook => {
-                let Some(kind) = self.pot.filter(|_| self.lamps[0].fuel > 0.0) else {
+                let Some(kind) = self.pot.filter(|_| self.lamps[0].fuel > 0.0 && self.crock().is_some()) else {
                     return Failed;
                 };
                 if !labour(work, COOK_TICKS) {
@@ -288,6 +309,8 @@ impl World {
                 }
                 self.pot = None;
                 *self.stock_mut(Item::Stew(kind)) += STEW_PER_POT;
+                self.stats.stews += 1;
+                self.wear_crock();
                 if !self.is_high() && self.tick > self.table_until + TABLE_PAUSE {
                     self.table_until = self.tick + TABLE_TICKS;
                     self.settlers[i].speech = Some(("К столу!", self.tick + 40));
@@ -905,6 +928,7 @@ impl World {
                 let useful = match item {
                     Item::Wood(Cut::Log) => true,
                     Item::Wood(_) | Item::Pelt => n >= 4,
+                    Item::Clay => n >= POT_CLAY,
                     Item::Fruit(f) => !trash && (n >= 4 || f.size == Size::Big),
                     _ => false,
                 };
@@ -912,6 +936,7 @@ impl World {
                     self.deed(i, Deed::Haul, None);
                 }
             }
+            Into::Pot if self.crock().is_none() => return Failed,
             Into::Pot => match (self.pot, item) {
                 (None, Item::Fruit(f)) => self.pot = Some(f.kind),
                 _ => return Failed,
@@ -968,6 +993,8 @@ impl World {
                     }
                     Thing::Log if n > 0 => tile.logs -= 1,
                     Thing::Trunk => tile.bare = true,
+                    // Глины у воды сколько угодно.
+                    Thing::Clay => {}
                     _ => tile.growth = 0,
                 }
                 if matches!(item, Item::Wood(_)) {
