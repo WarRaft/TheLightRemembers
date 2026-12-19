@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
-use tlr_sim::{Belief, Food, Guess, Hex, Item, Piece, Regard, Settler, Slots, Wear, World, world};
+use tlr_sim::{Belief, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World, world};
 
 use crate::figure;
 use crate::pen::Pen;
@@ -142,7 +142,6 @@ impl Hud {
         let fire = &world.lamps()[0];
         let level = fire.fuel / fire.capacity();
         let dots = [
-            (Item::Wood, "Дрова", Color::new(0.62, 0.42, 0.24, 1.0)),
             (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
             (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
         ];
@@ -157,7 +156,11 @@ impl Hud {
         larder.truncate(LARDER);
         let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
         let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
-        let width = 172.0 + total + foods + if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
+        // Дерево тоже видно без слов: палки, поленья, брёвна, доски.
+        let timber: Vec<(Cut, u32)> = Cut::ALL.map(|c| (c, world.stock(Item::Wood(c)))).to_vec();
+        let timber: Vec<_> = timber.into_iter().filter(|t| t.1 > 0 || t.0 == Cut::Stick).collect();
+        let woods: f32 = timber.iter().map(|t| self.width(&t.1.to_string(), 16.0) + 42.0).sum();
+        let width = 172.0 + woods + total + foods + if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
         self.card(Rect::new(MARGIN, MARGIN, width, 40.0), FLAME.with_alpha(0.25));
         let y = MARGIN + 26.0;
         self.text("Костёр", MARGIN + 16.0, y, 16.0, FLAME);
@@ -165,6 +168,14 @@ impl Hud {
         rounded(bar, 4.5, WHITE.with_alpha(0.10));
         rounded(Rect::new(bar.x, bar.y, (bar.w * level).max(9.0), bar.h), 4.5, grade(level));
         let mut x = MARGIN + 176.0;
+        for (cut, n) in timber {
+            let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            let bark = Color::new(0.62, 0.42, 0.24, 1.0);
+            produce::timber(&pen, (vec2(-11.0, -3.0), vec2(9.0, 3.0)), 12.0, cut, bark, BRIGHT);
+            let n = n.to_string();
+            self.text(&n, x + 23.0, y, 16.0, PALE);
+            x += self.width(&n, 16.0) + 42.0;
+        }
         for (label, color) in &labels {
             draw_circle(x, y - 5.0, 5.0, *color);
             self.text(label, x + 11.0, y, 16.0, PALE);
@@ -354,7 +365,12 @@ impl Hud {
                 324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 408.0,
-            Tab::World => 142.0 + part(s.truths.len(), 20.0) + part(s.embers.len(), 22.0),
+            Tab::World => {
+                142.0
+                    + part(s.truths.iter().filter(|t| !t.0.futile()).count(), 20.0)
+                    + part(vain(s).len(), 18.0)
+                    + part(s.embers.len(), 22.0)
+            }
             Tab::Food => {
                 let (guesses, known) = (guesses(world, s).len(), s.lore.len().min(LORE_LINES));
                 let empty = if guesses + known == 0 { 33.0 } else { 0.0 };
@@ -517,17 +533,27 @@ impl Hud {
         if !s.truths.is_empty() {
             self.text("Знает о мире", x, y, 14.0, DIM);
             y += 22.0;
-            for (truth, from) in &s.truths {
+            for (truth, from) in s.truths.iter().filter(|t| !t.0.futile()) {
                 let (what, how) = truth.label();
                 let line = format!("{what} = {how}");
                 self.text(&line, x, y, 14.0, PALE);
                 let from = match from {
                     Source::Before => "с самого начала".into(),
-                    Source::Seen => "на своём опыте".into(),
+                    Source::Seen => "свой опыт".into(),
                     Source::Told(id) => source(world, Some(*id)),
                 };
                 self.text(&from, x + self.width(&line, 14.0) + 10.0, y, 12.0, DIM);
                 y += 20.0;
+            }
+            y += 11.0;
+        }
+        let vain = vain(s);
+        if !vain.is_empty() {
+            self.text("Пробовать незачем", x, y, 14.0, DIM);
+            y += 22.0;
+            for line in vain {
+                self.text(&line, x, y, 13.0, DIM);
+                y += 18.0;
             }
             y += 11.0;
         }
@@ -631,7 +657,13 @@ impl Hud {
             Some((item, n)) => format!("В руках: {} ×{n}", item.label()),
             None => "Руки свободны".into(),
         };
-        self.text(&carry, x, y + 52.0, 15.0, PALE);
+        let belt = match (s.has_stick, s.has_stone) {
+            (true, true) => "; за поясом палка и камень",
+            (true, false) => "; за поясом палка",
+            (false, true) => "; за поясом камень",
+            _ => "",
+        };
+        self.text(&format!("{carry}{belt}"), x, y + 52.0, 15.0, PALE);
         let bed = match world.owned(s.id, Piece::Bed) {
             Some(bed) if bed.done => "Постель: своя",
             Some(_) => "Постель: нужна трава на набивку",
@@ -659,6 +691,25 @@ fn food_icon(food: Food, at: Vec2, size: f32) {
     } else {
         produce::fruit(&pen, Vec2::ZERO, size * 0.72, food.kind, BRIGHT);
     }
+}
+
+/// Что не получилось: коротко, по инструментам.
+fn vain(s: &Settler) -> Vec<String> {
+    let tried = |tool: Tool| {
+        let things = s.truths.iter().filter_map(move |t| match t.0 {
+            Truth::Yields(by, thing) if by == tool && t.0.futile() => Some(thing.struck()),
+            _ => None,
+        });
+        let things: Vec<&str> = things.collect();
+        (!things.is_empty()).then(|| format!("{} {}", tool.label(), things.join(", ").replace(", по ", ", ")))
+    };
+    let mut lines: Vec<String> = Tool::ALL.into_iter().filter_map(tried).collect();
+    let burnt = s.truths.iter().filter(|t| matches!(t.0, Truth::Burns(_)) && t.0.futile());
+    let burnt: Vec<String> = burnt.map(|t| t.0.label().0).collect();
+    if !burnt.is_empty() {
+        lines.push(format!("в огонь: {}", burnt.join(", ")));
+    }
+    lines
 }
 
 /// Откуда человек это знает.

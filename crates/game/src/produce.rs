@@ -4,7 +4,7 @@
 use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Shape, Size};
 use tlr_sim::wood::Bark;
-use tlr_sim::{Breed, Fruit, Kind};
+use tlr_sim::{Breed, Cut, Fruit, Kind, Tool};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -126,4 +126,66 @@ pub fn armful(pen: &Pen, f: Fruit, n: u32, look: Look) {
     for &(x, y) in spots.iter().take(n as usize) {
         fruit(pen, vec2(x, y), r, f.kind, look);
     }
+}
+
+const PITH: Color = Color::new(0.85, 0.68, 0.45, 1.0);
+
+/// Одна палка, полено, бревно или доска вдоль отрезка. `r` — толщина бревна.
+pub fn timber(pen: &Pen, (from, to): (Vec2, Vec2), r: f32, cut: Cut, bark: Color, look: Look) {
+    let (skin, pith) = (look.paint(bark), look.paint(PITH));
+    match cut {
+        Cut::Stick => {
+            pen.limb(from, to, r * 0.30, skin);
+            let knot = from.lerp(to, 0.6);
+            pen.limb(knot, knot + vec2(0.35, 0.75) * r, r * 0.22, skin);
+        }
+        Cut::Log => {
+            pen.limb(from, to, r, darker(skin, 0.8));
+            pen.limb(from + vec2(0.0, 0.12) * r, to + vec2(0.0, 0.12) * r, r * 0.7, skin);
+            pen.dot(to, r * 0.50, pith);
+            pen.dot(to, r * 0.25, darker(pith, 0.8));
+        }
+        Cut::Billet => {
+            pen.limb(from, to, r * 0.62, skin);
+            pen.limb(from + vec2(0.0, 0.16) * r, to + vec2(0.0, 0.16) * r, r * 0.34, pith);
+        }
+        Cut::Plank => {
+            let up = vec2(0.0, 0.22) * r;
+            pen.shape(&[from - up, to - up, to + up, from + up], pith);
+            pen.limb(from - up, to - up, r * 0.10, darker(pith, 0.7));
+        }
+    }
+}
+
+/// Охапка у груди.
+pub fn bundle(pen: &Pen, cut: Cut, n: u32, look: Look) {
+    let bark = bark(Breed::all()[4]);
+    if cut == Cut::Log {
+        timber(pen, (vec2(-0.34, 0.86), vec2(0.62, 0.92)), 0.24, cut, bark, look);
+        return;
+    }
+    for k in 0..(n / 2).clamp(1, 5) {
+        let y = 0.62 + 0.075 * k as f32;
+        let tilt = if k % 2 == 0 { 0.04 } else { -0.02 };
+        timber(pen, (vec2(-0.12, y), vec2(0.42, y + tilt)), 0.13, cut, bark, look);
+    }
+}
+
+/// Камень или палка в кисти; `dir` — куда замахнулись.
+pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, look: Look) {
+    match tool {
+        Tool::Hand => {}
+        Tool::Stick => {
+            timber(pen, (hand - dir * 0.08, hand + dir * 0.46), 0.17, Cut::Stick, bark(Breed::all()[2]), look)
+        }
+        Tool::Stone => stone(pen, hand + dir * 0.06, 0.10, look),
+    }
+}
+
+pub fn stone(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let grey = look.paint(Color::new(0.62, 0.62, 0.68, 1.0));
+    let edge = [vec2(-0.9, -0.5), vec2(0.3, -0.9), vec2(1.1, -0.1), vec2(0.5, 0.9), vec2(-0.7, 0.7)];
+    pen.shape(&edge.map(|p| at + p * r), darker(grey, 0.7));
+    let face = [vec2(-0.7, -0.2), vec2(0.4, -0.5), vec2(0.5, 0.8), vec2(-0.6, 0.6)];
+    pen.shape(&face.map(|p| at + p * r), grey);
 }

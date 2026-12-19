@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 
 use crate::fruit::{Food, Fruit, Kind, Size};
-use crate::lore::{Belief, Source, Thing, Truth};
+use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
-use crate::wood::{Ember, Logs};
+use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
 
 pub const TORCH_TICKS: u32 = 900;
@@ -13,7 +13,7 @@ pub const TORCH_TICKS: u32 = 900;
 pub const FEAR_MAX: u32 = 150;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
-    Wood,
+    Wood(Cut),
     Fiber,
     Pelt,
     Fruit(Fruit),
@@ -22,14 +22,14 @@ pub enum Item {
 }
 
 impl Item {
-    const PLAIN: usize = 3;
+    const PLAIN: usize = Cut::ALL.len() + 2;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
         match self {
-            Item::Wood => 0,
-            Item::Fiber => 1,
-            Item::Pelt => 2,
+            Item::Wood(cut) => cut as usize,
+            Item::Fiber => Cut::ALL.len(),
+            Item::Pelt => Cut::ALL.len() + 1,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -55,7 +55,8 @@ impl Item {
     pub fn fits(self, hands: u32) -> u32 {
         match self {
             // Охапку зажимают и под мышкой.
-            Item::Wood | Item::Fiber | Item::Pelt => 4 + 4 * hands,
+            Item::Wood(cut) => cut.fits(hands),
+            Item::Fiber | Item::Pelt => 4 + 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) => hands,
         }
@@ -63,7 +64,7 @@ impl Item {
 
     pub fn label(self) -> String {
         match self {
-            Item::Wood => "дрова".into(),
+            Item::Wood(cut) => cut.label().into(),
             Item::Fiber => "трава".into(),
             Item::Pelt => "тёмный мех".into(),
             Item::Fruit(f) => {
@@ -223,7 +224,9 @@ pub enum Goal {
     Return,
     Gather(Item, Hex),
     /// Приложить руки к незнакомому и посмотреть, что выйдет.
-    Probe(Thing, Hex),
+    Probe(Tool, Thing, Hex),
+    /// Повалить голый ствол.
+    Fell(Hex),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -272,7 +275,8 @@ impl Goal {
     pub fn target(self) -> Option<Hex> {
         match self {
             Goal::Gather(_, h)
-            | Goal::Probe(_, h)
+            | Goal::Probe(_, _, h)
+            | Goal::Fell(h)
             | Goal::Refuel(h)
             | Goal::Build(h)
             | Goal::Furnish(_, h)
@@ -285,7 +289,7 @@ impl Goal {
     pub fn same_kind(self, other: Goal) -> bool {
         match (self, other) {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
-            (Goal::Probe(a, _), Goal::Probe(b, _)) => a == b,
+            (Goal::Probe(a, b, _), Goal::Probe(c, d, _)) => (a, b) == (c, d),
             (Goal::Burn(_), Goal::Burn(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
@@ -313,6 +317,7 @@ impl Goal {
                 | Goal::Gathering
                 | Goal::Gather(..)
                 | Goal::Probe(..)
+                | Goal::Fell(_)
                 | Goal::Watch(_)
         )
     }
@@ -330,14 +335,21 @@ impl Goal {
             Goal::Pastime(_) => "развеяться",
             Goal::Gathering => "посидеть со всеми",
             Goal::Return => "вернуться к костру",
-            Goal::Gather(Item::Wood, _) => "добыть дров",
+            Goal::Gather(Item::Wood(Cut::Stick), _) => "набрать палок",
+            Goal::Gather(Item::Wood(Cut::Log), _) => "унести бревно",
+            Goal::Gather(Item::Wood(_), _) => "наколоть поленьев",
+            Goal::Fell(_) => "повалить ствол",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "собрать плоды",
-            Goal::Probe(Thing::Tree, _) => "потрогать дерево",
-            Goal::Probe(Thing::Grass, _) => "потрогать траву",
-            Goal::Probe(Thing::Rock, _) => "потрогать камень",
-            Goal::Probe(Thing::Water, _) => "потрогать воду",
+            Goal::Probe(Tool::Stick, ..) => "пустить в дело палку",
+            Goal::Probe(Tool::Stone, ..) => "пустить в дело камень",
+            Goal::Probe(_, Thing::Tree, _) => "потрогать дерево",
+            Goal::Probe(_, Thing::Trunk, _) => "потрогать ствол",
+            Goal::Probe(_, Thing::Log | Thing::Billet, _) => "потрогать бревно",
+            Goal::Probe(_, Thing::Grass, _) => "потрогать траву",
+            Goal::Probe(_, Thing::Rock, _) => "потрогать скалу",
+            Goal::Probe(_, Thing::Water, _) => "потрогать воду",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Escort(_) => "посветить",
@@ -408,6 +420,9 @@ pub struct Settler {
     pub embers: Vec<Ember>,
     /// Каких пород дрова в руках.
     pub(crate) logs: Logs,
+    /// Что заткнуто за пояс.
+    pub has_stick: bool,
+    pub has_stone: bool,
     pub goal: Goal,
     /// Оставшиеся действия; первое выполняется сейчас.
     pub plan: VecDeque<Action>,
@@ -478,6 +493,8 @@ impl Settler {
             truths: Truth::INBORN.map(|t| (t, Source::Before)).to_vec(),
             embers: Vec::new(),
             logs: Logs::default(),
+            has_stick: false,
+            has_stone: false,
             goal: Goal::Idle,
             plan: VecDeque::new(),
             work: 0,

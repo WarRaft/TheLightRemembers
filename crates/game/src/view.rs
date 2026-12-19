@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
-use tlr_sim::wood::Crown;
+use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
     Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Terrain, Tile, World, noise, world,
 };
@@ -349,7 +349,9 @@ impl View {
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
         for (hex, tile) in world.tiles() {
-            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass) || tile.pelts > 0
+            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass)
+                || tile.pelts > 0
+                || tile.logs > 0
             {
                 things.push((hex.to_plane().into(), Thing::Plant(hex, tile)));
             }
@@ -412,15 +414,26 @@ impl View {
                 let trunk = look.paint(produce::bark(tile.breed)).with_alpha(alpha);
                 let leaves = produce::foliage(tile.breed);
                 let shade = |k: f32| look.paint(darker(leaves, k)).with_alpha(alpha);
-                draw_line(p.x, p.y, p.x, p.y - size * 0.55, size * 0.15, trunk);
+                // Чем меньше осталось палок, тем реже крона; совсем без них — голый ствол.
+                let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
+                let height = if lush == 3 { 0.55 } else { 1.15 };
+                draw_line(p.x, p.y, p.x, p.y - size * height, size * 0.15, trunk);
+                if lush < 3 {
+                    for (side, y) in [(1.0, 0.45), (-1.0, 0.65), (1.0, 0.88)] {
+                        let root = p - vec2(0.0, y * size);
+                        let tip = root + vec2(side * 0.15, -0.08) * size;
+                        draw_line(root.x, root.y, tip.x, tip.y, size * 0.05, trunk);
+                    }
+                }
                 if tile.breed.crown == Crown::Round {
-                    for (x, y, r, k) in [(0.26, 0.70, 0.36, 0.70), (-0.26, 0.74, 0.36, 0.95), (0.02, 1.06, 0.42, 1.12)]
-                    {
+                    let puffs = [(0.02, 1.06, 0.42, 1.12), (0.26, 0.70, 0.36, 0.70), (-0.26, 0.74, 0.36, 0.95)];
+                    // Верхушка рисуется последней, а редеет крона снизу.
+                    for &(x, y, r, k) in puffs.iter().take(lush as usize).rev() {
                         draw_circle(p.x + x * size + sway * y, p.y - y * size, r * size, shade(k));
                     }
                 }
-                let layers = if tile.breed.crown == Crown::Sharp { 3 } else { 0 };
-                for layer in 0..layers {
+                let first = if tile.breed.crown == Crown::Sharp { 3 - lush } else { 3 };
+                for layer in first..3 {
                     let k = layer as f32;
                     let base = p.y - size * (0.25 + 0.38 * k);
                     let half = size * (0.56 - 0.13 * k);
@@ -474,6 +487,12 @@ impl View {
                 }
             }
             _ => {}
+        }
+        for k in 0..tile.logs {
+            let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+            let (x, y) = [(-0.05, -0.16), (0.06, 0.04), (0.0, 0.20)][k as usize % 3];
+            let ends = (vec2(x - 0.48, y - 0.05), vec2(x + 0.46, y + 0.05));
+            produce::timber(&pen, ends, 0.24, Cut::Log, produce::bark(tile.breed), look);
         }
         if let Some(crop) = tile.harvest() {
             self.draw_crop(p, z, sway, crop, look);
@@ -800,9 +819,11 @@ impl View {
             return world.table().map(|t| camera.to_screen(t.to_plane()).x);
         }
         match *s.plan.front()? {
-            Action::Extract(_, h) | Action::Pick(_, h) | Action::Drink(h) | Action::Craft(_, h) | Action::Stuff(h) => {
-                Some(camera.to_screen(h.to_plane()).x)
-            }
+            Action::Extract(_, _, h)
+            | Action::Pick(_, h)
+            | Action::Drink(h)
+            | Action::Craft(_, h)
+            | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;

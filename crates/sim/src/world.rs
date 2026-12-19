@@ -5,7 +5,7 @@ use crate::lore::{Source, Truth};
 use crate::settler::{Garment, Trait};
 use crate::tide::Sea;
 use crate::vigil::Watch;
-use crate::wood::{Breed, Heat, Logs};
+use crate::wood::{Breed, Cut, Heat, Logs};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Terrain, Wear, noise, terrain,
 };
@@ -26,6 +26,7 @@ pub(crate) const STEP_TICKS: u64 = 5;
 
 const THINK_TICKS: u64 = 10;
 const START_PEOPLE: usize = 3;
+const START_STICKS: i64 = 32;
 const MAX_PEOPLE: usize = 5;
 
 #[derive(Clone, Debug)]
@@ -40,6 +41,15 @@ pub struct Tile {
     pub crop: Option<Crop>,
     /// Порода дерева, которое здесь растёт или могло бы вырасти.
     pub breed: Breed,
+    /// Сколько палок ещё можно наломать; кончатся — останется голый ствол.
+    pub sticks: u32,
+    /// Лежащие здесь брёвна.
+    pub logs: u32,
+}
+
+/// Ветвистость у каждого дерева своя.
+fn branches(roll: u64) -> u32 {
+    5 + (roll / 11 % 6) as u32
 }
 
 impl Tile {
@@ -131,7 +141,7 @@ pub struct World {
     /// Законы о породах, по `Breed::index`.
     pub(crate) heats: [Heat; Breed::COUNT],
     /// Запас дров по породам.
-    pub(crate) woodpile: Logs,
+    pub(crate) woodpile: [Logs; Cut::ALL.len()],
     /// Сшитое, но ещё никем не надетое.
     pub(crate) wardrobe: Vec<Garment>,
     pub(crate) furniture: Vec<Furniture>,
@@ -171,6 +181,8 @@ impl World {
                 pelts: 0,
                 crop: None,
                 breed: Breed::all()[0],
+                sticks: 0,
+                logs: 0,
             };
             tiles.insert(h, tile);
         }
@@ -187,7 +199,7 @@ impl World {
             pot: None,
             laws: Law::all(seed),
             heats: Heat::all(seed),
-            woodpile: Logs::default(),
+            woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
             shades: Vec::new(),
@@ -200,8 +212,8 @@ impl World {
             next_id: 0,
             log: VecDeque::new(),
         };
-        for k in 0..20 {
-            world.woodpile[Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
+        for k in 0..START_STICKS {
+            world.woodpile[Cut::Stick as usize][Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
         }
         // С собой принесли то, чего вокруг больше всего. Что это, никто не помнит.
         let abundance = |k: &Kind| fruit::abundance(seed, *k);
@@ -353,7 +365,7 @@ impl World {
                     _ => (roll % 60) as u8,
                 };
                 let breed = Breed::sprout(seed, noise::hash01(roll, 1, 0, 0));
-                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed }
+                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks: branches(roll), logs: 0 }
             })
             .terrain
     }
@@ -392,7 +404,9 @@ impl World {
                     }
                 }
                 // Лес под светом почти не возвращается: за ним ходят во тьму.
-                Terrain::Grass if roll.is_multiple_of(500_000) && tile.crop.is_none() => tile.terrain = Terrain::Tree,
+                Terrain::Grass if roll.is_multiple_of(500_000) && tile.crop.is_none() && tile.logs == 0 => {
+                    (tile.terrain, tile.sticks) = (Terrain::Tree, branches(roll / 500_000));
+                }
                 _ => {}
             }
         }
@@ -558,7 +572,7 @@ impl World {
     }
 
     pub fn stock(&self, item: Item) -> u32 {
-        if item == Item::Wood { self.woodpile.iter().sum() } else { self.stock[item.index()] }
+        if let Item::Wood(cut) = item { self.woodpile[cut as usize].iter().sum() } else { self.stock[item.index()] }
     }
 
     /// Дрова лежат отдельно, по породам: см. `woodpile`.
@@ -603,7 +617,7 @@ mod tests {
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
-    use crate::{Action, Belief, Deed, Food, Fuel, Goal, Outburst, Piece, Slots, Thing, Tide, Value};
+    use crate::{Action, Belief, Deed, Food, Fuel, Goal, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
 
     const ENDLESS: f32 = 1e6;
     const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
@@ -741,7 +755,7 @@ mod tests {
     fn darkness_takes_those_without_light() {
         let mut world = wise(1);
         world.lamps[0].fuel = 0.0;
-        world.woodpile = Logs::default();
+        world.woodpile = Default::default();
         run(&mut world, FEAR_MAX as u64 + 5);
         assert!(world.settlers.is_empty());
     }
@@ -833,8 +847,8 @@ mod tests {
                 "идти костёр",
                 "взять мелкий красный и круглый плод ×4",
                 "положить мелкий красный и круглый плод в котёл",
-                "взять дрова ×1",
-                "положить дрова в костёр",
+                "взять палки ×1",
+                "положить палки в костёр",
                 "варить похлёбку",
             ]
         );
@@ -866,7 +880,7 @@ mod tests {
         assert_eq!(
             chain(&world, goal),
             [
-                "взять дрова ×4",
+                "взять палки ×6",
                 &there,
                 "мастерить постель",
                 "идти костёр",
@@ -934,11 +948,11 @@ mod tests {
     fn busy_hands_are_freed_first() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
-        world.settlers[0].carry = Some((Item::Wood, 4));
+        world.settlers[0].carry = Some((Item::Wood(Cut::Stick), 4));
         let meal = world.food_for(&Settler::new(1, 0, Hex::new(1, 0))).unwrap().label();
         assert_eq!(
             chain(&world, Goal::Eat),
-            ["идти костёр", "положить дрова в запас", &format!("взять {meal} ×1"), &format!("есть {meal}")]
+            ["идти костёр", "положить палки в запас", &format!("взять {meal} ×1"), &format!("есть {meal}")]
         );
     }
 
@@ -1163,7 +1177,8 @@ mod tests {
     fn simple_truths_drive_deeds() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         world.lamps[0].fuel = 6.0;
-        world.woodpile = [1, 0, 0, 0, 0, 0];
+        world.woodpile = Default::default();
+        world.woodpile[Cut::Stick as usize][0] = 9;
         let refuels = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Refuel(_)));
         assert!(refuels(&world));
         world.settlers[0].truths.clear();
@@ -1180,12 +1195,53 @@ mod tests {
         let world = World::new(1);
         for s in &world.settlers {
             assert!(s.holds(Truth::FireParts) && s.holds(Truth::Vanishing));
-            assert!(s.heedless() && !s.holds(Truth::Burns(Fuel::Wood)) && !s.holds(Truth::Yields(Thing::Tree)));
+            assert!(
+                s.heedless() && !s.holds(Truth::Burns(Fuel::Wood)) && !s.holds(Truth::Yields(Tool::Hand, Thing::Tree))
+            );
         }
         // Кто не знает, уходит без факела, а кто знает — только с огнём.
         let goal = Goal::Explore(crate::Quest::Wood, Hex::new(30, 0));
         let lights = |w: &World| w.plan(&w.settlers[0], goal).unwrap().contains(&Action::LightTorch);
         assert!(!lights(&world) && lights(&wise(1)));
+    }
+
+    #[test]
+    fn stone_turns_a_trunk_into_planks() {
+        let mut world = wise(1);
+        let tree = Hex::new(2, 0);
+        let tile = world.tiles.get_mut(&tree).unwrap();
+        (tile.terrain, tile.crop, tile.sticks) = (Terrain::Tree, None, 0);
+        world.extract(0, tree, Tool::Hand, Thing::Rock);
+        assert!(world.settlers[0].has_stone);
+        world.extract(0, tree, Tool::Stone, Thing::Trunk);
+        world.tiles.get_mut(&tree).unwrap().logs = 2;
+        let [log, billet, plank] = [Cut::Log, Cut::Billet, Cut::Plank].map(Item::Wood);
+        // С факелом бревна не поднять, зато можно расколоть на месте.
+        world.settlers[0].torch = 100;
+        assert_eq!(world.settlers[0].room(log), 0);
+        world.extract(0, tree, Tool::Stone, Thing::Log);
+        assert_eq!(world.settlers[0].carried(billet), 4);
+        assert!(4.0 * Cut::Billet.fire() < Cut::Log.fire(), "колют с потерями");
+        world.hew(0);
+        assert_eq!(world.settlers[0].carried(plank), 4);
+        (world.settlers[0].torch, world.settlers[0].carry) = (0, None);
+        world.extract(0, tree, Tool::Hand, Thing::Log);
+        assert_eq!((world.settlers[0].carried(log), world.settlers[0].room(log)), (1, 0));
+        assert_eq!(world.tiles[&tree].logs, 0);
+    }
+
+    #[test]
+    fn plan_reaches_for_a_stone_when_one_is_needed() {
+        let mut world = wise(1);
+        let (trunk, rock) = (Hex::new(4, 0), Hex::new(0, 4));
+        for (hex, terrain) in [(trunk, Terrain::Tree), (rock, Terrain::Rock)] {
+            let tile = world.tiles.get_mut(&hex).unwrap();
+            (tile.terrain, tile.crop, tile.sticks) = (terrain, None, 0);
+        }
+        let plan = world.plan(&world.settlers[0], Goal::Fell(trunk)).unwrap();
+        let verbs: Vec<_> = plan.iter().filter(|a| matches!(a, Action::Extract(..))).collect();
+        assert!(matches!(verbs[0], Action::Extract(Tool::Hand, Thing::Rock, _)), "{plan:?}");
+        assert!(matches!(verbs[1], Action::Extract(Tool::Stone, Thing::Trunk, _)));
     }
 
     #[test]
@@ -1212,17 +1268,21 @@ mod tests {
         let mut world = World::new(1);
         let tree = Hex::new(2, 0);
         let tile = world.tiles.get_mut(&tree).unwrap();
-        (tile.terrain, tile.crop, tile.growth) = (Terrain::Tree, None, 0);
+        (tile.terrain, tile.crop, tile.growth, tile.sticks) = (Terrain::Tree, None, 0, 5);
         world.settlers[0].pos = tree;
         world.settlers[1].pos = Hex::new(9, 0);
-        world.extract(0, tree, Thing::Tree);
-        assert_eq!(world.settlers[0].carried(Item::Wood), 4);
-        assert!(world.settlers[0].holds(Truth::Yields(Thing::Tree)));
-        assert!(!world.settlers[1].holds(Truth::Yields(Thing::Tree)), "издалека не видно");
-        // Камень не даётся, но теперь известно и это.
-        world.extract(0, tree, Thing::Rock);
-        assert_eq!(world.settlers[0].carried(Item::Wood), 4);
-        assert!(world.settlers[0].holds(Truth::Yields(Thing::Rock)));
+        let sticks = Item::Wood(Cut::Stick);
+        world.extract(0, tree, Tool::Hand, Thing::Tree);
+        assert_eq!(world.settlers[0].carried(sticks), 3);
+        assert!(world.settlers[0].holds(Truth::Yields(Tool::Hand, Thing::Tree)));
+        assert!(!world.settlers[1].holds(Truth::Yields(Tool::Hand, Thing::Tree)), "издалека не видно");
+        // Палки кончаются, остаётся голый ствол, и руками его не взять.
+        world.extract(0, tree, Tool::Hand, Thing::Tree);
+        assert_eq!(world.settlers[0].carried(sticks), 5);
+        assert_eq!(Thing::at(&world.tiles[&tree]), Some(Thing::Trunk));
+        world.extract(0, tree, Tool::Hand, Thing::Trunk);
+        assert_eq!(Thing::at(&world.tiles[&tree]), Some(Thing::Trunk));
+        assert!(world.settlers[0].holds(Truth::Yields(Tool::Hand, Thing::Trunk)));
         // И сами, без подсказок, они догадаются подбросить дров раньше, чем погаснет костёр.
         let mut world = World::new(1);
         until(&mut world, 3_900, "дерево горит", |w| {
@@ -1265,7 +1325,7 @@ mod tests {
         let mut burn = |breed: Breed, tick| {
             world.tick = tick;
             world.settlers[0].logs[breed.index()] = 4;
-            world.kindle(0, 4, 99.0).1
+            world.kindle(0, Cut::Stick, 4, 99.0).1
         };
         assert_eq!(burn(breeds[3], 1), burn(breeds[3], 900));
         assert_ne!(burn(breeds[3], 1), burn(breeds[4], 1));
@@ -1468,7 +1528,7 @@ mod tests {
             "{} человек, дом за {settled:?} мин из {} вещей, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
             world.settlers.len(),
             world.furniture.len(),
-            (world.stock(Item::Wood), world.meals()),
+            (Cut::ALL.map(|c| world.stock(Item::Wood(c))), world.meals()),
             world.regards.values().map(|r| r.liking).collect::<Vec<_>>(),
             world.stats
         );

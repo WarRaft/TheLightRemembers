@@ -1,7 +1,7 @@
 //! Дом: мебель, которую люди сами мастерят, сами расставляют и считают своей.
 
 use crate::plan::Action;
-use crate::{Hex, Item, Settler, Slots, Terrain, World, noise};
+use crate::{Cut, Hex, Item, Settler, Slots, Terrain, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -12,11 +12,12 @@ pub enum Piece {
 
 impl Piece {
     /// Сколько дров уходит на саму вещь.
-    pub fn wood(self) -> u32 {
+    /// Каркас постели вяжут из палок, а за столом нужна ровная доска.
+    pub fn wood(self) -> (Cut, u32) {
         match self {
-            Piece::Bed => 4,
-            Piece::Table => 8,
-            Piece::Bench => 3,
+            Piece::Bed => (Cut::Stick, 6),
+            Piece::Table => (Cut::Plank, 4),
+            Piece::Bench => (Cut::Plank, 2),
         }
     }
 
@@ -39,7 +40,7 @@ pub(crate) const HOME_RADIUS: u32 = 4;
 /// Травы на набивку одной постели.
 pub const BED_FIBER: u32 = 4;
 /// Дрова, которые мастера не трогают: они для костра.
-const WOOD_RESERVE: u32 = 6;
+const WOOD_RESERVE: u32 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Furniture {
@@ -138,8 +139,13 @@ impl World {
     /// Хватает ли запасов, чтобы взяться и закончить.
     pub(crate) fn can_furnish(&self, piece: Piece, hex: Hex) -> bool {
         let framed = self.furniture_at(hex).is_some();
-        (framed || self.stock(Item::Wood) >= piece.wood() + WOOD_RESERVE)
-            && (piece != Piece::Bed || self.stock(Item::Fiber) >= BED_FIBER)
+        let have = |cut| self.stock(Item::Wood(cut));
+        let enough = match piece.wood() {
+            // Досок может не быть, но есть из чего их вытесать.
+            (Cut::Plank, n) => have(Cut::Plank) >= n || have(Cut::Billet) >= n,
+            (cut, n) => have(cut) >= n + WOOD_RESERVE,
+        };
+        (framed || enough) && (piece != Piece::Bed || self.stock(Item::Fiber) >= BED_FIBER)
     }
 
     /// Где человек поставил бы эту вещь.
@@ -160,8 +166,9 @@ impl World {
 
     /// Ровное свободное место. У самого огня не строят: там готовят и греются.
     pub(crate) fn vacant(&self, hex: Hex) -> bool {
-        let open =
-            |t: &crate::Tile| matches!(t.terrain, Terrain::Grass | Terrain::Dirt) && t.pelts == 0 && t.crop.is_none();
+        let open = |t: &crate::Tile| {
+            matches!(t.terrain, Terrain::Grass | Terrain::Dirt) && t.pelts == 0 && t.logs == 0 && t.crop.is_none()
+        };
         hex.distance(Hex::ORIGIN) >= 2
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)

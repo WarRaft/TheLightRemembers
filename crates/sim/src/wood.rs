@@ -4,7 +4,7 @@
 //! и крайний, поэтому заранее дрова во время не пересчитать.
 
 use crate::lore::{Fuel, Truth};
-use crate::{Settler, World, noise};
+use crate::{Item, Settler, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bark {
@@ -23,6 +23,52 @@ pub enum Crown {
 pub struct Breed {
     pub bark: Bark,
     pub crown: Crown,
+}
+
+/// Столько палок оставляют на факелы.
+pub(crate) const TORCH_STICKS: u32 = 4;
+
+/// Что делают из дерева. Чем крупнее, тем дольше горит и тем труднее нести.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Stick,
+    Billet,
+    Log,
+    Plank,
+}
+
+/// Из бревна поленьев выходит меньше, чем в нём было огня: остальное — щепа.
+pub(crate) const BILLETS_PER_LOG: u32 = 4;
+
+impl Cut {
+    pub const ALL: [Cut; 4] = [Cut::Stick, Cut::Billet, Cut::Log, Cut::Plank];
+
+    /// Сколько в этом огня у средней породы. Бревно — как дюжина палок.
+    pub fn fire(self) -> f32 {
+        match self {
+            Cut::Stick => 0.5,
+            Cut::Billet => 1.25,
+            Cut::Log => 6.0,
+            Cut::Plank => 0.8,
+        }
+    }
+
+    pub(crate) fn fits(self, hands: u32) -> u32 {
+        match self {
+            Cut::Stick => 8 * hands,
+            Cut::Billet | Cut::Plank => 4 * hands,
+            Cut::Log => hands / 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Cut::Stick => "палки",
+            Cut::Billet => "поленья",
+            Cut::Log => "бревно",
+            Cut::Plank => "доски",
+        }
+    }
 }
 
 /// Поленья по породам, по `Breed::index`.
@@ -67,7 +113,7 @@ impl Breed {
     }
 }
 
-/// Сколько горит полено этой породы, если обычное — единица.
+/// Во сколько раз эта порода горит дольше средней.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Heat(pub f32);
 
@@ -121,9 +167,45 @@ impl Settler {
 }
 
 impl World {
-    /// Взять дрова из общей кучи.
-    pub(crate) fn take_logs(&mut self, i: usize, n: u32, for_fire: bool) {
-        let logs = self.settlers[i].choose(&mut self.woodpile, n, for_fire);
+    /// Сколько дерева в запасе, если мерить огнём. Доски жечь жалко.
+    pub(crate) fn firewood(&self) -> f32 {
+        let cuts = [Cut::Stick, Cut::Billet, Cut::Log];
+        cuts.map(|c| self.stock(Item::Wood(c)) as f32 * c.fire()).iter().sum()
+    }
+
+    /// Чем человек стал бы кормить такой огонь: что уже в руках, а из запаса — сперва то,
+    /// что дольше горит. Немного палок берегут на факелы.
+    pub(crate) fn fuel_for(&self, s: &Settler, space: f32) -> Option<(Cut, u32)> {
+        let enough = |cut: Cut, have: u32| {
+            let n = ((space / cut.fire()) as u32).clamp(1, cut.fits(s.free_hands()).max(1));
+            Some((cut, n.min(have)))
+        };
+        if let Some((item, have)) = s.carry {
+            let Item::Wood(cut) = item else { return None };
+            return enough(cut, have);
+        }
+        let have = |cut| self.stock(Item::Wood(cut));
+        if have(Cut::Log) > 0 && space >= Cut::Log.fire() * 0.8 && s.free_hands() == 2 {
+            return Some((Cut::Log, 1));
+        }
+        let spare = have(Cut::Stick).saturating_sub(TORCH_STICKS);
+        let order = [(Cut::Stick, spare), (Cut::Billet, have(Cut::Billet)), (Cut::Stick, have(Cut::Stick))];
+        let (cut, have) = order.into_iter().find(|o| o.1 > 0)?;
+        enough(cut, have)
+    }
+
+    /// Палка на факел: своя из-за пояса или из запаса. Нет ни одной — берут головню из костра.
+    pub(crate) fn torch_stick(&mut self, i: usize) -> bool {
+        if std::mem::take(&mut self.settlers[i].has_stick) {
+            return true;
+        }
+        let pile = &mut self.woodpile[Cut::Stick as usize];
+        self.settlers[i].choose(pile, 1, false).iter().sum::<u32>() > 0
+    }
+
+    /// Взять дерево из общей кучи.
+    pub(crate) fn take_logs(&mut self, i: usize, cut: Cut, n: u32, for_fire: bool) {
+        let logs = self.settlers[i].choose(&mut self.woodpile[cut as usize], n, for_fire);
         self.settlers[i].logs = logs;
     }
 
@@ -136,16 +218,16 @@ impl World {
 
     /// Бросить поленья в огонь одно за другим, пока есть куда. Возвращает, сколько
     /// ушло и сколько это дало огня.
-    pub(crate) fn kindle(&mut self, i: usize, n: u32, space: f32) -> (u32, f32) {
+    pub(crate) fn kindle(&mut self, i: usize, cut: Cut, n: u32, space: f32) -> (u32, f32) {
         // Кто видит, как дрова занимаются, тому объяснять уже не нужно.
         self.witness(i, Truth::Burns(Fuel::Wood));
         let (mut used, mut fire) = (0, 0.0);
-        while used < n && (used == 0 || fire + 0.5 <= space) {
+        while used < n && (used == 0 || fire + 0.5 * cut.fire() <= space) {
             let logs = self.spend_logs(i, 1, true);
             let breed = Breed::all().into_iter().find(|b| logs[b.index()] > 0).unwrap_or(Breed::all()[0]);
             let heat = self.heats[breed.index()];
             let unheard = self.settlers.iter().all(|s| s.ember(breed).is_none());
-            fire += heat.0;
+            fire += heat.0 * cut.fire();
             used += 1;
             self.stats.burnt += 1;
             let s = &mut self.settlers[i];

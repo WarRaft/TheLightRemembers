@@ -5,6 +5,7 @@
 //! сходству — цвету и форме — и поэтому нередко ошибаются.
 
 use crate::fruit::{Food, Gift, Kind, Savour};
+use crate::wood::{BILLETS_PER_LOG, Cut};
 use crate::{Item, Settler, Terrain, Tile, Value, World};
 
 /// С какого расстояния видно, что у соседа получилось.
@@ -19,22 +20,56 @@ pub struct Belief {
     pub told_by: Option<u32>,
 }
 
+/// Чем щупают мир. Камень и палку носят за поясом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Hand,
+    Stick,
+    Stone,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 3] = [Tool::Hand, Tool::Stick, Tool::Stone];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Hand => "рукой",
+            Tool::Stick => "палкой",
+            Tool::Stone => "камнем",
+        }
+    }
+}
+
 /// То, к чему можно приложить руки. «Добывать» — один глагол на всё:
 /// что из этого выйдет, узнают, только попробовав.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Thing {
+    /// Дерево, на котором ещё есть ветки.
     Tree,
+    /// Голый ствол.
+    Trunk,
+    /// Бревно, лежащее на земле.
+    Log,
+    /// Полено: его обтёсывают у костра.
+    Billet,
     Grass,
     Rock,
     Water,
 }
 
 impl Thing {
+    pub const COUNT: usize = 7;
+    /// То, что встречается под открытым небом.
+    pub(crate) const WILD: [Thing; 6] =
+        [Thing::Tree, Thing::Trunk, Thing::Log, Thing::Grass, Thing::Rock, Thing::Water];
+
     /// Что здесь можно тронуть. Плоды берут иначе, их не добывают.
     pub fn at(tile: &Tile) -> Option<Thing> {
         match tile.terrain {
             _ if tile.crop.is_some() => None,
-            Terrain::Tree => Some(Thing::Tree),
+            _ if tile.logs > 0 => Some(Thing::Log),
+            Terrain::Tree if tile.sticks > 0 => Some(Thing::Tree),
+            Terrain::Tree => Some(Thing::Trunk),
             Terrain::Grass if tile.lush() => Some(Thing::Grass),
             Terrain::Rock => Some(Thing::Rock),
             Terrain::Water => Some(Thing::Water),
@@ -42,18 +77,26 @@ impl Thing {
         }
     }
 
-    /// Что из этого выходит и сколько; камень и вода голым рукам не даются.
-    pub(crate) fn gives(self) -> Option<(Item, u32)> {
-        match self {
-            Thing::Tree => Some((Item::Wood, 4)),
-            Thing::Grass => Some((Item::Fiber, 2)),
-            Thing::Rock | Thing::Water => None,
-        }
+    /// Выйдет ли что-нибудь, если приложить к этому такой инструмент.
+    pub fn yields_to(self, tool: Tool) -> bool {
+        matches!(
+            (tool, self),
+            (Tool::Hand, Thing::Tree | Thing::Log | Thing::Grass | Thing::Rock)
+                | (Tool::Stick, Thing::Tree)
+                | (Tool::Stone, Thing::Trunk | Thing::Log | Thing::Billet)
+        )
     }
 
-    /// Из чего добывают эту вещь.
-    pub(crate) fn source_of(item: Item) -> Option<Thing> {
-        [Thing::Tree, Thing::Grass].into_iter().find(|t| t.gives().is_some_and(|g| g.0 == item))
+    /// Что при этом окажется в руках.
+    pub(crate) fn gives(self, tool: Tool) -> Option<(Item, u32)> {
+        Some(match (tool, self) {
+            (Tool::Hand, Thing::Tree) => (Item::Wood(Cut::Stick), 3),
+            (Tool::Stick, Thing::Tree) => (Item::Wood(Cut::Stick), 6),
+            (Tool::Hand, Thing::Log) => (Item::Wood(Cut::Log), 1),
+            (Tool::Stone, Thing::Log) => (Item::Wood(Cut::Billet), BILLETS_PER_LOG),
+            (Tool::Hand, Thing::Grass) => (Item::Fiber, 2),
+            _ => return None,
+        })
     }
 
     /// С какого расстояния дотянуться: на скалу и в воду не встать.
@@ -61,20 +104,39 @@ impl Thing {
         matches!(self, Thing::Rock | Thing::Water) as u32
     }
 
-    pub(crate) fn effort(self) -> u32 {
-        match self {
-            Thing::Tree => 35,
-            Thing::Grass | Thing::Water => 20,
-            Thing::Rock => 45,
+    pub(crate) fn effort(self, tool: Tool) -> u32 {
+        match (tool, self) {
+            (Tool::Stone, Thing::Trunk) => 90,
+            (Tool::Stone, Thing::Log) => 45,
+            (Tool::Hand, Thing::Rock) => 45,
+            (Tool::Hand | Tool::Stick, Thing::Tree) => 30,
+            _ => 20,
         }
     }
 
+    /// «Добывать — …»
     pub fn object(self) -> &'static str {
         match self {
             Thing::Tree => "из дерева",
+            Thing::Trunk => "из ствола",
+            Thing::Log => "из бревна",
+            Thing::Billet => "из полена",
             Thing::Grass => "из травы",
-            Thing::Rock => "из камня",
+            Thing::Rock => "из скалы",
             Thing::Water => "из воды",
+        }
+    }
+
+    /// «Палкой по …»
+    pub fn struck(self) -> &'static str {
+        match self {
+            Thing::Tree => "по дереву",
+            Thing::Trunk => "по стволу",
+            Thing::Log => "по бревну",
+            Thing::Billet => "по полену",
+            Thing::Grass => "по траве",
+            Thing::Rock => "по скале",
+            Thing::Water => "по воде",
         }
     }
 }
@@ -91,7 +153,7 @@ pub enum Fuel {
 impl Fuel {
     pub fn of(item: Item) -> Option<Fuel> {
         match item {
-            Item::Wood => Some(Fuel::Wood),
+            Item::Wood(_) => Some(Fuel::Wood),
             Item::Fiber => Some(Fuel::Fiber),
             Item::Pelt => Some(Fuel::Pelt),
             Item::Fruit(_) => Some(Fuel::Fruit),
@@ -114,8 +176,8 @@ pub enum Truth {
     FireParts,
     /// Без этого выходят во тьму без света, как в соседнюю комнату.
     DarkTakes,
-    /// Что выходит, если добывать.
-    Yields(Thing),
+    /// Что выходит, если добывать этим из этого.
+    Yields(Tool, Thing),
     /// Что выходит, если бросить в огонь.
     Burns(Fuel),
 }
@@ -124,29 +186,55 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 5] = [
+    pub const VITAL: [Truth; 11] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
-        Truth::Yields(Thing::Tree),
-        Truth::Yields(Thing::Grass),
+        Truth::Yields(Tool::Hand, Thing::Tree),
+        Truth::Yields(Tool::Hand, Thing::Rock),
+        Truth::Yields(Tool::Stone, Thing::Trunk),
+        Truth::Yields(Tool::Hand, Thing::Log),
+        Truth::Yields(Tool::Stone, Thing::Log),
+        Truth::Yields(Tool::Stone, Thing::Billet),
+        Truth::Yields(Tool::Stick, Thing::Tree),
+        Truth::Yields(Tool::Hand, Thing::Grass),
     ];
 
-    /// Вещь и её свойство.
-    pub fn label(self) -> (&'static str, &'static str) {
+    /// Узнали, что ничего не выйдет.
+    pub fn futile(self) -> bool {
         match self {
+            Truth::Yields(tool, thing) => !thing.yields_to(tool),
+            Truth::Burns(fuel) => fuel != Fuel::Wood,
+            _ => false,
+        }
+    }
+
+    /// Вещь и её свойство.
+    pub fn label(self) -> (String, &'static str) {
+        let (what, how) = match self {
             Truth::Vanishing => ("исчезнуть", "большая опасность"),
             Truth::FireParts => ("огонь", "разгоняет тьму"),
             Truth::DarkTakes => ("тьма", "исчезновение"),
-            Truth::Yields(Thing::Tree) => ("дерево", "даёт дрова"),
-            Truth::Yields(Thing::Grass) => ("трава", "даёт волокно"),
-            Truth::Yields(Thing::Rock) => ("камень", "не поддаётся рукам"),
-            Truth::Yields(Thing::Water) => ("вода", "утекает сквозь пальцы"),
-            Truth::Burns(Fuel::Wood) => ("дерево", "горит"),
+            Truth::Yields(Tool::Hand, Thing::Tree) => ("дерево", "даёт палки"),
+            Truth::Yields(Tool::Hand, Thing::Grass) => ("трава", "даёт волокно"),
+            Truth::Yields(Tool::Hand, Thing::Rock) => ("скала", "даёт камень"),
+            Truth::Yields(Tool::Hand, Thing::Log) => ("бревно", "несут двумя руками"),
+            Truth::Yields(tool, thing) => {
+                let how = match (tool, thing) {
+                    (Tool::Stick, Thing::Tree) => "больше палок",
+                    (Tool::Stone, Thing::Trunk) => "брёвна",
+                    (Tool::Stone, Thing::Log) => "поленья",
+                    (Tool::Stone, Thing::Billet) => "доска",
+                    _ => "ничего не выходит",
+                };
+                return (format!("{} {}", tool.label(), thing.struck()), how);
+            }
+            Truth::Burns(Fuel::Wood) => ("палка", "горит и светит"),
             Truth::Burns(Fuel::Fiber) => ("трава", "вспыхивает и гаснет"),
             Truth::Burns(Fuel::Pelt) => ("тёмный мех", "чадит и не горит"),
             Truth::Burns(Fuel::Fruit) => ("плод", "шипит и не горит"),
-        }
+        };
+        (what.into(), how)
     }
 }
 
@@ -193,6 +281,11 @@ impl Settler {
     /// Когда человек замечает, что исчезает. Смелый смотрит на свои руки дольше.
     pub(crate) fn alarm(&self) -> u32 {
         (10.0 + 25.0 * self.courage()) as u32
+    }
+
+    /// Умеет ли зажечь факел: знает, что палка горит, а огонь разгоняет тьму.
+    pub(crate) fn knows_torch(&self) -> bool {
+        self.holds(Truth::FireParts) && self.holds(Truth::Burns(Fuel::Wood))
     }
 
     pub(crate) fn realize(&mut self, truth: Truth, source: Source) {
