@@ -4,7 +4,7 @@
 use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Shape, Size};
 use tlr_sim::wood::Bark;
-use tlr_sim::{Breed, Cut, Fruit, Kind, Tool};
+use tlr_sim::{Breed, Cut, Fruit, Fuel, Kind, Note, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -188,4 +188,95 @@ pub fn stone(pen: &Pen, at: Vec2, r: f32, look: Look) {
     pen.shape(&edge.map(|p| at + p * r), darker(grey, 0.7));
     let face = [vec2(-0.7, -0.2), vec2(0.4, -0.5), vec2(0.5, 0.8), vec2(-0.6, 0.6)];
     pen.shape(&face.map(|p| at + p * r), grey);
+}
+
+/// Знак на резной доске: слева вещь, справа то, что о ней узнали. Читается без слов.
+pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    let brown = paint(0.30, 0.19, 0.12);
+    let wood = Color::new(0.45, 0.28, 0.17, 1.0);
+    let piece = |x: f32, cut: Cut| {
+        let (a, b) = (at + vec2(x - 0.065, -0.015), at + vec2(x + 0.065, 0.015));
+        timber(pen, (a, b), 0.085, cut, wood, look);
+    };
+    let (left, right) = (-0.17, 0.17);
+    match note {
+        Note::Food(food, savour) => {
+            if food.stewed {
+                bowl(pen, at + vec2(left, 0.01), 0.075, food.kind, look);
+            } else {
+                fruit(pen, at + vec2(left, 0.0), 0.055, food.kind, look);
+            }
+            let c = at + vec2(right, 0.0);
+            if savour.force < 0.0 {
+                let red = paint(0.72, 0.12, 0.10);
+                pen.limb(c + vec2(-0.05, -0.05), c + vec2(0.05, 0.05), 0.026, red);
+                pen.limb(c + vec2(-0.05, 0.05), c + vec2(0.05, -0.05), 0.026, red);
+            } else {
+                let green = paint(0.16, 0.46, 0.18);
+                pen.limb(c + vec2(-0.06, 0.0), c + vec2(-0.015, -0.05), 0.026, green);
+                pen.limb(c + vec2(-0.015, -0.05), c + vec2(0.065, 0.055), 0.026, green);
+            }
+        }
+        Note::Truth(Truth::Yields(tool, thing)) => {
+            let c = at + vec2(left, 0.0);
+            match thing {
+                Thing::Tree | Thing::Trunk => {
+                    pen.limb(c - vec2(0.0, 0.075), c + vec2(0.0, 0.07), 0.030, brown);
+                    if *thing == Thing::Tree {
+                        pen.dot(c + vec2(0.0, 0.035), 0.055, paint(0.18, 0.44, 0.20));
+                    } else {
+                        pen.limb(c + vec2(0.0, 0.02), c + vec2(0.04, 0.05), 0.018, brown);
+                    }
+                }
+                Thing::Log => piece(left, Cut::Log),
+                Thing::Billet => piece(left, Cut::Billet),
+                Thing::Grass => blades(pen, c, paint(0.20, 0.48, 0.18)),
+                Thing::Rock => stone(pen, c, 0.075, look),
+                Thing::Water => pen.oval(c, vec2(0.07, 0.04), paint(0.20, 0.40, 0.75)),
+            }
+            match tool {
+                Tool::Stone => stone(pen, at, 0.038, look),
+                Tool::Stick => pen.limb(at - vec2(0.02, 0.05), at + vec2(0.02, 0.05), 0.022, brown),
+                Tool::Hand => pen.dot(at, 0.026, paint(0.86, 0.62, 0.46)),
+            }
+            match (tool, thing) {
+                (_, Thing::Tree) => piece(right, Cut::Stick),
+                (Tool::Stone, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
+                (Tool::Stone, Thing::Log) => piece(right, Cut::Billet),
+                (Tool::Stone, Thing::Billet) => piece(right, Cut::Plank),
+                (_, Thing::Grass) => blades(pen, at + vec2(right, 0.0), paint(0.62, 0.55, 0.25)),
+                (_, Thing::Rock) => stone(pen, at + vec2(right, 0.0), 0.045, look),
+                _ => {}
+            }
+        }
+        Note::Truth(Truth::Burns(fuel)) => {
+            if *fuel == Fuel::Wood {
+                piece(left, Cut::Stick);
+            }
+            blaze(pen, at + vec2(right, 0.0), look);
+        }
+        Note::Truth(Truth::FireParts) => blaze(pen, at + vec2(left, 0.0), look),
+        // Чёрный круг, а рядом человек, от которого остался один контур.
+        Note::Truth(Truth::DarkTakes | Truth::Vanishing) => {
+            pen.dot(at + vec2(left, 0.0), 0.075, paint(0.04, 0.04, 0.07));
+            let ghost = |a: Vec2, b: Vec2| pen.limb(at + a, at + b, 0.016, brown.with_alpha(0.75));
+            pen.dot(at + vec2(right, 0.05), 0.028, brown.with_alpha(0.75));
+            ghost(vec2(right, 0.02), vec2(right, -0.03));
+            ghost(vec2(right, -0.03), vec2(right - 0.035, -0.08));
+            ghost(vec2(right, -0.03), vec2(right + 0.035, -0.08));
+        }
+    }
+}
+
+fn blades(pen: &Pen, at: Vec2, c: Color) {
+    for x in [-0.035, 0.0, 0.035] {
+        pen.limb(at + vec2(x * 0.5, -0.06), at + vec2(x * 1.6, 0.06), 0.018, c);
+    }
+}
+
+fn blaze(pen: &Pen, at: Vec2, look: Look) {
+    let tongue = |k: f32| [vec2(-0.055, -0.06), vec2(0.055, -0.06), vec2(0.0, 0.085)].map(|p| at + p * k);
+    pen.shape(&tongue(1.0), look.paint(Color::new(0.90, 0.32, 0.08, 1.0)));
+    pen.shape(&tongue(0.55), look.paint(Color::new(1.0, 0.76, 0.25, 1.0)));
 }

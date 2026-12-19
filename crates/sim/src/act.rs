@@ -29,6 +29,8 @@ const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
 const PEER_TICKS: u32 = 35;
 const CARVE_TICKS: u32 = 90;
+/// На один знак.
+const READ_TICKS: u32 = 15;
 const REMEMBER_TICKS: u32 = 110;
 const QUARREL_TICKS: u32 = 60;
 const APOLOGY_TICKS: u32 = 50;
@@ -441,7 +443,7 @@ impl World {
             }
             Action::Carve(id, hex) => {
                 let left = self.settlers[i].carried(Item::Wood(Cut::Stick)).checked_sub(POST_WOOD);
-                let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
+                let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && !self.hallowed(hex);
                 let (Some(left), true) = (left, free) else {
                     return Failed;
                 };
@@ -454,6 +456,33 @@ impl World {
                 self.spend_logs(i, POST_WOOD, false);
                 self.settlers[i].carry = (left > 0).then_some((Item::Wood(Cut::Stick), left));
                 Done
+            }
+            Action::Inscribe(hex) => {
+                let plank = Item::Wood(Cut::Plank);
+                let left = self.settlers[i].carried(plank).checked_sub(1);
+                let free = self.is_safe(hex) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
+                let (Some(left), true, true) = (left, free, self.settlers[i].has_stone) else {
+                    return Failed;
+                };
+                if !labour(work, CARVE_TICKS) {
+                    return Going;
+                }
+                if !self.inscribe(i, hex) {
+                    return Failed;
+                }
+                self.spend_logs(i, 1, false);
+                self.settlers[i].carry = (left > 0).then_some((plank, left));
+                Done
+            }
+            Action::Read(hex) => {
+                let Some(tablet) = self.tablet_at(hex) else {
+                    return Failed;
+                };
+                let ticks = READ_TICKS * (1 + self.settlers[i].unread(tablet) as u32);
+                if !labour(work, ticks) {
+                    return Going;
+                }
+                if self.peruse(i, hex) { Done } else { Failed }
             }
             Action::Remember(id) => {
                 if *work == 40 {
@@ -1023,7 +1052,7 @@ impl World {
             return;
         }
         let open = self.furniture_at(goal).is_none()
-            && self.grave_at(goal).is_none()
+            && !self.hallowed(goal)
             && self.is_safe(goal)
             && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
         if open && goal != Hex::ORIGIN {

@@ -256,6 +256,10 @@ pub enum Goal {
     Bury(u32, Hex),
     /// Прийти к столбику и вспомнить.
     Mourn(u32),
+    /// Вырезать на доске то, что знаешь.
+    Inscribe(Hex),
+    /// Прочесть, что вырезали другие.
+    Read(Hex),
     /// Высказать обиду в лицо.
     Quarrel(u32),
     /// Попросить прощения.
@@ -280,6 +284,7 @@ impl Goal {
             | Goal::Refuel(h)
             | Goal::Build(h)
             | Goal::Furnish(_, h)
+            | Goal::Inscribe(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -296,6 +301,7 @@ impl Goal {
             (Goal::Drink(_), Goal::Drink(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
+            (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
             (Goal::Drive(_), Goal::Drive(_)) => true,
@@ -314,6 +320,8 @@ impl Goal {
                 | Goal::Dress(_)
                 | Goal::Warm
                 | Goal::Furnish(..)
+                | Goal::Inscribe(_)
+                | Goal::Read(_)
                 | Goal::Gathering
                 | Goal::Gather(..)
                 | Goal::Probe(..)
@@ -372,6 +380,8 @@ impl Goal {
             Goal::Stray(Spell::Voice(_)) => "идти на голос",
             Goal::Bury(..) => "проводить в память",
             Goal::Mourn(_) => "вспомнить",
+            Goal::Inscribe(_) => "записать, что знает",
+            Goal::Read(_) => "прочесть доску",
             Goal::Quarrel(_) => "высказать обиду",
             Goal::Amend(_) => "помириться",
             Goal::Mediate(..) => "помирить других",
@@ -418,6 +428,8 @@ pub struct Settler {
     pub lore: Vec<Belief>,
     pub truths: Vec<(Truth, Source)>,
     pub embers: Vec<Ember>,
+    /// Какие знаки на резных досках уже прочитаны.
+    pub(crate) read: Vec<u32>,
     /// Каких пород дрова в руках.
     pub(crate) logs: Logs,
     /// Что заткнуто за пояс.
@@ -492,6 +504,7 @@ impl Settler {
             lore: Vec::new(),
             truths: Truth::INBORN.map(|t| (t, Source::Before)).to_vec(),
             embers: Vec::new(),
+            read: Vec::new(),
             logs: Logs::default(),
             has_stick: false,
             has_stone: false,

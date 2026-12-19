@@ -457,7 +457,7 @@ impl World {
             return;
         }
         s.lore.retain(|b| b.food != food);
-        s.lore.push(Belief { food, savour, told_by: None, sure: true });
+        s.lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
         // Догадка по сходству была, а вышло наоборот.
         let wrong = hoped.is_some_and(|h| h * savour.force < 0.0 && (h - savour.force).abs() > 0.3);
         let line = match (savour.effect().unwrap_or(""), savour.taste) {

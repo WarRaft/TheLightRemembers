@@ -173,7 +173,7 @@ impl World {
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)
             && self.furniture_at(hex).is_none()
-            && self.grave_at(hex).is_none()
+            && !self.hallowed(hex)
             && !self.sites.contains(&hex)
             && self.lamps.iter().all(|l| l.pos != hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))

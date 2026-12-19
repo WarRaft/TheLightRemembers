@@ -227,7 +227,7 @@ impl World {
         let mut places: Vec<Hex> = grave
             .neighbors()
             .into_iter()
-            .filter(|&h| home.contains(&h) && self.furniture_at(h).is_none() && self.grave_at(h).is_none())
+            .filter(|&h| home.contains(&h) && self.furniture_at(h).is_none() && !self.hallowed(h))
             .collect();
         // Сперва те, откуда лицо освещено огнём.
         places.sort_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));

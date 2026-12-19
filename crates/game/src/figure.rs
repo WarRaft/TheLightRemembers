@@ -347,7 +347,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         Some(Action::Stray(Spell::Voice(_), _)) => (idle.0, vec2(0.48, 0.98 + (t * 2.5).sin() * 0.05)),
         Some(Action::Knock) if working => (vec2(0.24, 0.80), vec2(0.40, 0.86 + (t * 16.0).sin() * 0.10)),
         Some(Action::Rouse(_)) if working => (vec2(0.38, 0.84), vec2(0.46 + (t * 14.0).sin() * 0.04, 0.90)),
-        Some(Action::Carve(..)) if working => (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05)),
+        Some(Action::Carve(..) | Action::Inscribe(_)) if working => {
+            (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05))
+        }
         Some(Action::Remember(_)) if working => (vec2(0.02, 0.60), vec2(0.08, 0.58)),
         Some(Action::Drink(_)) if working => {
             let sip = (t * 2.2).sin().max(0.0);
@@ -459,7 +461,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, t: f32) {
             pen.limb(hand, hand + vec2(-0.08, 0.10), 0.04, wood);
             pen.dot(hand + vec2(-0.08, 0.10), 0.055, wood);
         }
-        Some(Action::Carve(..)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
+        Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..)) => {
             // Камнем, как молотком.

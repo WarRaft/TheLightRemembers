@@ -80,6 +80,9 @@ pub enum Action {
     /// Вырезать имя погибшего на столбике.
     Carve(u32, Hex),
     Remember(u32),
+    /// Вырезать знак на доске.
+    Inscribe(Hex),
+    Read(Hex),
     /// Высказать обиду.
     Confront(u32),
     Apologize(u32),
@@ -176,6 +179,7 @@ impl Sketch {
             }
             Action::Stuff(_) => self.spend(BED_FIBER),
             Action::Carve(..) => self.spend(POST_WOOD),
+            Action::Inscribe(_) => self.spend(1),
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
@@ -213,6 +217,10 @@ impl Action {
             }
             Action::Knock | Action::Remember(_) => vec![Fact::HandsFree],
             Action::Carve(_, hex) => vec![Fact::Holding(Item::Wood(Cut::Stick), POST_WOOD), Fact::Near(hex, 1)],
+            Action::Inscribe(hex) => {
+                vec![Fact::Armed(Tool::Stone), Fact::Holding(Item::Wood(Cut::Plank), 1), Fact::Near(hex, 1)]
+            }
+            Action::Read(hex) => vec![Fact::Near(hex, 1)],
             Action::Rouse(id)
             | Action::Confront(id)
             | Action::Apologize(id)
@@ -280,6 +288,7 @@ impl Action {
             | Action::Craft(..)
             | Action::Stuff(_)
             | Action::Carve(..)
+            | Action::Inscribe(_)
             | Action::Sew(_)
             | Action::PutOn(_)
             | Action::WarmUp
@@ -289,7 +298,7 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].slots,
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
-            Action::Peer | Action::Beckon => Slots::LEGS.and(Slots::HEAD),
+            Action::Peer | Action::Beckon | Action::Read(_) => Slots::LEGS.and(Slots::HEAD),
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) => Slots::ALL,
@@ -339,7 +348,8 @@ impl Action {
             Action::Peer => "вглядываться",
             Action::Knock => "стучать",
             Action::Rouse(_) => "будить",
-            Action::Carve(..) => "вырезать",
+            Action::Carve(..) | Action::Inscribe(_) => "вырезать",
+            Action::Read(_) => "читать",
             Action::Remember(_) => "вспоминать",
             Action::Confront(_) => "высказать",
             Action::Apologize(_) => "просить",
@@ -359,6 +369,7 @@ impl Action {
             Action::Go { to: Hex::ORIGIN, .. } => "костёр".into(),
             Action::Go { to, .. } => match world.furniture_at(to) {
                 Some(f) => f.piece.label().into(),
+                None if world.tablet_at(to).is_some() => "резная доска".into(),
                 None => format!("точка {}, {}", to.q, to.r),
             },
             Action::Take(item, n) => format!("{} ×{n}", item.label()),
@@ -406,6 +417,8 @@ impl Action {
             Action::Carve(id, _) | Action::Remember(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
+            Action::Inscribe(_) => "знак на доске".into(),
+            Action::Read(_) => "резную доску".into(),
             Action::Peer => "во тьму".into(),
             Action::Confront(id) => format!("обиду: {}", name(id)),
             Action::Apologize(_) => "прощения".into(),
@@ -521,6 +534,8 @@ impl World {
                 // С ношей к столбику не приходят.
                 vec![Fact::HandsFree, place, Fact::Done(Action::Remember(id))]
             }
+            Goal::Inscribe(hex) => vec![Fact::Done(Action::Inscribe(hex))],
+            Goal::Read(hex) => vec![Fact::Done(Action::Read(hex))],
             Goal::Quarrel(id) => vec![Fact::Done(Action::Confront(id))],
             Goal::Amend(id) => vec![Fact::Done(Action::Apologize(id))],
             Goal::Mediate(id, other) => vec![Fact::Done(Action::Persuade(id, other))],

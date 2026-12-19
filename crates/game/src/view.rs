@@ -8,7 +8,8 @@ use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Terrain, Tile, World, noise, world,
+    Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Tablet, Terrain, Tile, World, noise, record,
+    world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -344,6 +345,7 @@ impl View {
             Light(usize),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
+            Tablet(&'a Tablet),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -367,6 +369,9 @@ impl View {
                 things.push((hex.to_plane().into(), Thing::Grave(hex, f)));
             }
         }
+        for t in world.tablets() {
+            things.push((t.pos.to_plane().into(), Thing::Tablet(t)));
+        }
         for s in world.shades() {
             things.push((self.shade(s), Thing::Shade(s)));
         }
@@ -389,6 +394,7 @@ impl View {
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
+                Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
                 Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
@@ -692,6 +698,30 @@ impl View {
         }
     }
 
+    /// Резные доски между двумя столбами: каждый знак — своя доска.
+    fn draw_tablet(&self, p: Vec2, z: f32, tablet: &Tablet) {
+        let under = self.look(tablet.pos);
+        // Вырезанное тьма не забирает.
+        let look = Look { brightness: under.brightness.max(0.14), warmth: under.warmth.max(0.5), ..under };
+        let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+        let (post, dark, board) = (paint(0.42, 0.32, 0.23), paint(0.24, 0.18, 0.15), paint(0.84, 0.69, 0.48));
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        shadow(p, z * 0.55);
+        const ROW: f32 = 0.235;
+        let top = 0.34 + ROW * (record::SIGNS / 2) as f32;
+        for x in [-0.60, 0.0, 0.60] {
+            pen.limb(vec2(x, 0.0), vec2(x, top), 0.07, post);
+            pen.limb(vec2(x + 0.02, 0.0), vec2(x + 0.02, top), 0.03, dark);
+        }
+        for (k, sign) in tablet.signs.iter().enumerate() {
+            let at = vec2(if k % 2 == 0 { -0.30 } else { 0.30 }, top - ROW * ((k / 2) as f32 + 0.5));
+            let frame = |w: f32, h: f32| [vec2(-w, -h), vec2(w, -h), vec2(w, h), vec2(-w, h)].map(|c| at + c);
+            pen.shape(&frame(0.29, 0.108), dark);
+            pen.shape(&frame(0.28, 0.098), board);
+            produce::sign(&pen, at, &sign.note, look);
+        }
+    }
+
     /// Что стоит на столе: перед каждым — то, чем он занят.
     fn lay_table(&self, world: &World, pen: Pen, look: Look, table: Hex) {
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
@@ -824,7 +854,7 @@ impl View {
             | Action::Drink(h)
             | Action::Craft(_, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
-            Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;
                 Some(camera.to_screen(grave.to_plane()).x)

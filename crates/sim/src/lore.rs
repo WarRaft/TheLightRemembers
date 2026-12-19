@@ -25,6 +25,8 @@ pub struct Belief {
     /// Узнано от того, кто ел сам, или на себе. Иначе это слух: за ним может
     /// стоять и чужой опыт, и просто чья-то догадка, а отличить их нельзя.
     pub sure: bool,
+    /// Прочитано на резной доске.
+    pub carved: bool,
 }
 
 /// Чем щупают мир. Камень и палку носят за поясом.
@@ -252,6 +254,8 @@ pub enum Source {
     Before,
     Seen,
     Told(u32),
+    /// Прочёл на доске, которую вырезал этот человек.
+    Carved(u32),
 }
 
 /// Догадка по сходству.
@@ -370,7 +374,7 @@ impl World {
     fn hunch_for(&self, from: &Settler, to: &Settler, food: Food) -> Option<Belief> {
         let hunch = from.surmise(food)?;
         let open = to.belief(food).is_none() && to.guess(food).is_none_or(|own| own.faith < hunch.faith);
-        open.then_some(Belief { food, savour: hunch.alike.savour, told_by: None, sure: false })
+        open.then_some(Belief { food, savour: hunch.alike.savour, told_by: None, sure: false, carved: false })
     }
 
     /// Лежит ли в запасе что-то, о чём стоило бы спросить.
@@ -447,7 +451,7 @@ impl World {
         let refuted = s.belief(food).is_some();
         s.lore.retain(|b| b.food != food);
         // «Наверное» до слушателя не доходит: запоминают само утверждение.
-        s.lore.push(Belief { food, savour, told_by: Some(teacher), sure });
+        s.lore.push(Belief { food, savour, told_by: Some(teacher), sure, carved: false });
         self.stats.taught += 1;
         self.stats.rumours += hunch as u32;
         self.log(match (hunch, refuted) {

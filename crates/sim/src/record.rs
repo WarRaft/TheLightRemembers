@@ -1,0 +1,237 @@
+//! Запись знаний: резные доски переживают тех, кто их вырезал.
+//!
+//! Знак режут камнем на доске. Тьма вырезанного не стирает, но и правды знак не
+//! обещает: вырезать можно и слух. Чтобы узнать, что там, нужно подойти и прочесть.
+
+use crate::fruit::Savour;
+use crate::house::HOME_RADIUS;
+use crate::lore::{Belief, Source, Truth};
+use crate::society::Value;
+use crate::{Food, Goal, Hex, Settler, World};
+
+/// Сколько знаков помещается на одном месте.
+pub const SIGNS: usize = 8;
+/// О более слабом действии еды не пишут.
+const NOTEWORTHY: f32 = 0.35;
+const FEELING_TICKS: u64 = 1_500;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Note {
+    Truth(Truth),
+    Food(Food, Savour),
+}
+
+impl Note {
+    /// Об одном ли и том же речь, пусть и по-разному.
+    fn same_subject(&self, other: &Note) -> bool {
+        match (self, other) {
+            (Note::Truth(a), Note::Truth(b)) => a == b,
+            (Note::Food(a, _), Note::Food(b, _)) => a == b,
+            _ => false,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Note::Truth(truth) => {
+                let (what, how) = truth.label();
+                format!("{what} = {how}")
+            }
+            Note::Food(food, savour) => format!("{} = {}", food.label(), savour.gist()),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Sign {
+    pub(crate) id: u32,
+    pub note: Note,
+    /// Кто вырезал.
+    pub by: u32,
+}
+
+/// Место, где стоят резные доски.
+#[derive(Clone, Debug)]
+pub struct Tablet {
+    pub pos: Hex,
+    pub signs: Vec<Sign>,
+}
+
+impl Settler {
+    /// Сколько знаков здесь человек ещё не читал.
+    pub(crate) fn unread(&self, tablet: &Tablet) -> usize {
+        tablet.signs.iter().filter(|s| !self.read.contains(&s.id)).count()
+    }
+
+    /// Неправда на доске видна только тому, кто пробовал сам.
+    fn disproves(&self, note: &Note) -> bool {
+        let Note::Food(food, savour) = note else { return false };
+        self.tasted(*food) && self.belief(*food).is_some_and(|b| b.savour.gist() != savour.gist())
+    }
+}
+
+impl World {
+    pub fn tablets(&self) -> &[Tablet] {
+        &self.tablets
+    }
+
+    pub fn tablet_at(&self, hex: Hex) -> Option<&Tablet> {
+        self.tablets.iter().find(|t| t.pos == hex)
+    }
+
+    /// Стоит ли здесь то, что тьме не стереть: столбик с именем или резная доска.
+    pub(crate) fn hallowed(&self, hex: Hex) -> bool {
+        self.grave_at(hex).is_some() || self.tablet_at(hex).is_some()
+    }
+
+    /// Имя и живого, и погибшего.
+    pub fn name_of(&self, id: u32) -> Option<&'static str> {
+        self.person(id).map(|p| p.name).or_else(|| self.fallen_by_id(id).map(|f| f.name))
+    }
+
+    /// Что человек вырезал бы: сперва исправил бы неправду, потом записал главное,
+    /// потом — чем полезна и чем опасна еда. Пока не прочёл чужого, своего не пишет.
+    pub(crate) fn note_from(&self, s: &Settler) -> Option<Note> {
+        if self.tablets.iter().any(|t| s.unread(t) > 0) {
+            return None;
+        }
+        let carved = || self.tablets.iter().flat_map(|t| &t.signs).map(|s| &s.note);
+        if let Some(&Note::Food(food, _)) = carved().find(|n| s.disproves(n)) {
+            return s.belief(food).map(|b| Note::Food(food, b.savour));
+        }
+        let fresh = |note: &Note| !carved().any(|n| n.same_subject(note));
+        let learnt = Truth::VITAL.into_iter().filter(|t| !Truth::INBORN.contains(t) && s.holds(*t));
+        learnt.map(Note::Truth).find(fresh).or_else(|| {
+            let strong = s.lore.iter().filter(|b| b.savour.force.abs() > NOTEWORTHY);
+            let strong = strong.filter(|b| fresh(&Note::Food(b.food, b.savour)));
+            let best = strong.max_by(|a, b| a.savour.force.abs().total_cmp(&b.savour.force.abs()))?;
+            Some(Note::Food(best.food, best.savour))
+        })
+    }
+
+    /// Уже начатое место: там, где написана неправда, или там, где ещё есть куда писать.
+    fn begun_for(&self, note: &Note) -> Option<Hex> {
+        let wrong = self.tablets.iter().find(|t| t.signs.iter().any(|s| s.note.same_subject(note)));
+        wrong.or_else(|| self.tablets.iter().find(|t| t.signs.len() < SIGNS)).map(|t| t.pos)
+    }
+
+    /// Где вырезать: на начатом месте, а если такого нет — на новом.
+    fn place_for(&self, note: &Note) -> Option<Hex> {
+        if let Some(pos) = self.begun_for(note) {
+            return self.is_safe(pos).then_some(pos);
+        }
+        let near = |h: Hex| self.furniture.iter().filter(|f| f.pos.distance(h) <= 1).count();
+        let table = self.table();
+        self.around_fire(HOME_RADIUS)
+            .into_iter()
+            .filter(|&h| self.vacant(h) && table.is_none_or(|t| t.distance(h) > 1))
+            .min_by_key(|&h| (near(h), h.distance(Hex::ORIGIN), h.q, h.r))
+    }
+
+    pub(crate) fn weigh_records(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if let Goal::Inscribe(_) | Goal::Read(_) = s.goal {
+            return options.push((s.goal, 0.6));
+        }
+        let unread = self.tablets.iter().filter(|t| self.is_safe(t.pos)).map(|t| (s.unread(t), t.pos));
+        if let Some((n, pos)) = unread.filter(|u| u.0 > 0).max_by_key(|&(n, h)| (n, h.q, h.r)) {
+            // Чем меньше человек знает о мире, тем важнее ему зарубки.
+            let need = if s.heedless() { 0.35 } else { 0.0 };
+            options.push((Goal::Read(pos), 0.25 + 0.05 * n as f32 + need));
+            return;
+        }
+        let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Inscribe(_)));
+        if busy || self.is_high() || !self.boards_to_spare() {
+            return;
+        }
+        if let Some(hex) = self.note_from(s).and_then(|note| self.place_for(&note)) {
+            // Потеряв кого-то, понимают, как легко всё забывается.
+            let loss = if self.fallen.is_empty() { 0.0 } else { 0.1 };
+            options.push((Goal::Inscribe(hex), 0.26 + 0.1 * s.cares(Value::Duty) + loss));
+        }
+    }
+
+    /// Вырезать знак. Что именно, решают уже с камнем в руке.
+    pub(crate) fn inscribe(&mut self, i: usize, hex: Hex) -> bool {
+        let fits = |n: &Note| self.begun_for(n).is_none_or(|begun| begun == hex);
+        let Some(note) = self.note_from(&self.settlers[i]).filter(fits) else {
+            return false;
+        };
+        let (me, name) = (self.settlers[i].id, self.settlers[i].name);
+        self.last_sign += 1;
+        let sign = Sign { id: self.last_sign, note, by: me };
+        self.settlers[i].read.push(sign.id);
+        let k = self.tablets.iter().position(|t| t.pos == hex).unwrap_or_else(|| {
+            self.tablets.push(Tablet { pos: hex, signs: Vec::new() });
+            self.tablets.len() - 1
+        });
+        let signs = &mut self.tablets[k].signs;
+        let old = signs.iter().position(|s| s.note.same_subject(&note));
+        match old {
+            Some(at) => signs[at] = sign,
+            None => signs.push(sign),
+        }
+        self.stats.carved += 1;
+        self.settlers[i].feel(("след на дереве", 6.0), self.tick + FEELING_TICKS);
+        let verb =
+            if old.is_some() { "исправляет на доске" } else { "вырезает на доске" };
+        self.log(format!("{name} {verb}: {}", note.label()));
+        true
+    }
+
+    /// Прочесть всё, чего ещё не читал. Своему опыту верят больше, чем доске.
+    pub(crate) fn peruse(&mut self, i: usize, hex: Hex) -> bool {
+        let Some(tablet) = self.tablet_at(hex) else { return false };
+        let s = &self.settlers[i];
+        let (me, name) = (s.id, s.name);
+        let fresh: Vec<Sign> = tablet.signs.iter().filter(|x| !s.read.contains(&x.id)).cloned().collect();
+        let mut learnt = Vec::new();
+        let mut lie = false;
+        for sign in fresh {
+            let s = &mut self.settlers[i];
+            s.read.push(sign.id);
+            lie |= s.disproves(&sign.note);
+            let news = match sign.note {
+                Note::Truth(truth) => {
+                    let news = !s.holds(truth);
+                    s.realize(truth, Source::Carved(sign.by));
+                    news
+                }
+                Note::Food(food, savour) => {
+                    // Исправленный знак переубеждает того, кто знал это с доски.
+                    let news = s.belief(food).is_none_or(|b| b.carved && b.savour.gist() != savour.gist());
+                    if news {
+                        s.lore.retain(|b| b.food != food);
+                        s.lore.push(Belief { food, savour, told_by: Some(sign.by), sure: false, carved: true });
+                    }
+                    news
+                }
+            };
+            if news {
+                learnt.push(sign);
+            }
+        }
+        let until = self.tick + FEELING_TICKS;
+        let mut line = None;
+        if let Some(first) = learnt.first() {
+            for sign in &learnt {
+                self.change_regard(me, sign.by, (0.0, 0.0, 3.0));
+            }
+            let more = if learnt.len() > 1 { format!(" и ещё {}", learnt.len() - 1) } else { String::new() };
+            self.stats.perused += learnt.len() as u32;
+            self.log(format!("{name} узнаёт с доски: {}{more}", first.note.label()));
+            let gone = learnt.iter().any(|s| self.person(s.by).is_none());
+            let feeling =
+                if gone { ("голос тех, кого нет", 8.0) } else { ("чужая мудрость", 5.0) };
+            self.settlers[i].feel(feeling, until);
+            line = Some("Вот оно что!");
+        }
+        if lie {
+            line = Some("Да это же неправда!");
+        }
+        if let Some(line) = line {
+            self.settlers[i].speech = Some((line, self.tick + 40));
+        }
+        true
+    }
+}

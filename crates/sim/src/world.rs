@@ -7,7 +7,8 @@ use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
 use crate::{
-    Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Terrain, Wear, noise, terrain,
+    Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
+    terrain,
 };
 
 pub const TICKS_PER_SECOND: u32 = 10;
@@ -116,6 +117,9 @@ pub struct Stats {
     /// Догадки, рассказанные вслух, и слухи, которые опровергла проба.
     pub rumours: u32,
     pub refuted: u32,
+    /// Знаки на резных досках и знания, которые с них прочли.
+    pub carved: u32,
+    pub perused: u32,
     pub together: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
     pub burnt: u32,
@@ -151,6 +155,8 @@ pub struct World {
     pub(crate) shades: Vec<Shade>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
+    pub(crate) tablets: Vec<Tablet>,
+    pub(crate) last_sign: u32,
     /// Кто как относится к кому; ключ — от кого и к кому.
     pub(crate) regards: HashMap<(u32, u32), Regard>,
     pub(crate) sea: Sea,
@@ -208,6 +214,8 @@ impl World {
             shades: Vec::new(),
             watch: None,
             fallen: Vec::new(),
+            tablets: Vec::new(),
+            last_sign: 0,
             regards: HashMap::new(),
             sea: Sea::new(seed),
             table_until: 0,
@@ -388,7 +396,8 @@ impl World {
     fn forget(&mut self) {
         let now = self.tick;
         // Гекс с именем тьма стереть не может.
-        let named: HexSet = self.fallen.iter().filter_map(|f| f.grave).collect();
+        let named: HexSet =
+            self.fallen.iter().filter_map(|f| f.grave).chain(self.tablets.iter().map(|t| t.pos)).collect();
         self.tiles.retain(|h, t| named.contains(h) || t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS));
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
@@ -540,7 +549,7 @@ impl World {
         let buildable = self.is_safe(hex)
             && self.tiles[&hex].terrain.passable()
             && self.furniture_at(hex).is_none()
-            && self.grave_at(hex).is_none();
+            && !self.hallowed(hex);
         if !removed && buildable {
             self.sites.push(hex);
         }
@@ -632,7 +641,7 @@ mod tests {
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
-    use crate::{Action, Belief, Deed, Food, Fuel, Goal, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
+    use crate::{Action, Belief, Deed, Food, Fuel, Goal, Note, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
 
     const ENDLESS: f32 = 1e6;
     const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
@@ -1224,7 +1233,7 @@ mod tests {
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
         let wrong = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
         let round = Food { kind: RED_ROUND, stewed: false };
-        world.settlers[0].lore = vec![Belief { food: round, savour: wrong, told_by: None, sure: true }];
+        world.settlers[0].lore = vec![Belief { food: round, savour: wrong, told_by: None, sure: true, carved: false }];
         let pass = |w: &mut World, from: usize, to: usize| {
             while let Some(news) = w.news_for(&w.settlers[from], &w.settlers[to]) {
                 w.teach(from, to, news);
@@ -1252,6 +1261,62 @@ mod tests {
             let known = world.settlers[k].belief(food).unwrap();
             assert!(known.sure && known.savour.force == truth.force);
         }
+    }
+
+    #[test]
+    fn carved_knowledge_outlives_people() {
+        let mut world = wise(1);
+        until(&mut world, 12_000, "главное вырезано", |w| {
+            w.tablets.iter().flat_map(|t| &t.signs).any(|s| matches!(s.note, Note::Truth(Truth::DarkTakes)))
+        });
+        // Никого из прежних не осталось, а новый человек подходит и читает.
+        let hex = world.tablets[0].pos;
+        let author = world.tablets[0].signs[0].by;
+        while !world.settlers.is_empty() {
+            let dead = world.settlers.remove(0);
+            world.mourn(dead);
+        }
+        world.spawn(Hex::new(1, 0));
+        assert!(world.settlers[0].heedless());
+        assert!(world.name_of(author).is_some(), "имя того, кто вырезал, помнят");
+        until(&mut world, 1_500, "новичок прочёл", |w| !w.settlers[0].heedless());
+        let source = world.settlers[0].truths.iter().find(|t| t.0 == Truth::DarkTakes).unwrap().1;
+        assert_eq!(source, Source::Carved(author));
+        // Даже без света резная доска не исчезает.
+        world.settlers.clear();
+        world.lamps[0].fuel = 0.0;
+        run(&mut world, 2 * MEMORY_TICKS);
+        assert!(world.tile(hex).is_some() && world.tablet_at(hex).is_some());
+    }
+
+    #[test]
+    fn a_carved_mistake_is_corrected_by_who_tasted() {
+        let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
+        world.spawn(Hex::new(0, 1));
+        let food = Food { kind: RED_ROUND, stewed: false };
+        let truth = *world.savour(food);
+        let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
+        let savour = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        for s in &mut world.settlers {
+            s.truths.clear();
+        }
+        // Первый верит слуху и вырезает его, второй читает.
+        world.settlers[0].lore.push(Belief { food, savour, told_by: Some(9), sure: false, carved: false });
+        let hex = Hex::new(2, 1);
+        world.tablets.push(Tablet { pos: hex, signs: Vec::new() });
+        assert!(world.inscribe(0, hex) && !world.inscribe(0, hex), "дважды одно и то же не пишут");
+        assert!(world.note_from(&world.settlers[1]).is_none(), "сперва читают, потом пишут");
+        assert!(world.peruse(1, hex));
+        let read = *world.settlers[1].belief(food).unwrap();
+        assert!(read.carved && !read.sure && read.savour.force == force);
+        // Третий пробовал сам: доске он не верит и исправляет её.
+        world.ingest(2, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }));
+        assert!(world.peruse(2, hex) && world.settlers[2].tasted(food));
+        assert!(world.inscribe(2, hex));
+        assert_eq!(world.tablets[0].signs.len(), 1);
+        // Кто знал это с доски, перечитав, узнаёт правду.
+        assert!(world.peruse(1, hex));
+        assert_eq!(world.settlers[1].belief(food).unwrap().savour.force, truth.force);
     }
 
     #[test]
@@ -1383,6 +1448,7 @@ mod tests {
             savour: savour(-0.9),
             told_by: None,
             sure: true,
+            carved: false,
         });
         let guess = world.settlers[0].guess(red_sharp).unwrap();
         assert_eq!(guess.alike.food.kind, RED_ROUND);

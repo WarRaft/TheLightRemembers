@@ -6,7 +6,9 @@ use macroquad::prelude::*;
 use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
-use tlr_sim::{Belief, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World, world};
+use tlr_sim::{
+    Belief, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World, world,
+};
 
 use crate::figure;
 use crate::pen::Pen;
@@ -79,6 +81,7 @@ impl Hud {
         self.bubbles(world, view, camera);
         self.whose(world, camera);
         self.epitaph(world, camera);
+        self.carvings(world, camera);
         let edge = self.stock(world);
         let mut command = self.speeds(speed, edge + 10.0);
         command = self.people(world, selected).or(command);
@@ -350,6 +353,25 @@ impl Hud {
         }
     }
 
+    /// Под курсором резная доска: что на ней и кто это вырезал. Правда ли это, не сказано.
+    fn carvings(&self, world: &World, camera: &Camera) {
+        let mouse = Vec2::from(mouse_position());
+        let at = camera.to_plane(mouse);
+        let Some(t) = world.tablet_at(Hex::from_plane(at.x, at.y)) else {
+            return;
+        };
+        let line = |s: &Sign| format!("{} ({})", s.note.label(), world.name_of(s.by).unwrap_or("кто-то"));
+        let lines: Vec<String> = t.signs.iter().map(line).collect();
+        let width = lines.iter().map(|l| self.width(l, 14.0)).fold(0.0, f32::max) + 24.0;
+        let height = 16.0 + 19.0 * lines.len() as f32;
+        let (x, y) = (mouse.x + 16.0, mouse.y + 14.0);
+        let r = Rect::new(x.min(screen_width() - width), y.min(screen_height() - height), width, height);
+        rounded(r, 8.0, PAPER);
+        for (k, line) in lines.iter().enumerate() {
+            self.text(line, r.x + 12.0, r.y + 22.0 + 19.0 * k as f32, 14.0, PALE);
+        }
+    }
+
     fn ending(&self, world: &World) {
         let x = screen_width() / 2.0;
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
@@ -552,6 +574,7 @@ impl Hud {
                     Source::Before => "с самого начала".into(),
                     Source::Seen => "свой опыт".into(),
                     Source::Told(id) => source(world, Some(*id)),
+                    Source::Carved(id) => carved_by(world, *id),
                 };
                 self.text(&from, x + self.width(&line, 14.0) + 10.0, y, 12.0, DIM);
                 y += 20.0;
@@ -727,19 +750,22 @@ fn vain(s: &Settler) -> Vec<String> {
 fn source(world: &World, told_by: Option<u32>) -> String {
     match told_by {
         None => "на своём опыте".into(),
-        Some(id) => {
-            world.person(id).map_or("со слов погибшего".into(), |p| format!("со слов: {}", p.name))
-        }
+        Some(id) => world.name_of(id).map_or("с чужих слов".into(), |name| format!("со слов: {name}")),
     }
 }
 
 /// Видел ли рассказчик это сам. Правдив ли слух, не знает ни человек, ни игрок.
 fn hearsay(world: &World, b: &Belief) -> String {
-    match b.told_by.and_then(|id| world.person(id)) {
+    match b.told_by {
         _ if b.sure => source(world, b.told_by),
-        Some(p) => format!("слух, говорит {}", p.name),
+        Some(id) if b.carved => carved_by(world, id),
+        Some(id) => world.name_of(id).map_or("слух".into(), |name| format!("слух, говорит {name}")),
         None => "слух".into(),
     }
+}
+
+fn carved_by(world: &World, id: u32) -> String {
+    world.name_of(id).map_or("с резной доски".into(), |name| format!("с доски: {name}"))
 }
 
 /// Догадки о том, что лежит в запасе и ждёт первой пробы.

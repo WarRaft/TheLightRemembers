@@ -34,8 +34,7 @@ impl World {
             let hex = Hex::new(q, r);
             let cost = came_from[&hex].1;
             // Точная цель одна, выбирать не из чего.
-            let free =
-                || !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && self.grave_at(hex).is_none();
+            let free = || !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && !self.hallowed(hex);
             if hex.distance(goal) <= reach && (reach == 0 || free()) {
                 let mut path = Vec::new();
                 let mut at = hex;
@@ -54,8 +53,7 @@ impl World {
                     continue;
                 }
                 // По постелям и лавкам не топчутся, если можно обойти.
-                let next_cost =
-                    cost + if self.furniture_at(next).is_some() || self.grave_at(next).is_some() { 3 } else { 1 };
+                let next_cost = cost + if self.furniture_at(next).is_some() || self.hallowed(next) { 3 } else { 1 };
                 if came_from.get(&next).is_none_or(|&(_, c)| next_cost < c) {
                     came_from.insert(next, (hex, next_cost));
                     let estimate = next_cost + next.distance(goal);

@@ -161,7 +161,7 @@ impl World {
         };
         let post = near
             .into_keys()
-            .filter(|&h| self.furniture_at(h).is_none() && self.grave_at(h).is_none() && !self.occupied(h, s.id))
+            .filter(|&h| self.furniture_at(h).is_none() && !self.hallowed(h) && !self.occupied(h, s.id))
             .min_by(|a, b| off(a).total_cmp(&off(b)).then((a.q, a.r).cmp(&(b.q, b.r))))?;
         Some(if drunk.is_some() { (Goal::Drive(post), 1.5) } else { (Goal::Watch(post), 0.75) })
     }

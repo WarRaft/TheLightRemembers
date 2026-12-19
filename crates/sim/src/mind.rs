@@ -256,6 +256,7 @@ impl World {
             self.weigh_company(i, &mut options);
             self.weigh_home(i, &mut options);
             self.weigh_memory(i, &mut options);
+            self.weigh_records(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
@@ -813,12 +814,30 @@ impl World {
         0.8 * (1.0 - self.stock(Item::Wood(Cut::Stick)) as f32 / want).max(0.0)
     }
 
-    /// Не хватает ли поленьев на доски для стола и лавок.
-    fn board_need(&self) -> f32 {
+    /// Сколько досок не хватает дому и сколько есть, считая нетёсаные поленья.
+    fn boards(&self) -> (u32, u32) {
         let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
         let missing = [Piece::Table, Piece::Bench].into_iter().find(|&p| lacks(p));
         let ready = self.stock(Item::Wood(Cut::Billet)).max(self.stock(Item::Wood(Cut::Plank)));
-        if missing.is_some_and(|p| ready < p.wood().1) { 0.45 } else { 0.0 }
+        (missing.map_or(0, |p| p.wood().1), ready)
+    }
+
+    /// Сперва стол и лавки, а резать знаки — на том, что осталось.
+    pub(crate) fn boards_to_spare(&self) -> bool {
+        let (missing, ready) = self.boards();
+        self.table().is_some() && ready > missing
+    }
+
+    /// Не хватает ли поленьев на доски: для дома или чтобы записать важное.
+    fn board_need(&self) -> f32 {
+        let (missing, ready) = self.boards();
+        if ready < missing {
+            0.45
+        } else if ready == 0 && self.table().is_some() && self.settlers.iter().any(|s| self.note_from(s).is_some()) {
+            0.3
+        } else {
+            0.0
+        }
     }
 
     /// Насколько поселению не хватает ресурса, 0..1.
