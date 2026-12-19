@@ -418,7 +418,7 @@ impl Hud {
                 let grudges = sorest(s).count();
                 let sore = if grudges > 0 { 31.0 + 36.0 * grudges as f32 } else { 0.0 };
                 let people = world.settlers().len().saturating_sub(1);
-                324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
+                370.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 430.0,
             Tab::World => {
@@ -519,7 +519,19 @@ impl Hud {
     fn tab_soul(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
         let [first, second] = s.creed();
         self.text(&format!("Дорожит: {}, {}", first.label(), second.label()), x, y, 15.0, PALE);
-        y += 25.0;
+        y += 22.0;
+        let [first, second] = s.leanings();
+        let leanings = format!("По душе: {}, {}", first.label(), second.label());
+        // Длинная пара не влезает в строку и печатается мельче.
+        let size = if self.width(&leanings, 15.0) > width { 12.0 } else { 15.0 };
+        self.text(&leanings, x, y, size, PALE);
+        y += 22.0;
+        let (line, color) = match s.favourite {
+            Some(p) => (format!("Любимое занятие: {}", p.label()), FLAME),
+            None => ("Любимого занятия пока нет".into(), DIM),
+        };
+        self.text(&line, x, y, 15.0, color);
+        y += 27.0;
         let feelings = [
             ("Настроение", s.mood()),
             ("Выдержка", 100.0 - s.strain),

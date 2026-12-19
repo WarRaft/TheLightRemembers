@@ -10,7 +10,6 @@ use crate::wood::{BILLETS_PER_LOG, Cut};
 use crate::{Item, Settler, Terrain, Tile, Value, World};
 
 /// С какого расстояния видно, что у соседа получилось.
-const SIGHT: u32 = 4;
 /// Насколько верят слуху — как самой близкой догадке.
 const HEARSAY: f32 = 0.7;
 /// Догадку слабее этой держат при себе: одной общей формы мало.
@@ -447,21 +446,6 @@ impl World {
         Kind::all()
             .flat_map(|kind| [false, true].map(|stewed| Food { kind, stewed }))
             .filter(|&food| Item::foods().any(|item| item.food() == Some(food) && self.stock(item) > 0))
-    }
-
-    /// Открытие на глазах у всех, кто рядом и не спит.
-    pub(crate) fn witness(&mut self, i: usize, truth: Truth) {
-        let (pos, name) = (self.settlers[i].pos, self.settlers[i].name);
-        let news = !self.settlers.iter().any(|s| s.holds(truth));
-        for (j, s) in self.settlers.iter_mut().enumerate() {
-            if j == i || (s.pos.distance(pos) <= SIGHT && !s.asleep()) {
-                s.realize(truth, Source::Seen);
-            }
-        }
-        if news {
-            let (what, how) = truth.label();
-            self.log(format!("{name}, открытие: {what} = {how}"));
-        }
     }
 
     /// Человек видит, как исчезают его руки, и делает вывод: это тьма.

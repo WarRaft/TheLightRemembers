@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use crate::Pursuit;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
@@ -164,25 +165,31 @@ pub enum Trait {
     Cheerful,
     Sleepy,
     Hungry,
+    /// Любит сводить действие с предметом и смотреть, что выйдет.
+    Curious,
+    /// Умеет проводить досуг и за лишнюю работу не хватается.
+    Idle,
 }
 
 impl Trait {
-    const ALL: [Trait; 8] = [
+    const ALL: [Trait; 10] = [
         Trait::Brave,
         Trait::Chatty,
         Trait::Kind,
         Trait::Sleepy,
+        Trait::Curious,
         Trait::Careful,
         Trait::Grumpy,
         Trait::Cheerful,
+        Trait::Idle,
         Trait::Hungry,
     ];
 
-    /// Две черты из разных половин списка не противоречат друг другу, кроме
-    /// смелости с осторожностью — их сдвиг исключает.
+    /// Две черты из разных половин списка не противоречат друг другу, а стоящие друг
+    /// напротив друга вместе не выпадают: смелость с осторожностью, сонливость с праздностью.
     fn pair(roll: u64) -> [Trait; 2] {
-        let first = (roll % 4) as usize;
-        let second = 4 + (first + 1 + (roll / 4 % 3) as usize) % 4;
+        let first = (roll % 5) as usize;
+        let second = 5 + (first + 1 + (roll / 5 % 4) as usize) % 5;
         [Self::ALL[first], Self::ALL[second]]
     }
 
@@ -196,6 +203,8 @@ impl Trait {
             Trait::Cheerful => "весёлый нрав",
             Trait::Sleepy => "любовь поспать",
             Trait::Hungry => "большой аппетит",
+            Trait::Curious => "любознательность",
+            Trait::Idle => "праздность",
         }
     }
 }
@@ -439,6 +448,11 @@ pub struct Settler {
     pub fatigue: f32,
     pub loneliness: f32,
     pub boredom: f32,
+    /// Насколько человек втянулся в каждое занятие, 0..1.
+    pub(crate) practice: [f32; Pursuit::COUNT],
+    pub favourite: Option<Pursuit>,
+    /// Когда в голову придёт новая затея.
+    pub(crate) idea_at: u64,
     pub chill: f32,
     /// Сама не растёт: пить хочется только от съеденного.
     pub thirst: f32,
@@ -521,6 +535,9 @@ impl Settler {
             fatigue: 40.0 * roll(1),
             loneliness: 30.0 + 30.0 * roll(2),
             boredom: 40.0 * roll(3),
+            practice: [0.0; Pursuit::COUNT],
+            favourite: None,
+            idea_at: 0,
             chill: 0.0,
             thirst: 0.0,
             health: 100.0,

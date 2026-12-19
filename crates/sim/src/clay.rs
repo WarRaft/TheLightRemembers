@@ -2,7 +2,6 @@
 //! Горшок над костром один на всех. Вечного горшка нет, и по трещинам видно, сколько ему осталось.
 
 use crate::settler::Trait;
-use crate::society::Value;
 use crate::{Goal, Hex, Item, Settler, Thing, Tool, Truth, World, noise};
 
 /// Столько глины уходит на горшок.
@@ -128,8 +127,10 @@ impl World {
         if busy || self.is_high() || s.carry.is_some_and(|c| c.0 != Item::Clay) {
             return;
         }
-        let wonder = 0.25 + 0.15 * s.cares(Value::Daring) + 0.1 * s.boredom / 100.0;
-        let eager = if s.holds(Truth::DryHardens) { 0.45 } else { wonder };
+        // Кто не знает, что выйдет, берётся за это только из любопытства.
+        let Some(eager) = (if s.holds(Truth::DryHardens) { Some(0.45) } else { s.leisure(self.tick) }) else {
+            return;
+        };
         match self.drying() {
             Some(dryness) if dryness >= 1.0 || !self.patient(s) => {
                 if self.lamps[0].fuel > 12.0 {

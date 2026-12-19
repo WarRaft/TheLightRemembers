@@ -52,6 +52,9 @@ impl World {
             return;
         }
         let mut options = self.weigh(i);
+        for (goal, score) in &mut options {
+            *score = self.settlers[i].sway(*goal, *score);
+        }
         let current = self.settlers[i].goal;
         let now = self.tick;
         let given_up = &mut self.settlers[i].given_up;
@@ -424,98 +427,8 @@ impl World {
         }
     }
 
-    /// Незнакомое тянет потрогать: рукой, палкой, камнем. И бросить в огонь тоже.
-    fn weigh_wonder(
-        &self,
-        i: usize,
-        safe: bool,
-        around: &[Option<(u32, i32, i32)>; Thing::COUNT],
-        options: &mut Vec<(Goal, f32)>,
-    ) {
-        let s = &self.settlers[i];
-        let wonder = 0.2 + 0.15 * s.cares(Value::Daring) + 0.15 * s.boredom / 100.0;
-        let burns = s.holds(Truth::Burns(Fuel::Wood));
-        let rock = safe && around[Thing::Rock as usize].is_some();
-        let spare_stick = safe && s.carry.is_none() && self.stock(Item::Wood(Cut::Stick)) > 4;
-        let at_hand = |tool| match tool {
-            Tool::Stick => s.has_stick || spare_stick,
-            _ => self.can_arm(s, tool, rock),
-        };
-        let taken =
-            |tool, thing| self.others_after(i, |g| matches!(g, Goal::Probe(a, b, _) if (a, b) == (tool, thing))) > 0.0;
-        // Дров мало, а где их взять, неизвестно: тут уж пробуют всё подряд.
-        let want = if burns { self.fuel_need() } else { 0.0 };
-        let mut best: Option<(Goal, f32)> = None;
-        let mut offer = |goal, score| {
-            if best.as_ref().is_none_or(|b| score > b.1) {
-                best = Some((goal, score));
-            }
-        };
-        for tool in Tool::ALL.into_iter().filter(|&t| at_hand(t)) {
-            for thing in Thing::WILD.into_iter().filter(|&t| tool.tries(t)) {
-                let spot = match (tool, thing) {
-                    (Tool::Flake, Thing::Trunk) if !s.holds(Truth::Yields(tool, thing)) => self.nearest_bark(i),
-                    _ => around[thing as usize],
-                };
-                let Some((d, q, r)) = spot else { continue };
-                let fits = thing.gives(tool).is_none_or(|(item, _)| s.room(item) > 0);
-                if !fits || s.holds(Truth::Yields(tool, thing)) || taken(tool, thing) {
-                    continue;
-                }
-                let woody = if matches!(thing, Thing::Tree | Thing::Trunk | Thing::Log) { want } else { 0.0 };
-                let score = wonder + 0.6 * woody - 0.01 * d as f32;
-                offer(Goal::Probe(tool, thing, Hex::new(q, r)), score.max(if safe { 0.0 } else { 0.85 * woody }));
-            }
-        }
-        let tried = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) || taken(Tool::Hand, Thing::Fiber);
-        let free = s.carry.is_none_or(|c| c.0 == Item::Fiber);
-        if safe && free && !tried && self.stock(Item::Fiber) + s.carried(Item::Fiber) >= ROPE_FIBER {
-            offer(Goal::Probe(Tool::Hand, Thing::Fiber, Hex::ORIGIN), wonder + 0.1);
-        }
-        // Скол режет, но ствола не берёт, а палкой удар сильнее. Отсюда и мысль их связать.
-        let hint = [(Tool::Flake, Thing::Trunk), (Tool::Stick, Thing::Tree), (Tool::Hand, Thing::Fiber)];
-        let ripe = hint.into_iter().all(|(a, b)| s.holds(Truth::Yields(a, b))) && !s.holds(Truth::Axe);
-        let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
-        if safe && ripe && !rival && (s.carry.is_none() || s.goal == Goal::Bind) && self.has_parts(s, rock) {
-            offer(Goal::Bind, wonder + 0.15);
-        }
-        let billet = (Tool::Axe, Thing::Billet);
-        let idle = s.carry.is_none() || matches!(s.goal, Goal::Probe(_, Thing::Billet, _));
-        let have = self.stock(Item::Wood(Cut::Billet)) + s.carried(Item::Wood(Cut::Billet)) > 0;
-        if safe
-            && idle
-            && have
-            && at_hand(billet.0)
-            && !s.holds(Truth::Yields(billet.0, billet.1))
-            && !taken(billet.0, billet.1)
-        {
-            offer(Goal::Probe(billet.0, billet.1, Hex::ORIGIN), wonder + 0.2);
-        }
-        options.extend(best);
-
-        if safe && matches!(s.goal, Goal::Burn(_)) {
-            // С вещью в руках у огня не передумывают.
-            options.push((s.goal, 0.8));
-            return;
-        }
-        let trying = self.others_after(i, |g| matches!(g, Goal::Burn(_))) > 0.0;
-        let untried = |item: Item| Fuel::of(item).is_some_and(|f| !s.holds(Truth::Burns(f)));
-        let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
-        // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
-        let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
-        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Pelt].into_iter().chain(Item::foods());
-        let stuff = stuff.filter(|&k| self.stock(k) > 0 && untried(k) && (spare(k) || fading > 0.6));
-        let stuff: Vec<Item> = stuff.collect();
-        // Сперва осматриваются, а играть с огнём начинают от скуки или от нужды.
-        let moved = s.boredom > 48.0 || fading > 0.45;
-        if safe && moved && !trying && s.carry.is_none() && !stuff.is_empty() {
-            let item = stuff[self.whim(s, 61, stuff.len())];
-            options.push((Goal::Burn(item), 0.8 * wonder + 1.2 * fading.powi(2)));
-        }
-    }
-
     /// Достанет ли человек такой инструмент: он уже за поясом или его есть из чего сделать.
-    fn can_arm(&self, s: &Settler, tool: Tool, rock: bool) -> bool {
+    pub(crate) fn can_arm(&self, s: &Settler, tool: Tool, rock: bool) -> bool {
         let knows = |tool, thing| s.holds(Truth::Yields(tool, thing));
         s.wields(tool)
             || match tool {
@@ -528,13 +441,13 @@ impl World {
     }
 
     /// Есть ли из чего связать топор.
-    fn has_parts(&self, s: &Settler, rock: bool) -> bool {
+    pub(crate) fn has_parts(&self, s: &Settler, rock: bool) -> bool {
         let twist = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= ROPE_FIBER;
         self.can_arm(s, Tool::Flake, rock) && self.can_arm(s, Tool::Stick, rock) && (s.has_rope || twist)
     }
 
     /// Ближний голый ствол, с которого ещё не сняли кору.
-    fn nearest_bark(&self, i: usize) -> Option<(u32, i32, i32)> {
+    pub(crate) fn nearest_bark(&self, i: usize) -> Option<(u32, i32, i32)> {
         let s = &self.settlers[i];
         let barked = |h: &Hex| self.tiles.get(h).is_some_and(|t| !t.bare && Thing::at(t) == Some(Thing::Trunk));
         let near = self.reachable(s.pos, s.torch > 0 || s.heedless()).into_iter();
@@ -570,7 +483,7 @@ impl World {
     }
 
     /// Сколько ещё людей заняты тем же.
-    fn others_after(&self, i: usize, same: impl Fn(Goal) -> bool) -> f32 {
+    pub(crate) fn others_after(&self, i: usize, same: impl Fn(Goal) -> bool) -> f32 {
         self.settlers.iter().enumerate().filter(|(j, o)| *j != i && same(o.goal)).count() as f32
     }
 
@@ -869,7 +782,7 @@ impl World {
     }
 
     /// Прихоть: случайна, но держится какое-то время.
-    fn whim(&self, s: &Settler, salt: u64, choices: usize) -> usize {
+    pub(crate) fn whim(&self, s: &Settler, salt: u64, choices: usize) -> usize {
         (noise::hash(self.seed ^ salt, s.id as i64, self.hour(), 0) % choices as u64) as usize
     }
 
@@ -883,7 +796,7 @@ impl World {
     }
 
     /// Насколько мало дров, если мерить огнём, а не штуками.
-    fn fuel_need(&self) -> f32 {
+    pub(crate) fn fuel_need(&self) -> f32 {
         (1.0 - self.firewood() / (15.0 + 8.0 * self.lamps.len() as f32)).max(0.0)
     }
 

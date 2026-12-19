@@ -1,0 +1,231 @@
+//! Откуда берутся открытия. Путей три, и ни один не перебирает мир по списку.
+//!
+//! - **Случай.** Занят своим делом, а вещь сама показала, на что годится. Бывает с каждым.
+//! - **Нужда.** Дров нет, огонь слабеет: пробуют всё, что под рукой.
+//! - **Опыт.** Действие и предмет, которые ещё не сводили вместе. Этим занимаются на досуге: любознательные чаще, остальные реже.
+
+use crate::act::ROPE_FIBER;
+use crate::lore::{Fuel, Source, Thing, Tool, Truth};
+use crate::plan::Into;
+use crate::{Action, Cut, Goal, Hex, Item, World, noise};
+
+const FEELING_TICKS: u64 = 1_500;
+/// Дальше этого ради опыта не ходят.
+const STROLL: u32 = 12;
+
+type Spot = Option<(u32, i32, i32)>;
+
+impl Goal {
+    /// Затея ради ответа, а не ради пользы.
+    pub(crate) fn experiment(self) -> bool {
+        matches!(self, Goal::Probe(..) | Goal::Burn(_) | Goal::Bind | Goal::Mould | Goal::Harden)
+    }
+}
+
+impl World {
+    /// Незнакомое пробуют от нужды, а на досуге — из любопытства.
+    pub(crate) fn weigh_wonder(
+        &self,
+        i: usize,
+        safe: bool,
+        around: &[Spot; Thing::COUNT],
+        options: &mut Vec<(Goal, f32)>,
+    ) {
+        let s = &self.settlers[i];
+        if safe && matches!(s.goal, Goal::Burn(_)) {
+            // С вещью в руках у огня не передумывают.
+            options.push((s.goal, 0.8));
+            return;
+        }
+        let burns = s.holds(Truth::Burns(Fuel::Wood));
+        // Дров мало, а где их взять, неизвестно: тут уж пробуют всё подряд.
+        let want = if burns { self.fuel_need() } else { 0.0 };
+        let mut best: Option<(Goal, f32)> = None;
+        let mut ideas = Vec::new();
+        for (goal, steps) in self.unknown(i, safe, around) {
+            let Goal::Probe(tool, thing, _) = goal else { continue };
+            let woody = if matches!(thing, Thing::Tree | Thing::Trunk | Thing::Log) { want } else { 0.0 };
+            let mut need = if safe { 0.6 * woody } else { 0.85 * woody };
+            if safe && tool == Tool::Axe && s.has_axe {
+                // Новый топор в руках — сам по себе повод.
+                need = need.max(0.4);
+            }
+            let score = need - 0.01 * steps as f32;
+            if need > 0.0 && best.is_none_or(|b| score > b.1) {
+                best = Some((goal, score));
+            }
+            if steps <= STROLL {
+                ideas.push(goal);
+            }
+        }
+        options.extend(best);
+        if !safe {
+            return;
+        }
+
+        let trying = self.others_after(i, |g| matches!(g, Goal::Burn(_))) > 0.0;
+        let untried = |item: Item| Fuel::of(item).is_some_and(|f| !s.holds(Truth::Burns(f)));
+        let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
+        // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
+        let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
+        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Pelt].into_iter().chain(Item::foods());
+        let stuff = stuff.filter(|&k| self.stock(k) > 0 && untried(k) && (spare(k) || fading > 0.6));
+        let stuff: Vec<Item> = stuff.collect();
+        if !trying && s.carry.is_none() && !stuff.is_empty() {
+            let item = stuff[self.whim(s, 61, stuff.len())];
+            ideas.push(Goal::Burn(item));
+            if fading > 0.45 {
+                options.push((Goal::Burn(item), 1.2 * fading.powi(2)));
+            }
+        }
+        // Скол режет, но ствола не берёт, а палкой удар сильнее. Отсюда и мысль их связать.
+        let hint = [(Tool::Flake, Thing::Trunk), (Tool::Stick, Thing::Tree), (Tool::Hand, Thing::Fiber)];
+        let ripe = hint.into_iter().all(|(a, b)| s.holds(Truth::Yields(a, b))) && !s.holds(Truth::Axe);
+        let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
+        let rock = around[Thing::Rock as usize].is_some();
+        let bind = ripe && !rival && self.has_parts(s, rock);
+
+        // Начатый доводят до конца, даже если в голове уже новый.
+        let free = s.carry.is_none() || s.goal.experiment();
+        let Some(score) = s.leisure(self.tick).filter(|_| free && !self.is_high()) else { return };
+        let begun = ideas.iter().copied().find(|g| g.same_kind(s.goal));
+        if bind && begun.is_none() {
+            options.push((Goal::Bind, score + 0.05));
+        } else if !ideas.is_empty() {
+            let idea = begun.unwrap_or_else(|| ideas[self.whim(s, 67, ideas.len())]);
+            options.push((idea, score));
+        }
+    }
+
+    /// Чего человек ещё не пробовал, но мог бы: инструмент, вещь и сколько до неё шагов.
+    fn unknown(&self, i: usize, safe: bool, around: &[Spot; Thing::COUNT]) -> Vec<(Goal, u32)> {
+        let s = &self.settlers[i];
+        let rock = safe && around[Thing::Rock as usize].is_some();
+        let spare_stick = safe && s.carry.is_none() && self.stock(Item::Wood(Cut::Stick)) > 4;
+        let at_hand = |tool| match tool {
+            Tool::Stick => s.has_stick || spare_stick,
+            _ => self.can_arm(s, tool, rock),
+        };
+        let news = |tool, thing| {
+            let same = |g| matches!(g, Goal::Probe(a, b, _) if (a, b) == (tool, thing));
+            !s.holds(Truth::Yields(tool, thing)) && self.others_after(i, same) == 0.0
+        };
+        let mut found = Vec::new();
+        for tool in Tool::ALL.into_iter().filter(|&t| at_hand(t)) {
+            for thing in Thing::WILD.into_iter().filter(|&t| tool.tries(t) && news(tool, t)) {
+                let spot = match (tool, thing) {
+                    (Tool::Flake, Thing::Trunk) => self.nearest_bark(i),
+                    _ => around[thing as usize],
+                };
+                let Some((d, q, r)) = spot else { continue };
+                if thing.gives(tool).is_none_or(|(item, _)| s.room(item) > 0) {
+                    found.push((Goal::Probe(tool, thing, Hex::new(q, r)), d));
+                }
+            }
+        }
+        // А это пробуют у костра, с тем, что уже принесли.
+        let billet = Item::Wood(Cut::Billet);
+        let crafts = [(Tool::Hand, Thing::Fiber, Item::Fiber, ROPE_FIBER), (Tool::Axe, Thing::Billet, billet, 1)];
+        for (tool, thing, item, n) in crafts {
+            let free = s.carry.is_none_or(|c| c.0 == item);
+            if safe && free && at_hand(tool) && self.stock(item) + s.carried(item) >= n && news(tool, thing) {
+                found.push((Goal::Probe(tool, thing, Hex::ORIGIN), 0));
+            }
+        }
+        found
+    }
+
+    /// Шаг сделан. Что под ногами и под рукой, то и может себя показать.
+    pub(crate) fn stumble(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        let at = |h: Hex| self.tiles.get(&h).and_then(|t| Thing::at(t).map(|thing| (thing, t.bare)));
+        let beside = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Rock));
+        let (truth, line) = match at(s.pos) {
+            _ if beside && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Rock), "Камень упал и раскололся!"),
+            _ if beside => (Truth::Yields(Tool::Hand, Thing::Rock), "От скалы отвалился камень!"),
+            Some((Thing::Tree, _)) => (Truth::Yields(Tool::Hand, Thing::Tree), "Ветка сама сломалась!"),
+            Some((Thing::Log, _)) => (Truth::Yields(Tool::Hand, Thing::Log), "Бревно, а сдвинулось!"),
+            Some((Thing::Grass, _)) => (Truth::Yields(Tool::Hand, Thing::Grass), "Трава намоталась на ноги!"),
+            Some((Thing::Clay, _)) => (Truth::Yields(Tool::Hand, Thing::Clay), "Увязаю! А оно мнётся…"),
+            Some((Thing::Trunk, false)) if s.has_flake => {
+                (Truth::Yields(Tool::Flake, Thing::Trunk), "Скол зацепил кору!")
+            }
+            _ => return,
+        };
+        self.chance(i, truth, line, 0.01, 0.04);
+    }
+
+    /// Дело сделано, а по пути вышло ещё что-то.
+    pub(crate) fn surprise(&mut self, i: usize, action: Action) {
+        let s = &self.settlers[i];
+        let (truth, line) = match action {
+            Action::Extract(Tool::Hand, Thing::Tree, _) if s.has_stick => {
+                (Truth::Yields(Tool::Stick, Thing::Tree), "Палкой-то ловчее!")
+            }
+            Action::Extract(Tool::Hand, Thing::Grass, _) if s.has_flake => {
+                (Truth::Yields(Tool::Flake, Thing::Grass), "Скол срезал целый пук!")
+            }
+            Action::Extract(_, Thing::Grass, _) | Action::Stuff(_) => {
+                (Truth::Yields(Tool::Hand, Thing::Fiber), "Трава скрутилась в жгут!")
+            }
+            Action::Sew(wear) if wear.cost().0 == Item::Fiber => {
+                (Truth::Yields(Tool::Hand, Thing::Fiber), "Трава скрутилась в жгут!")
+            }
+            Action::Put(item, _, Into::Stock) => match Fuel::of(item) {
+                Some(fuel @ Fuel::Wood) => (Truth::Burns(fuel), "Упала в огонь — и горит!"),
+                Some(fuel) => (Truth::Burns(fuel), "Выронил в огонь…"),
+                None => return,
+            },
+            _ => return,
+        };
+        self.chance(i, truth, line, 0.05, 0.25);
+    }
+
+    /// Насколько охотно вещь выдаёт себя, у каждого мира своё и бросается один раз.
+    fn chance(&mut self, i: usize, truth: Truth, line: &'static str, min: f32, max: f32) {
+        let s = &self.settlers[i];
+        if s.holds(truth) {
+            return;
+        }
+        let key = match truth {
+            Truth::Yields(tool, thing) => tool as i64 * 16 + thing as i64,
+            Truth::Burns(fuel) => 200 + fuel as i64,
+            _ => 300,
+        };
+        let odds = min + (max - min) * noise::hash01(self.seed ^ 277, key, 0, 0);
+        if noise::hash01(self.seed ^ 281, s.id as i64, self.tick as i64, key) >= odds {
+            return;
+        }
+        self.discover(i, truth, "случай");
+        self.stats.by_chance += 1;
+        self.settlers[i].speech = Some((line, self.tick + 50));
+    }
+
+    /// Открытие: его видят и те, кто рядом. `way` — как до него дошли.
+    pub(crate) fn discover(&mut self, i: usize, truth: Truth, way: &str) {
+        const SIGHT: u32 = 4;
+        let (pos, name, until) = (self.settlers[i].pos, self.settlers[i].name, self.tick + FEELING_TICKS);
+        let news = !self.settlers.iter().any(|s| s.holds(truth));
+        for (j, s) in self.settlers.iter_mut().enumerate() {
+            if j == i || (s.pos.distance(pos) <= SIGHT && !s.asleep()) {
+                s.realize(truth, Source::Seen);
+            }
+        }
+        if news {
+            let (what, how) = truth.label();
+            self.log(format!("{name}, {way}: {what} = {how}"));
+            if !truth.futile() {
+                self.settlers[i].feel(("своё открытие", 7.0), until);
+            }
+        }
+    }
+
+    /// Что-то узнали делом: либо так и задумано, либо вышло само.
+    pub(crate) fn witness(&mut self, i: usize, truth: Truth) {
+        let trial = self.settlers[i].goal.experiment();
+        if trial && !self.settlers[i].holds(truth) {
+            self.stats.by_trial += 1;
+        }
+        self.discover(i, truth, if trial { "опыт" } else { "открытие" });
+    }
+}

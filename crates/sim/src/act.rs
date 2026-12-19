@@ -115,6 +115,17 @@ impl World {
                 s.plan.pop_front();
                 s.work = 0;
                 s.path.clear();
+                if s.plan.is_empty() && s.goal.experiment() {
+                    // Любопытство утолено до следующей затеи.
+                    s.muse(self.tick);
+                    s.boredom = (s.boredom - 25.0).max(0.0);
+                }
+                let done = s.plan.is_empty().then_some(s.goal);
+                self.surprise(i, action);
+                if let Some(goal) = done {
+                    self.practise(i, goal);
+                }
+                let s = &self.settlers[i];
                 if s.plan.is_empty() {
                     self.rethink(i);
                 }
@@ -127,6 +138,9 @@ impl World {
             return;
         };
         let progress = self.perform(i, side.action, &mut side.work);
+        if matches!(progress, Done) {
+            self.practise(i, side.goal);
+        }
         self.settlers[i].side = matches!(progress, Going).then_some(side);
     }
 
@@ -1102,6 +1116,7 @@ impl World {
                 {
                     tile.growth = tile.growth.saturating_sub(6);
                 }
+                self.stumble(i);
             } else {
                 path.clear();
             }
