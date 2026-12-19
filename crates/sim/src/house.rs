@@ -160,7 +160,8 @@ impl World {
 
     /// Ровное свободное место. У самого огня не строят: там готовят и греются.
     pub(crate) fn vacant(&self, hex: Hex) -> bool {
-        let open = |t: &crate::Tile| matches!(t.terrain, Terrain::Grass | Terrain::Dirt) && t.pelts == 0;
+        let open =
+            |t: &crate::Tile| matches!(t.terrain, Terrain::Grass | Terrain::Dirt) && t.pelts == 0 && t.crop.is_none();
         hex.distance(Hex::ORIGIN) >= 2
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)

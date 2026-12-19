@@ -1,0 +1,488 @@
+//! Плоды: что это такое, каким рождается закон и кто о нём знает.
+//!
+//! Плод — это цвет и форма. Остальное выпадает один раз, при сотворении мира,
+//! и становится законом: один цвет и одна форма — всегда одно и то же. Но для
+//! людей свойства нет, пока его никто не узнал, и само оно себя не выдаёт.
+
+use crate::lore::Belief;
+use crate::settler::Trait;
+use crate::world::GROWTH_MAX;
+use crate::{Item, Settler, Terrain, World, noise};
+
+const FEELING_TICKS: u64 = 1_500;
+/// С такого голода едят и то, от чего было плохо.
+const STARVING: f32 = 85.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    Red,
+    Orange,
+    Yellow,
+    Blue,
+    Violet,
+    White,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Как яблоко.
+    Round,
+    /// Как баклажан.
+    Long,
+    /// Как клубника или морковь.
+    Sharp,
+}
+
+/// Вид плода: то, что видно с одного взгляда.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    pub hue: Hue,
+    pub shape: Shape,
+}
+
+impl Kind {
+    pub const COUNT: usize = HUES.len() * SHAPES.len();
+
+    pub fn all() -> impl Iterator<Item = Kind> {
+        HUES.into_iter().flat_map(|hue| SHAPES.into_iter().map(move |shape| Kind { hue, shape }))
+    }
+
+    pub fn index(self) -> usize {
+        self.hue as usize * SHAPES.len() + self.shape as usize
+    }
+
+    pub fn label(self) -> String {
+        let hue = match self.hue {
+            Hue::Red => "красный",
+            Hue::Orange => "рыжий",
+            Hue::Yellow => "жёлтый",
+            Hue::Blue => "синий",
+            Hue::Violet => "лиловый",
+            Hue::White => "белый",
+        };
+        let shape = match self.shape {
+            Shape::Round => "круглый",
+            Shape::Long => "вытянутый",
+            Shape::Sharp => "острый",
+        };
+        format!("{hue} и {shape}")
+    }
+}
+
+const HUES: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Blue, Hue::Violet, Hue::White];
+const SHAPES: [Shape; 3] = [Shape::Round, Shape::Long, Shape::Sharp];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// Как вишня: в руке помещается несколько.
+    Small,
+    /// Как яблоко: в руке один.
+    Plain,
+    /// Как арбуз: нужны обе руки.
+    Big,
+}
+
+impl Size {
+    pub const ALL: [Size; 3] = [Size::Small, Size::Plain, Size::Big];
+
+    /// Сколько таких унесут эти руки.
+    pub fn fits(self, hands: u32) -> u32 {
+        match self {
+            Size::Small => hands * 4,
+            Size::Plain => hands,
+            Size::Big => hands / 2,
+        }
+    }
+
+    /// Сколько таких идёт в котёл.
+    pub(crate) fn per_pot(self) -> u32 {
+        self.fits(2).div_ceil(if self == Size::Small { 2 } else { 1 })
+    }
+
+    /// Сколько это еды на глаз.
+    fn portion(self) -> f32 {
+        [0.5, 1.0, 2.0][self as usize]
+    }
+
+    /// Каким плод выпал. У каждого вида есть свой размер, но изредка рождаются
+    /// девианты. Обычный с равным шансом мельчает или вырастает, а крайние идут
+    /// к другому краю через обычный: на каждый шаг свой бросок.
+    pub fn deviate(self, chance: f32, mut roll: impl FnMut() -> f32) -> Size {
+        match self {
+            Size::Plain if roll() < chance => {
+                if roll() < 0.5 {
+                    Size::Small
+                } else {
+                    Size::Big
+                }
+            }
+            Size::Plain => Size::Plain,
+            edge if roll() >= chance => edge,
+            _ if roll() >= chance => Size::Plain,
+            Size::Small => Size::Big,
+            Size::Big => Size::Small,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fruit {
+    pub kind: Kind,
+    pub size: Size,
+}
+
+/// Где растёт.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Bush,
+    Tree,
+    Ground,
+    /// Сверху только цветок: цвет его выдаёт, а форму нет.
+    Under,
+}
+
+/// То, что о виде говорит первый взгляд.
+#[derive(Clone, Copy, Debug)]
+pub struct Nature {
+    pub size: Size,
+    pub place: Place,
+    /// Как часто рождаются девианты.
+    pub deviance: f32,
+    /// Во сколько раз плод сильнее соседнего меньшего размера.
+    pub step: f32,
+}
+
+/// На что действует съеденное.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gift {
+    /// Бодрит или клонит в сон.
+    Vigor,
+    /// Греет или холодит.
+    Warmth,
+    /// Лечит или травит.
+    Health,
+    /// Успокаивает или тревожит.
+    Calm,
+    /// Освежает или вызывает жажду.
+    Juice,
+}
+
+/// То, что узнаёшь, только попробовав.
+#[derive(Clone, Copy, Debug)]
+pub struct Savour {
+    /// Насколько утоляет голод плод обычного размера.
+    pub satiety: f32,
+    /// От -1, горечи, до 1, сладости.
+    pub taste: f32,
+    pub gift: Gift,
+    /// От -1, вреда, до 1, пользы.
+    pub force: f32,
+}
+
+impl Savour {
+    pub fn label(&self) -> String {
+        let taste = match self.taste {
+            t if t > 0.35 => Some("сладкий"),
+            t if t < -0.35 => Some("горький"),
+            _ => None,
+        };
+        let filling = match self.satiety {
+            s if s < 35.0 => "почти не сытный",
+            _ => "утоляет голод",
+        };
+        let parts: Vec<&str> = [self.effect(), Some(filling), taste].into_iter().flatten().collect();
+        parts.join(", ")
+    }
+
+    /// Заметное действие, если оно есть.
+    pub fn effect(&self) -> Option<&'static str> {
+        Some(match (self.gift, self.force) {
+            (_, f) if f.abs() < 0.12 => return None,
+            (Gift::Vigor, f) if f > 0.0 => "бодрит",
+            (Gift::Vigor, _) => "клонит в сон",
+            (Gift::Warmth, f) if f > 0.0 => "греет",
+            (Gift::Warmth, _) => "холодит",
+            (Gift::Health, f) if f > 0.0 => "лечит",
+            (Gift::Health, _) => "крутит живот",
+            (Gift::Calm, f) if f > 0.0 => "успокаивает",
+            (Gift::Calm, _) => "тревожит",
+            (Gift::Juice, f) if f > 0.0 => "освежает",
+            (Gift::Juice, _) => "вызывает жажду",
+        })
+    }
+}
+
+/// Еда глазами того, кто её знает: вид и то, сырой он или варёный.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Food {
+    pub kind: Kind,
+    pub stewed: bool,
+}
+
+impl Food {
+    pub fn label(self) -> String {
+        format!("{}{}", self.kind.label(), if self.stewed { ", варёный" } else { "" })
+    }
+}
+
+/// Закон мира об одном виде. Выпадает один раз, при сотворении, и нерушим:
+/// что одинаково нарисовано, то одинаково и действует.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Law {
+    pub(crate) nature: Nature,
+    raw: Savour,
+    stewed: Savour,
+    /// Пробовал ли кто-нибудь: сырым и варёным.
+    tried: [bool; 2],
+}
+
+impl Law {
+    pub(crate) fn all(seed: u64) -> [Law; Kind::COUNT] {
+        std::array::from_fn(|i| {
+            let roll = |salt: u64, k| noise::hash01(seed ^ salt, i as i64, k, 0);
+            let nature = Nature {
+                size: Size::ALL[(roll(211, 0) * 3.0) as usize],
+                place: [Place::Bush, Place::Tree, Place::Ground, Place::Under][(roll(211, 1) * 4.0) as usize],
+                deviance: 0.02 + 0.10 * roll(211, 2),
+                step: 1.5 + roll(211, 3),
+            };
+            let savour = |salt, low: f32, high: f32| {
+                let swing = 2.0 * roll(salt, 3) - 1.0;
+                let gifts = [Gift::Vigor, Gift::Warmth, Gift::Health, Gift::Calm, Gift::Juice];
+                Savour {
+                    satiety: low + (high - low) * roll(salt, 0),
+                    taste: 2.0 * roll(salt, 1) - 1.0,
+                    gift: gifts[(roll(salt, 2) * 5.0) as usize],
+                    // Сильное встречается реже слабого.
+                    force: swing * swing.abs(),
+                }
+            };
+            Law { nature, raw: savour(227, 20.0, 70.0), stewed: savour(223, 45.0, 85.0), tried: [false; 2] }
+        })
+    }
+}
+
+/// Плоды, висящие или лежащие на одном гексе.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crop {
+    pub kind: Kind,
+    pub place: Place,
+    /// Сколько каких, по `Size as usize`.
+    pub left: [u32; 3],
+}
+
+impl Crop {
+    pub fn count(&self) -> u32 {
+        self.left.iter().sum()
+    }
+
+    pub fn fruits(self) -> impl Iterator<Item = (Fruit, u32)> {
+        let some = move |size: Size| (Fruit { kind: self.kind, size }, self.left[size as usize]);
+        Size::ALL.into_iter().map(some).filter(|f| f.1 > 0)
+    }
+
+    pub(crate) fn terrain(&self) -> Terrain {
+        match self.place {
+            Place::Bush => Terrain::Bush,
+            Place::Tree => Terrain::Tree,
+            Place::Ground | Place::Under => Terrain::Grass,
+        }
+    }
+
+    /// На кустах и деревьях плоды зреют заново, остальное вырастает один раз.
+    pub(crate) fn perennial(&self) -> bool {
+        matches!(self.place, Place::Bush | Place::Tree)
+    }
+
+    /// Урожай рождается целиком, и каждый плод бросает за себя сам.
+    pub(crate) fn fill(&mut self, nature: Nature, seed: u64) {
+        let mut n = 0;
+        let mut roll = || {
+            n += 1;
+            noise::hash01(seed, n, 0, 0)
+        };
+        let (few, many) = match nature.size {
+            Size::Small => (4.0, 10.0),
+            Size::Plain => (2.0, 5.0),
+            Size::Big => (1.0, 2.0),
+        };
+        let count = (few + (many - few) * roll()) as u32;
+        self.left = [0; 3];
+        for _ in 0..count {
+            self.left[nature.size.deviate(nature.deviance, &mut roll) as usize] += 1;
+        }
+    }
+}
+
+/// Как охотно тьма рождает этот вид. В каждом мире одни виды сплошь и рядом,
+/// другие попадаются раз в жизни, а третьих не встретить вовсе.
+pub(crate) fn abundance(seed: u64, kind: Kind) -> f32 {
+    noise::hash01(seed ^ 199, kind.index() as i64, 0, 0).powi(4)
+}
+
+/// Что выросло там, где тьма расщедрилась.
+pub(crate) fn pick_kind(seed: u64, roll: f32) -> Kind {
+    let total: f32 = Kind::all().map(|k| abundance(seed, k)).sum();
+    let mut left = roll * total;
+    Kind::all()
+        .find(|&k| {
+            left -= abundance(seed, k);
+            left < 0.0
+        })
+        .unwrap_or(Kind { hue: Hue::Red, shape: Shape::Round })
+}
+
+impl World {
+    /// Закон о вкусе. Людям и игроку он неведом: они видят только `Settler::lore`.
+    pub(crate) fn savour(&self, food: Food) -> &Savour {
+        let law = &self.laws[food.kind.index()];
+        if food.stewed { &law.stewed } else { &law.raw }
+    }
+
+    /// Насколько сильно действует порция: чем крупнее плод, тем сильнее.
+    pub fn power(&self, item: Item) -> f32 {
+        match item {
+            Item::Fruit(f) => {
+                let step = self.laws[f.kind.index()].nature.step;
+                step.powi(f.size as i32 - 1)
+            }
+            _ => 1.0,
+        }
+    }
+
+    pub(crate) fn would_eat(&self, s: &Settler, item: Item) -> bool {
+        item.food().is_some_and(|food| s.hunger > STARVING || self.esteem(s, food) > 0.0)
+    }
+
+    /// Стоит ли нести домой: если сырым противно, может, хоть сварить.
+    pub(crate) fn worth_carrying(&self, s: &Settler, kind: Kind) -> f32 {
+        let stewed = |stewed| self.esteem(s, Food { kind, stewed });
+        stewed(false).max(stewed(true))
+    }
+
+    /// Что человек думает о том, что растёт на гексе. Под цветком плода не видно:
+    /// остаётся вспомнить, что попадалось под такими же.
+    pub(crate) fn promise(&self, s: &Settler, crop: &Crop) -> f32 {
+        if crop.place != Place::Under {
+            return self.worth_carrying(s, crop.kind);
+        }
+        let alike = |k: &Kind| {
+            let food = |stewed| Food { kind: *k, stewed };
+            k.hue == crop.kind.hue
+                && self.laws[k.index()].nature.place == Place::Under
+                && (s.belief(food(false)).is_some() || s.belief(food(true)).is_some())
+        };
+        let known: Vec<f32> = Kind::all().filter(alike).map(|k| self.worth_carrying(s, k)).collect();
+        if known.is_empty() { 0.5 } else { known.iter().sum::<f32>() / known.len() as f32 }
+    }
+
+    /// Сколько порций в запасе этот человек согласен есть.
+    pub(crate) fn meals_for(&self, s: &Settler) -> f32 {
+        let portion = |item: Item| match item {
+            Item::Fruit(f) => f.size.portion(),
+            _ => 1.0,
+        };
+        Item::foods()
+            .filter(|&i| self.stock(i) > 0 && self.would_eat(s, i))
+            .map(|i| self.stock(i) as f32 * portion(i))
+            .sum()
+    }
+
+    /// Сколько порций в запасе годится хоть кому-то.
+    pub(crate) fn meals(&self) -> f32 {
+        self.settlers.iter().map(|s| self.meals_for(s)).fold(0.0, f32::max)
+    }
+
+    /// Что этот человек бросил бы в котёл и сколько.
+    pub(crate) fn pot_choice(&self, s: &Settler) -> Option<(Item, u32)> {
+        let ready = Item::foods().filter_map(|item| match item {
+            Item::Fruit(f) if self.stock(item) >= f.size.per_pot() => {
+                let hope = self.esteem(s, Food { kind: f.kind, stewed: true });
+                (hope > 0.0).then_some((item, f.size.per_pot(), hope + 0.02 * self.stock(item) as f32))
+            }
+            _ => None,
+        });
+        ready.max_by(|a, b| a.2.total_cmp(&b.2)).map(|(item, n, _)| (item, n))
+    }
+
+    /// Порция проглочена: закон действует, а съевший узнаёт его на себе.
+    pub(crate) fn ingest(&mut self, i: usize, item: Item) {
+        let Some(food) = item.food() else { return };
+        let (now, until) = (self.tick, self.tick + FEELING_TICKS);
+        let savour = *self.savour(food);
+        let tried = &mut self.laws[food.kind.index()].tried[food.stewed as usize];
+        let unheard = !std::mem::replace(tried, true);
+        let power = self.power(item);
+        let s = &mut self.settlers[i];
+        let novel = !s.tasted(food);
+        let hoped = s.guess(food).map(|g| g.alike.savour.force);
+        // Осторожные незнакомое сперва лизнут.
+        let sip =
+            novel && s.belief(food).is_none() && s.is(Trait::Careful) && (savour.force < 0.0 || savour.taste < -0.35);
+        let dose = if sip { 0.3 } else { 1.0 } * power;
+
+        let nudge = |need: &mut f32, by: f32| *need = (*need - by).clamp(0.0, 100.0);
+        nudge(&mut s.hunger, savour.satiety * dose);
+        let force = savour.force * dose;
+        match savour.gift {
+            Gift::Vigor => nudge(&mut s.fatigue, 35.0 * force),
+            Gift::Warmth => nudge(&mut s.chill, 45.0 * force),
+            Gift::Calm => nudge(&mut s.strain, 18.0 * force),
+            Gift::Juice => nudge(&mut s.thirst, 60.0 * force),
+            // Отравиться насмерть нельзя, но слечь — вполне.
+            Gift::Health if force < 0.0 => s.health = s.health.min((s.health + 35.0 * force).max(20.0)),
+            Gift::Health => s.health = (s.health + 35.0 * force).min(100.0),
+        }
+        let pang = match savour.gift {
+            Gift::Health if force < -0.1 => Some(("живот крутит", -8.0)),
+            Gift::Calm if force < -0.1 => Some(("тревожная еда", -5.0)),
+            Gift::Juice if force > 0.1 => Some(("свежесть", 5.0)),
+            _ => None,
+        };
+        let flavour = match savour.taste {
+            t if t > 0.35 => Some(("сладкая еда", 7.0)),
+            t if t < -0.35 => Some(("горечь во рту", -4.0)),
+            _ => None,
+        };
+        for feeling in [flavour, pang].into_iter().flatten() {
+            s.feel(feeling, until);
+        }
+        if !novel {
+            return;
+        }
+        s.lore.retain(|b| b.food != food);
+        s.lore.push(Belief { food, savour, told_by: None });
+        // Догадка по сходству была, а вышло наоборот.
+        let wrong = hoped.is_some_and(|h| h * savour.force < 0.0 && (h - savour.force).abs() > 0.3);
+        let line = match (savour.effect().unwrap_or(""), savour.taste) {
+            _ if wrong => "Вот тебе и похож!",
+            ("крутит живот", _) => "Ох… живот…",
+            ("бодрит", _) => "Сна ни в одном глазу!",
+            ("клонит в сон", _) => "Что-то глаза слипаются…",
+            ("греет", _) => "Внутри как печка!",
+            ("холодит", _) => "Бр-р, холодит!",
+            ("лечит", _) => "И болеть перестало!",
+            ("успокаивает", _) => "Как-то спокойнее стало",
+            ("освежает", _) => "Как воды напиться!",
+            ("вызывает жажду", _) => "Пить… срочно пить…",
+            ("тревожит", _) => "Сердце колотится…",
+            (_, t) if t > 0.35 => "Сладко!",
+            (_, t) if t < -0.35 => "Тьфу, горечь!",
+            _ => "Есть можно",
+        };
+        s.speech = Some((line, now + 40));
+        let name = s.name;
+        self.stats.surprised += wrong as u32;
+        if unheard {
+            self.stats.tasted += 1;
+            self.log(format!("{name}, новый вкус: {} = {}", food.label(), savour.label()));
+        }
+    }
+}
+
+impl crate::Tile {
+    /// Плоды, которые уже можно брать.
+    pub fn harvest(&self) -> Option<Crop> {
+        self.crop.filter(|c| c.count() > 0 && (!c.perennial() || self.growth >= GROWTH_MAX))
+    }
+}

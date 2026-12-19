@@ -8,12 +8,13 @@
 
 use std::collections::VecDeque;
 
+use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
 use crate::memory::POST_WOOD;
-use crate::settler::{CARRY_LIMIT, TORCH_TICKS, Wear};
+use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
-use crate::world::{LAMP_COST, POT_SIZE};
-use crate::{Goal, Hex, Item, Outburst, Piece, Settler, Slots, Spell, World};
+use crate::world::LAMP_COST;
+use crate::{Fruit, Goal, Hex, Item, Outburst, Piece, Quest, Settler, Slots, Spell, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Into {
@@ -40,7 +41,7 @@ pub enum Action {
     Take(Item, u32),
     Put(Item, u32, Into),
     Chop(Hex),
-    Pick(Hex),
+    Pick(Fruit, Hex),
     Mow(Hex),
     PickUp(Hex),
     Eat(Item),
@@ -48,7 +49,9 @@ pub enum Action {
     Cook,
     LightTorch,
     DouseTorch,
-    Search(Item, Hex),
+    Search(Quest, Hex),
+    /// Звать, пока кто-нибудь не придёт с огнём.
+    Beckon,
     Build(Hex),
     Craft(Piece, Hex),
     /// Набить постель травой.
@@ -56,6 +59,8 @@ pub enum Action {
     Sew(Wear),
     PutOn(Wear),
     WarmUp,
+    /// Пить из воды на этом гексе.
+    Drink(Hex),
     Talk(u8, u32),
     Pastime(u8),
     /// Сидеть со всеми, пока не разойдутся: заняты только ноги, есть и болтать не мешает.
@@ -110,6 +115,8 @@ struct Sketch {
     torch: bool,
     fresh_torch: bool,
     pot: bool,
+    /// Чем наполнить котёл, если он пуст.
+    recipe: Option<(Item, u32)>,
     stoked: bool,
     sewn: Option<Wear>,
     framed: Option<Hex>,
@@ -180,6 +187,7 @@ impl Action {
             | Action::Shout
             | Action::Linger
             | Action::Peer
+            | Action::Beckon
             | Action::Stray(..) => {
                 vec![]
             }
@@ -199,7 +207,7 @@ impl Action {
                 let place = if let Into::Lamp(hex) = into { hex } else { Hex::ORIGIN };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
-            Action::Chop(hex) | Action::Pick(hex) | Action::Mow(hex) | Action::PickUp(hex) => {
+            Action::Chop(hex) | Action::Pick(_, hex) | Action::Mow(hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
             Action::Sew(wear) => {
@@ -208,6 +216,7 @@ impl Action {
             }
             Action::PutOn(wear) => vec![Fact::HandsFree, Fact::Sewn(wear), BY_FIRE],
             Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
+            Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
@@ -238,7 +247,7 @@ impl Action {
             Action::Take(..) | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Chop(_)
-            | Action::Pick(_)
+            | Action::Pick(..)
             | Action::Mow(_)
             | Action::PickUp(_)
             | Action::Cook
@@ -249,12 +258,13 @@ impl Action {
             | Action::Sew(_)
             | Action::PutOn(_)
             | Action::WarmUp
+            | Action::Drink(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
             Action::Talk(t, _) => TALKS[t as usize].slots,
             Action::Pastime(p) => PASTIMES[p as usize].slots,
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
-            Action::Peer => Slots::LEGS.and(Slots::HEAD),
+            Action::Peer | Action::Beckon => Slots::LEGS.and(Slots::HEAD),
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) => Slots::ALL,
@@ -278,7 +288,7 @@ impl Action {
             Action::Take(..) => "взять",
             Action::Put(..) => "положить",
             Action::Chop(_) => "рубить",
-            Action::Pick(_) | Action::Mow(_) => "собирать",
+            Action::Pick(..) | Action::Mow(_) => "собирать",
             Action::PickUp(_) => "поднять",
             Action::Eat(_) => "есть",
             Action::Sleep => "спать",
@@ -286,12 +296,14 @@ impl Action {
             Action::LightTorch => "зажечь",
             Action::DouseTorch => "погасить",
             Action::Search(..) => "искать",
+            Action::Beckon => "звать",
             Action::Build(_) => "ставить",
             Action::Craft(..) => "мастерить",
             Action::Stuff(_) => "набивать",
             Action::Sew(_) => "шить",
             Action::PutOn(_) => "надеть",
             Action::WarmUp => "греть",
+            Action::Drink(_) => "пить",
             Action::Talk(t, _) => TALKS[t as usize].verb,
             Action::Pastime(p) => PASTIMES[p as usize].verb,
             Action::Linger => "сидеть",
@@ -333,12 +345,21 @@ impl Action {
                 format!("{} в {place}", item.label())
             }
             Action::Chop(_) => "дерево".into(),
-            Action::Pick(_) => "куст".into(),
-            Action::Eat(item) => if item == Item::Stew { "похлёбку" } else { item.label() }.into(),
+            // Пока не выкопан, это просто цветок.
+            Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
+                Some(Grows::Bush) => "плоды с куста",
+                Some(Grows::Tree) => "плоды с дерева",
+                Some(Grows::Under) => "плоды из-под цветка",
+                _ => "плоды с земли",
+            }
+            .into(),
+            Action::Beckon => "«посветите!»".into(),
+            Action::Eat(Item::Stew(_)) => "похлёбку".into(),
+            Action::Eat(item) => item.label(),
             Action::Sleep => "себя".into(),
             Action::Cook => "похлёбку".into(),
             Action::LightTorch | Action::DouseTorch => "факел".into(),
-            Action::Search(Item::Wood, _) => "лес".into(),
+            Action::Search(Quest::Wood, _) => "лес".into(),
             Action::Search(..) => "еду".into(),
             Action::Build(_) => "фонарь".into(),
             Action::Craft(piece, _) => piece.object().into(),
@@ -349,6 +370,7 @@ impl Action {
             Action::PickUp(_) => "мех".into(),
             Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
+            Action::Drink(_) => "воду".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "со всеми".into(),
             Action::Shout => "«помогите!»".into(),
@@ -380,7 +402,8 @@ impl World {
             torch: s.torch > 0,
             // С огарком во тьму не выходят, но уже ушедшие идут с тем, что есть.
             fresh_torch: s.torch > TORCH_TICKS / 2 || (s.torch > 0 && !self.is_safe(s.pos)),
-            pot: self.pot,
+            pot: self.pot.is_some(),
+            recipe: if goal == Goal::Cook { self.pot_choice(s) } else { None },
             stoked: false,
             sewn: None,
             framed: None,
@@ -416,12 +439,13 @@ impl World {
             Goal::Return => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 1), Fact::TorchOut],
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
                 Item::Wood => Action::Chop(hex),
-                Item::Berries => Action::Pick(hex),
+                Item::Fruit(fruit) => Action::Pick(fruit, hex),
                 Item::Fiber => Action::Mow(hex),
                 Item::Pelt => Action::PickUp(hex),
-                Item::Stew => return None,
+                Item::Stew(_) => return None,
             })],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
+            Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],
             Goal::Talk(talk, id) => vec![Fact::Done(Action::Talk(talk, id))],
             Goal::Pastime(p) if PASTIMES[p as usize].place == Place::Seat => {
@@ -472,12 +496,14 @@ impl World {
                 vec![Fact::Done(Action::Stray(spell, to))]
             }
             Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
+            Goal::Beckon(hex) => vec![Fact::Near(hex, 0), Fact::Done(Action::Beckon)],
+            Goal::Escort(id) => vec![Fact::Beside(Who::Person(id))],
             Goal::Refuel(hex) => {
                 let lamp = self.lamps.iter().find(|l| l.pos == hex)?;
                 let wanted = (lamp.capacity() - lamp.fuel).floor() as u32;
                 let in_hands = s.carried(Item::Wood);
                 let available = if in_hands > 0 { in_hands } else { self.stock(Item::Wood) };
-                let n = wanted.min(available).min(CARRY_LIMIT);
+                let n = wanted.min(available).min(Item::Wood.fits(s.free_hands()));
                 if n == 0 {
                     return None;
                 }
@@ -528,7 +554,10 @@ impl World {
             }
             Fact::TorchLit => Action::LightTorch,
             Fact::TorchOut => Action::DouseTorch,
-            Fact::PotFilled => Action::Put(Item::Berries, POT_SIZE, Into::Pot),
+            Fact::PotFilled => {
+                let (item, n) = sketch.recipe?;
+                Action::Put(item, n, Into::Pot)
+            }
             Fact::FireStoked => Action::Put(Item::Wood, 1, Into::Lamp(Hex::ORIGIN)),
             Fact::Sewn(wear) => Action::Sew(wear),
             Fact::Framed(hex) => Action::Craft(Piece::Bed, hex),
@@ -562,12 +591,22 @@ impl World {
         }
     }
 
-    /// Что этот человек стал бы есть: из рук, потом горячее, потом сырое.
+    /// Что этот человек стал бы есть: из рук, а потом то, что больше по душе.
     pub(crate) fn food_for(&self, s: &Settler) -> Option<Item> {
-        let in_hands = s.carry.map(|c| c.0).filter(|i| i.nutrition().is_some());
+        let in_hands = s.carry.map(|c| c.0).filter(|&i| self.would_eat(s, i));
         in_hands.or_else(|| {
-            let mut stocked = [Item::Stew, Item::Berries].into_iter();
-            stocked.find(|&i| self.is_safe(s.pos) && self.stock(i) > 0)
+            if !self.is_safe(s.pos) {
+                return None;
+            }
+            let liking = |item: Item| {
+                // Целый арбуз на лёгкий голод — расточительство.
+                let food = item.food()?;
+                let filling = s.belief(food).map_or(45.0, |b| b.savour.satiety);
+                let waste = (filling * self.power(item) - s.hunger).max(0.0) / 100.0;
+                Some((item, self.esteem(s, food) - waste))
+            };
+            let stocked = Item::foods().filter(|&i| self.stock(i) > 0 && self.would_eat(s, i));
+            stocked.filter_map(liking).max_by(|a, b| a.1.total_cmp(&b.1)).map(|best| best.0)
         })
     }
 }

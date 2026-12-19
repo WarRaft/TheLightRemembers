@@ -1,9 +1,14 @@
 use std::collections::{HashMap, VecDeque};
 
+use crate::fruit::{self, Crop, Law};
+use crate::lore::{Source, Truth};
 use crate::settler::{Garment, Trait};
 use crate::tide::Sea;
 use crate::vigil::Watch;
-use crate::{Fallen, Furniture, Hex, HexMap, HexSet, Item, Regard, Settler, Shade, Terrain, Wear, noise, terrain};
+use crate::wood::{Breed, Heat, Logs};
+use crate::{
+    Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Terrain, Wear, noise, terrain,
+};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Сколько тиков тьма ещё помнит гекс, с которого ушёл свет.
@@ -11,8 +16,7 @@ pub const MEMORY_TICKS: u64 = 20 * TICKS_PER_SECOND as u64;
 pub const TORCH_RADIUS: u32 = 4;
 pub const GROWTH_MAX: u8 = 100;
 pub const LAMP_COST: u32 = 5;
-/// Сколько ягод идёт в котёл и сколько порций похлёбки выходит.
-pub(crate) const POT_SIZE: u32 = 4;
+/// Сколько порций похлёбки выходит из котла.
 pub(crate) const STEW_PER_POT: u32 = 3;
 /// С огня слабее этого факел не зажигают.
 pub(crate) const TORCH_MIN_FUEL: f32 = 3.0;
@@ -33,13 +37,12 @@ pub struct Tile {
     pub dark_since: Option<u64>,
     /// Мех, оставшийся от рассеянных теней.
     pub pelts: u32,
+    pub crop: Option<Crop>,
+    /// Порода дерева, которое здесь растёт или могло бы вырасти.
+    pub breed: Breed,
 }
 
 impl Tile {
-    pub fn ripe(&self) -> bool {
-        self.growth >= GROWTH_MAX
-    }
-
     /// Трава, годная на пряжу. С запасом: сборщик приминает её, подходя.
     pub fn lush(&self) -> bool {
         self.growth >= GROWTH_MAX / 5 * 4
@@ -95,8 +98,14 @@ pub struct Stats {
     pub outbursts: u32,
     pub comforted: u32,
     pub shared: u32,
+    /// Открытые вкусы и ноши, которые вынесли вдвоём.
+    pub tasted: u32,
+    /// Знания, переданные в разговоре, и догадки, которые не сбылись.
+    pub taught: u32,
+    pub surprised: u32,
+    pub together: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
-    pub burnt: f32,
+    pub burnt: u32,
     pub deaths: u32,
 }
 
@@ -115,8 +124,14 @@ pub struct World {
     pub(crate) settlers: Vec<Settler>,
     /// Запас у костра, по `Item as usize`.
     stock: [u32; Item::COUNT],
-    /// Засыпаны ли ягоды в котёл над костром.
-    pub(crate) pot: bool,
+    /// Что засыпано в котёл над костром.
+    pub(crate) pot: Option<Kind>,
+    /// Законы о плодах, по `Kind::index`.
+    pub(crate) laws: [Law; Kind::COUNT],
+    /// Законы о породах, по `Breed::index`.
+    pub(crate) heats: [Heat; Breed::COUNT],
+    /// Запас дров по породам.
+    pub(crate) woodpile: Logs,
     /// Сшитое, но ещё никем не надетое.
     pub(crate) wardrobe: Vec<Garment>,
     pub(crate) furniture: Vec<Furniture>,
@@ -149,7 +164,14 @@ impl World {
     fn uninhabited(seed: u64) -> Self {
         let mut tiles = HexMap::default();
         for h in Hex::ORIGIN.neighbors().into_iter().chain([Hex::ORIGIN]) {
-            let tile = Tile { terrain: Terrain::Dirt, growth: 0, dark_since: None, pelts: 0 };
+            let tile = Tile {
+                terrain: Terrain::Dirt,
+                growth: 0,
+                dark_since: None,
+                pelts: 0,
+                crop: None,
+                breed: Breed::all()[0],
+            };
             tiles.insert(h, tile);
         }
         let mut world = Self {
@@ -161,8 +183,11 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0 }],
             sites: Vec::new(),
             settlers: Vec::new(),
-            stock: [20, 18, 0, 0, 0],
-            pot: false,
+            stock: [0; Item::COUNT],
+            pot: None,
+            laws: Law::all(seed),
+            heats: Heat::all(seed),
+            woodpile: Logs::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
             shades: Vec::new(),
@@ -175,6 +200,19 @@ impl World {
             next_id: 0,
             log: VecDeque::new(),
         };
+        for k in 0..20 {
+            world.woodpile[Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
+        }
+        // С собой принесли то, чего вокруг больше всего. Что это, никто не помнит.
+        let abundance = |k: &Kind| fruit::abundance(seed, *k);
+        let staple = Kind::all().max_by(|a, b| abundance(a).total_cmp(&abundance(b))).expect("виды есть всегда");
+        let nature = world.laws[staple.index()].nature;
+        let mut rolls = (0..).map(|k| noise::hash01(seed ^ 229, k, 0, 0));
+        let count = [22.0, 11.0, 5.0][nature.size as usize] * (0.8 + 0.4 * rolls.next().unwrap_or(0.5));
+        for _ in 0..count as u32 {
+            let size = nature.size.deviate(nature.deviance, || rolls.next().unwrap_or(1.0));
+            *world.stock_mut(Item::Fruit(Fruit { kind: staple, size })) += 1;
+        }
         world.relight();
         world
     }
@@ -217,7 +255,6 @@ impl World {
         let mut died = None;
         for lamp in &mut self.lamps {
             let was_lit = lamp.fuel > 0.0;
-            self.stats.burnt += lamp.burn_per_tick().min(lamp.fuel);
             lamp.fuel = (lamp.fuel - lamp.burn_per_tick()).max(0.0);
             if was_lit && lamp.fuel == 0.0 {
                 died = Some(lamp.is_fire());
@@ -280,6 +317,7 @@ impl World {
 
     pub(crate) fn remember(&mut self, hex: Hex) -> Terrain {
         let (seed, tick) = (self.seed, self.tick);
+        let laws = &self.laws;
         self.tiles
             .entry(hex)
             .or_insert_with(|| {
@@ -289,12 +327,23 @@ impl World {
                 let spent = tick > MEMORY_TICKS && hex.distance(Hex::ORIGIN) <= HOME_RANGE;
                 let rich = matches!(terrain, Terrain::Tree | Terrain::Bush);
                 let terrain = if spent && rich && roll % 7 > 1 { Terrain::Grass } else { terrain };
+                // Вид плода решает, где ему расти, а не наоборот.
+                let crop = (terrain == Terrain::Bush).then(|| {
+                    let luck = noise::hash(seed ^ 197, hex.q as i64, hex.r as i64, tick as i64);
+                    let kind = fruit::pick_kind(seed, noise::hash01(luck, 0, 0, 0));
+                    let nature = laws[kind.index()].nature;
+                    let mut crop = Crop { kind, place: nature.place, left: [0; 3] };
+                    crop.fill(nature, luck);
+                    crop
+                });
+                let terrain = crop.map_or(terrain, |c| c.terrain());
                 let growth = match terrain {
+                    _ if crop.is_some_and(|c| c.perennial()) && !roll.is_multiple_of(3) => GROWTH_MAX,
                     Terrain::Bush if roll.is_multiple_of(3) => (roll % 90) as u8,
-                    Terrain::Bush => GROWTH_MAX,
                     _ => (roll % 60) as u8,
                 };
-                Tile { terrain, growth, dark_since: None, pelts: 0 }
+                let breed = Breed::sprout(seed, noise::hash01(roll, 1, 0, 0));
+                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed }
             })
             .terrain
     }
@@ -322,11 +371,18 @@ impl World {
                 Terrain::Grass if tile.growth < GROWTH_MAX => {
                     tile.growth += roll.is_multiple_of(20) as u8;
                 }
-                Terrain::Bush if tile.growth < GROWTH_MAX => {
+                Terrain::Bush | Terrain::Tree if tile.growth < GROWTH_MAX && tile.crop.is_some() => {
                     tile.growth += roll.is_multiple_of(60) as u8;
+                    // Дозрело: новый урожай, и размеры бросаются заново.
+                    if tile.growth == GROWTH_MAX
+                        && let Some(crop) = &mut tile.crop
+                        && crop.count() == 0
+                    {
+                        crop.fill(self.laws[crop.kind.index()].nature, roll);
+                    }
                 }
                 // Лес под светом почти не возвращается: за ним ходят во тьму.
-                Terrain::Grass if roll.is_multiple_of(500_000) => tile.terrain = Terrain::Tree,
+                Terrain::Grass if roll.is_multiple_of(500_000) && tile.crop.is_none() => tile.terrain = Terrain::Tree,
                 _ => {}
             }
         }
@@ -339,6 +395,7 @@ impl World {
         let safe = self.is_safe(pos);
         let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
         let now = self.tick;
+        let lit = self.lit_by_friend(&self.settlers[i]);
         // На набитой траве высыпаются быстрее, чем на земле.
         let recovery = if self.in_bed(&self.settlers[i]) { 0.11 } else { 0.08 };
         let s = &mut self.settlers[i];
@@ -360,11 +417,17 @@ impl World {
                 (true, true) => -0.35,
             },
         );
+        // Без воды жажда проходит сама, но очень нескоро.
+        rise(&mut s.thirst, -0.02);
         s.torch = s.torch.saturating_sub(1);
         let suffering = (s.hunger >= 100.0) as u32 + (s.chill >= 100.0) as u32;
         s.health += if suffering > 0 { -0.12 * suffering as f32 } else { 0.05 };
         s.health = s.health.min(100.0);
-        if safe || s.torch > 0 {
+        if safe && s.fear > 20 {
+            // Из тьмы к огню — и она отстала.
+            s.realize(Truth::FireParts, Source::Seen);
+        }
+        if safe || s.torch > 0 || lit {
             s.fear = s.fear.saturating_sub(2);
         } else {
             s.fear += 1;
@@ -398,10 +461,7 @@ impl World {
     /// Когда тьма отступает, на свет выходят люди, если поселению есть чем их кормить.
     pub(crate) fn welcome(&mut self) {
         let people = self.settlers.len();
-        if people == 0
-            || people >= MAX_PEOPLE
-            || ((self.stock(Item::Berries) + self.stock(Item::Stew)) as usize) < people * 2
-        {
+        if people == 0 || people >= MAX_PEOPLE || self.meals() < people as f32 * 1.5 {
             return;
         }
         let edge = self
@@ -484,15 +544,21 @@ impl World {
     }
 
     pub fn stock(&self, item: Item) -> u32 {
-        self.stock[item as usize]
+        if item == Item::Wood { self.woodpile.iter().sum() } else { self.stock[item.index()] }
     }
 
+    /// Дрова лежат отдельно, по породам: см. `woodpile`.
     pub(crate) fn stock_mut(&mut self, item: Item) -> &mut u32 {
-        &mut self.stock[item as usize]
+        &mut self.stock[item.index()]
     }
 
     pub(crate) fn has_sewn(&self, wear: Wear) -> bool {
         self.wardrobe.iter().any(|g| g.kind == wear)
+    }
+
+    /// Светит ли кто-то рядом во тьме тому, у кого факела нет.
+    pub(crate) fn lit_by_friend(&self, s: &Settler) -> bool {
+        self.settlers.iter().any(|o| o.id != s.id && o.torch > 0 && o.pos.distance(s.pos) <= 3)
     }
 
     pub fn person(&self, id: u32) -> Option<&Settler> {
@@ -507,8 +573,8 @@ impl World {
         &self.stats
     }
 
-    /// Варится ли что-то над костром.
-    pub fn pot(&self) -> bool {
+    /// Что варится над костром.
+    pub fn pot(&self) -> Option<Kind> {
         self.pot
     }
 
@@ -520,11 +586,13 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
-    use crate::{Action, Deed, Goal, Outburst, Piece, Slots, Tide, Value};
+    use crate::{Action, Belief, Deed, Food, Goal, Outburst, Piece, Slots, Tide, Value};
 
     const ENDLESS: f32 = 1e6;
+    const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
 
     fn run(world: &mut World, ticks: u64) {
         for _ in 0..ticks {
@@ -652,7 +720,7 @@ mod tests {
     fn darkness_takes_those_without_light() {
         let mut world = World::new(1);
         world.lamps[0].fuel = 0.0;
-        *world.stock_mut(Item::Wood) = 0;
+        world.woodpile = Logs::default();
         run(&mut world, FEAR_MAX as u64 + 5);
         assert!(world.settlers.is_empty());
     }
@@ -741,8 +809,8 @@ mod tests {
             chain(&world, Goal::Cook),
             [
                 "идти костёр",
-                "взять ягоды ×4",
-                "положить ягоды в котёл",
+                "взять мелкий красный и круглый плод ×4",
+                "положить мелкий красный и круглый плод в котёл",
                 "взять дрова ×1",
                 "положить дрова в костёр",
                 "варить похлёбку",
@@ -799,9 +867,15 @@ mod tests {
         furnish(&mut world, Piece::Table, table, None);
         let bench = world.spot_for(&world.settlers[0], Piece::Bench).unwrap();
         furnish(&mut world, Piece::Bench, bench, Some(0));
-        assert_eq!(chain(&world, Goal::Eat), ["взять ягоды ×1", "идти лавка", "есть ягоды"]);
+        assert_eq!(
+            chain(&world, Goal::Eat),
+            ["взять мелкий красный и круглый плод ×1", "идти лавка", "есть мелкий красный и круглый плод"]
+        );
         world.settlers[1].pos = bench;
-        assert_eq!(chain(&world, Goal::Eat), ["взять ягоды ×1", "есть ягоды"]);
+        assert_eq!(
+            chain(&world, Goal::Eat),
+            ["взять мелкий красный и круглый плод ×1", "есть мелкий красный и круглый плод"]
+        );
     }
 
     #[test]
@@ -839,14 +913,18 @@ mod tests {
         let mut world = World::new(1);
         world.settlers[0].pos = Hex::new(4, 0);
         world.settlers[0].carry = Some((Item::Wood, 4));
-        assert_eq!(chain(&world, Goal::Eat), ["идти костёр", "положить дрова в запас", "взять ягоды ×1", "есть ягоды"]);
+        let meal = world.food_for(&Settler::new(1, 0, Hex::new(1, 0))).unwrap().label();
+        assert_eq!(
+            chain(&world, Goal::Eat),
+            ["идти костёр", "положить дрова в запас", &format!("взять {meal} ×1"), &format!("есть {meal}")]
+        );
     }
 
     #[test]
     fn eats_on_the_go_but_not_asleep() {
         let mut world = World::new(1);
         world.settlers.truncate(1);
-        let eat = Side { goal: Goal::Eat, action: Action::Eat(Item::Berries), work: 1 };
+        let eat = Side { goal: Goal::Eat, action: Action::Eat(Item::Stew(RED_ROUND)), work: 1 };
         let s = &mut world.settlers[0];
         s.hunger = 50.0;
         s.side = Some(eat);
@@ -996,6 +1074,171 @@ mod tests {
         assert!(outside[1..].iter().all(|&h| world.tile(h).is_none()));
     }
 
+    #[test]
+    fn what_looks_the_same_works_the_same() {
+        let food = Food { kind: RED_ROUND, stewed: false };
+        let item = |size| Item::Fruit(Fruit { kind: RED_ROUND, size });
+        let mut world = World::new(1);
+        let law = |w: &World| {
+            let s = w.savour(food);
+            (s.satiety, s.taste, s.force)
+        };
+        let born = law(&world);
+        assert!(world.settlers[0].belief(food).is_none(), "до первой пробы о свойстве не знает никто");
+        for (k, size) in Size::ALL.into_iter().enumerate() {
+            world.tick += 5_000;
+            world.ingest(k % 2, item(size));
+            let known = world.settlers[k % 2].belief(food).unwrap().savour;
+            assert_eq!((known.satiety, known.taste, known.force), born);
+        }
+        // Размер виден глазом, и от него зависит только сила.
+        let power = Size::ALL.map(|size| world.power(item(size)));
+        assert!(power[0] < power[1] && power[1] == 1.0 && power[1] < power[2]);
+        // А в другом мире те же плоды уже другие.
+        assert_ne!(law(&World::new(2)), born);
+    }
+
+    #[test]
+    fn deviants_are_rare_and_extremes_rarer() {
+        let mut n = 0;
+        let mut roll = || {
+            n += 1;
+            noise::hash01(5, n, 0, 0)
+        };
+        let mut spread = |size: Size| {
+            let mut count = [0; 3];
+            for _ in 0..100_000 {
+                count[size.deviate(0.1, &mut roll) as usize] += 1;
+            }
+            count
+        };
+        let close = |n: i32, want: i32| (n - want).abs() < want / 8 + 60;
+        let [small, _, big] = spread(Size::Plain);
+        assert!(close(small, 5_000) && close(big, 5_000), "{small} {big}");
+        // Через край два броска подряд: десятая часть от десятой.
+        let [_, plain, big] = spread(Size::Small);
+        assert!(close(plain, 9_000) && close(big, 1_000), "{plain} {big}");
+        let [small, plain, _] = spread(Size::Big);
+        assert!(close(plain, 9_000) && close(small, 1_000), "{small} {plain}");
+    }
+
+    #[test]
+    fn knowledge_travels_only_by_word() {
+        let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
+        let food = Food { kind: RED_ROUND, stewed: false };
+        world.ingest(0, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }));
+        assert!(world.settlers[0].tasted(food));
+        run(&mut world, 5);
+        assert!(world.settlers[1].belief(food).is_none(), "само знание не разлетается");
+        let news = world.news_for(&world.settlers[0], &world.settlers[1]).unwrap();
+        world.teach(0, 1, news);
+        assert_eq!(world.settlers[1].belief(food).unwrap().told_by, Some(0));
+        assert!(!world.settlers[1].tasted(food));
+        assert!(world.news_for(&world.settlers[1], &world.settlers[0]).is_none());
+    }
+
+    #[test]
+    fn simple_truths_drive_deeds() {
+        let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
+        assert!(world.settlers.iter().all(|s| Truth::ALL.iter().all(|&t| s.holds(t))), "с этим приходят");
+        world.lamps[0].fuel = 6.0;
+        let wants = |w: &World, goal: fn(&Goal) -> bool| w.weigh(0).iter().any(|o| goal(&o.0));
+        let refuel: fn(&Goal) -> bool = |g| matches!(g, Goal::Refuel(_));
+        let leave: fn(&Goal) -> bool = |g| matches!(g, Goal::Explore(..));
+        world.woodpile = [1, 0, 0, 0, 0, 0];
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        assert!(wants(&world, refuel) && wants(&world, leave));
+        world.settlers[0].truths.clear();
+        assert!(!wants(&world, refuel) && !wants(&world, leave));
+        // Рассказали — и человек снова может то же, что другие.
+        for _ in Truth::ALL {
+            let truth = world.truth_for(&world.settlers[1], &world.settlers[0]).unwrap();
+            world.teach_truth(1, 0, truth);
+        }
+        assert!(wants(&world, refuel) && wants(&world, leave));
+    }
+
+    #[test]
+    fn likeness_makes_a_hypothesis_and_it_may_be_wrong() {
+        let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
+        let savour = |force| Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        let food = |hue, shape| Food { kind: Kind { hue, shape }, stewed: false };
+        let red_sharp = food(Hue::Red, Shape::Sharp);
+        let blank = world.esteem(&world.settlers[0], red_sharp);
+        world.settlers[0].lore.push(Belief { food: food(Hue::Red, Shape::Round), savour: savour(-0.9), told_by: None });
+        let guess = world.settlers[0].guess(red_sharp).unwrap();
+        assert_eq!(guess.alike.food.kind, RED_ROUND);
+        // Обжёгшись на красном, к красному тянутся меньше.
+        assert!(world.esteem(&world.settlers[0], red_sharp) < blank);
+        assert!(world.settlers[0].guess(food(Hue::Blue, Shape::Long)).is_none());
+        // Проба превращает догадку в знание.
+        world.ingest(0, Item::Fruit(Fruit { kind: red_sharp.kind, size: Size::Plain }));
+        assert!(world.settlers[0].guess(red_sharp).is_none() && world.settlers[0].tasted(red_sharp));
+    }
+
+    #[test]
+    fn heat_leans_to_the_middle_but_reaches_the_edges() {
+        let heats: Vec<f32> = (0..4_000).flat_map(Heat::all).map(|h| h.0).collect();
+        let share =
+            |low: f32, high: f32| heats.iter().filter(|h| (low..high).contains(*h)).count() as f32 / heats.len() as f32;
+        assert!((share(0.72, 1.28) - 0.68).abs() < 0.02);
+        assert!(share(0.0, 0.5) > 0.01 && share(1.5, 9.0) > 0.01);
+        assert!((heats.iter().sum::<f32>() / heats.len() as f32 - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn logs_of_one_breed_burn_alike() {
+        let mut world = World::new(1);
+        let breeds = Breed::all();
+        let mut burn = |breed: Breed, tick| {
+            world.tick = tick;
+            world.settlers[0].logs[breed.index()] = 4;
+            world.kindle(0, 4, 99.0).1
+        };
+        assert_eq!(burn(breeds[3], 1), burn(breeds[3], 900));
+        assert_ne!(burn(breeds[3], 1), burn(breeds[4], 1));
+        assert!(world.settlers[0].ember(breeds[3]).is_some() && world.settlers[1].ember(breeds[3]).is_none());
+    }
+
+    #[test]
+    fn torch_takes_a_hand() {
+        let mut s = Settler::new(1, 0, Hex::new(1, 0));
+        let room = |s: &Settler| Size::ALL.map(|size| s.room(Item::Fruit(Fruit { kind: RED_ROUND, size })));
+        assert_eq!(room(&s), [8, 2, 1]);
+        s.torch = 100;
+        assert_eq!(room(&s), [4, 1, 0]);
+    }
+
+    #[test]
+    fn big_find_is_carried_by_two() {
+        let mut world = pair_of([Trait::Brave, Trait::Kind], [Trait::Brave, Trait::Kind]);
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        // Прямая дорога во тьму, в конце которой лежит большой плод.
+        let find = Hex::new(14, 0);
+        for q in 1..=14 {
+            world.remember(Hex::new(q, 0));
+            let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
+            (tile.terrain, tile.crop) = (Terrain::Dirt, None);
+        }
+        let nature = Nature { size: Size::Big, place: Place::Ground, deviance: 0.0, step: 2.0 };
+        world.laws[RED_ROUND.index()].nature = nature;
+        world.tiles.get_mut(&find).unwrap().crop =
+            Some(Crop { kind: RED_ROUND, place: Place::Ground, left: [0, 0, 1] });
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        world.settlers[0].pos = Hex::new(13, 0);
+        world.settlers[0].torch = 890;
+        // Немного еды есть: не до мелочи, но от большой находки не откажутся.
+        *world.stock_mut(Item::Stew(RED_ROUND)) = 5;
+        until(&mut world, 600, "вынесли вдвоём", |w| {
+            // Донести могли и не целым: по дороге плод позволено съесть.
+            w.stats.together == 1 && w.settlers.iter().all(|s| w.is_safe(s.pos))
+        });
+        assert_eq!(world.settlers.len(), 2);
+    }
+
     /// Двое рядом у костра: первому дорого первое, второму второе.
     fn pair_of(a: [Trait; 2], b: [Trait; 2]) -> World {
         let mut world = World::new(1);
@@ -1042,7 +1285,7 @@ mod tests {
     #[test]
     fn unseen_is_unjudged_and_misread_is_cleared() {
         let mut world = pair_of([Trait::Kind, Trait::Careful], [Trait::Kind, Trait::Grumpy]);
-        for item in [Item::Berries, Item::Stew] {
+        for item in Item::foods() {
             *world.stock_mut(item) = 0;
         }
         world.settlers[1].hunger = 80.0;
@@ -1142,7 +1385,8 @@ mod tests {
         let wearing: usize = world.settlers.iter().map(|s| s.garments.len()).sum();
         println!("сон {asleep:.2}, вразнобой {apart:.2}, за столом {seated:.2}, напряжение {strain:.0}");
         if world.settlers.len() > 2 {
-            assert!((0.08..0.45).contains(&asleep) && apart > 0.3 && seated > 0.05, "жизнь разладилась");
+            // Миры выпадают разные: в голодном за столом почти не сидят.
+            assert!((0.08..0.45).contains(&asleep) && apart > 0.25 && seated > 0.01, "жизнь разладилась");
         }
         let reachable = world.reachable(Hex::new(1, 0), true);
         for f in world.furniture.iter().filter(|f| f.piece != Piece::Table) {
@@ -1152,7 +1396,7 @@ mod tests {
             "{} человек, дом за {settled:?} мин из {} вещей, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
             world.settlers.len(),
             world.furniture.len(),
-            world.stock,
+            (world.stock(Item::Wood), world.meals()),
             world.regards.values().map(|r| r.liking).collect::<Vec<_>>(),
             world.stats
         );

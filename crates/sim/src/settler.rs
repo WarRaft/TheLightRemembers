@@ -2,45 +2,88 @@
 
 use std::collections::VecDeque;
 
+use crate::fruit::{Food, Fruit, Kind, Size};
+use crate::lore::{Belief, Source, Truth};
 use crate::society::{Deed, Grudge};
+use crate::wood::{Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
 pub const FEAR_MAX: u32 = 150;
-/// Сколько одинаковых предметов можно унести.
-pub const CARRY_LIMIT: u32 = 12;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Wood,
-    Berries,
-    Stew,
     Fiber,
     Pelt,
+    Fruit(Fruit),
+    /// Порция похлёбки из плодов этого вида.
+    Stew(Kind),
 }
 
 impl Item {
-    pub const COUNT: usize = 5;
+    const PLAIN: usize = 3;
+    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
-    /// Насколько порция утоляет голод; `None` — несъедобно.
-    pub fn nutrition(self) -> Option<f32> {
+    pub fn index(self) -> usize {
         match self {
-            Item::Berries => Some(35.0),
-            Item::Stew => Some(70.0),
+            Item::Wood => 0,
+            Item::Fiber => 1,
+            Item::Pelt => 2,
+            Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
+            Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
+        }
+    }
+
+    /// Всё, что можно есть.
+    pub fn foods() -> impl Iterator<Item = Item> {
+        Kind::all().flat_map(|kind| {
+            let fruits = Size::ALL.into_iter().map(move |size| Item::Fruit(Fruit { kind, size }));
+            fruits.chain([Item::Stew(kind)])
+        })
+    }
+
+    pub fn food(self) -> Option<Food> {
+        match self {
+            Item::Fruit(f) => Some(Food { kind: f.kind, stewed: false }),
+            Item::Stew(kind) => Some(Food { kind, stewed: true }),
             _ => None,
         }
     }
 
-    pub fn label(self) -> &'static str {
+    /// Сколько унесёт тот, у кого свободно столько рук.
+    pub fn fits(self, hands: u32) -> u32 {
         match self {
-            Item::Wood => "дрова",
-            Item::Berries => "ягоды",
-            Item::Stew => "похлёбка",
-            Item::Fiber => "трава",
-            Item::Pelt => "тёмный мех",
+            // Охапку зажимают и под мышкой.
+            Item::Wood | Item::Fiber | Item::Pelt => 4 + 4 * hands,
+            Item::Fruit(f) => f.size.fits(hands),
+            Item::Stew(_) => hands,
         }
     }
+
+    pub fn label(self) -> String {
+        match self {
+            Item::Wood => "дрова".into(),
+            Item::Fiber => "трава".into(),
+            Item::Pelt => "тёмный мех".into(),
+            Item::Fruit(f) => {
+                let size = match f.size {
+                    Size::Small => "мелкий ",
+                    Size::Plain => "",
+                    Size::Big => "огромный ",
+                };
+                format!("{size}{} плод", f.kind.label())
+            }
+            Item::Stew(_) => "похлёбка".into(),
+        }
+    }
+}
+
+/// За чем уходят во тьму. Какая еда там найдётся, заранее не знает никто.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quest {
+    Wood,
+    Food,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +211,7 @@ pub enum Goal {
     Sleep,
     Cook,
     Warm,
+    Drink(Hex),
     Dress(Wear),
     /// Вид общения из `social::TALKS` и собеседник.
     Talk(u8, u32),
@@ -179,7 +223,11 @@ pub enum Goal {
     Return,
     Gather(Item, Hex),
     /// Уйти с факелом во тьму искать предмет.
-    Explore(Item, Hex),
+    Explore(Quest, Hex),
+    /// Позвать кого-нибудь посветить: находку не унести одной рукой.
+    Beckon(Hex),
+    /// Светить тому, у кого заняты обе руки.
+    Escort(u32),
     Refuel(Hex),
     Build(Hex),
     /// Обзавестись мебелью.
@@ -230,6 +278,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
+            (Goal::Drink(_), Goal::Drink(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
@@ -263,6 +312,7 @@ impl Goal {
             Goal::Sleep => "выспаться",
             Goal::Cook => "приготовить еду",
             Goal::Warm => "согреться",
+            Goal::Drink(_) => "напиться",
             Goal::Dress(_) => "приодеться",
             Goal::Talk(..) => "побыть с кем-то",
             Goal::Pastime(_) => "развеяться",
@@ -271,8 +321,10 @@ impl Goal {
             Goal::Gather(Item::Wood, _) => "добыть дров",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
-            Goal::Gather(..) => "набрать ягод",
-            Goal::Explore(Item::Wood, _) => "найти лес во тьме",
+            Goal::Gather(..) => "собрать плоды",
+            Goal::Beckon(_) => "позвать на подмогу",
+            Goal::Escort(_) => "посветить",
+            Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
             Goal::Refuel(Hex::ORIGIN) => "накормить костёр",
             Goal::Refuel(_) => "заправить фонарь",
@@ -324,6 +376,8 @@ pub struct Settler {
     pub loneliness: f32,
     pub boredom: f32,
     pub chill: f32,
+    /// Сама не растёт: пить хочется только от съеденного.
+    pub thirst: f32,
     pub health: f32,
     pub fear: u32,
     pub moodlets: Vec<Moodlet>,
@@ -331,6 +385,12 @@ pub struct Settler {
     /// Сколько тиков ещё горит факел; 0 — факела нет.
     pub torch: u32,
     pub carry: Option<(Item, u32)>,
+    /// Что человек знает сам и что ему рассказали.
+    pub lore: Vec<Belief>,
+    pub truths: Vec<(Truth, Source)>,
+    pub embers: Vec<Ember>,
+    /// Каких пород дрова в руках.
+    pub(crate) logs: Logs,
     pub goal: Goal,
     /// Оставшиеся действия; первое выполняется сейчас.
     pub plan: VecDeque<Action>,
@@ -390,12 +450,17 @@ impl Settler {
             loneliness: 30.0 + 30.0 * roll(2),
             boredom: 40.0 * roll(3),
             chill: 0.0,
+            thirst: 0.0,
             health: 100.0,
             fear: 0,
             moodlets: Vec::new(),
             garments: vec![garment(Wear::Shirt, 1), garment(extra, 2)],
             torch: 0,
             carry: None,
+            lore: Vec::new(),
+            truths: Truth::ALL.map(|t| (t, Source::Before)).to_vec(),
+            embers: Vec::new(),
+            logs: Logs::default(),
             goal: Goal::Idle,
             plan: VecDeque::new(),
             work: 0,
@@ -422,6 +487,20 @@ impl Settler {
         self.carry.filter(|c| c.0 == item).map_or(0, |c| c.1)
     }
 
+    /// Факел занимает руку.
+    pub fn free_hands(&self) -> u32 {
+        if self.torch > 0 { 1 } else { 2 }
+    }
+
+    /// Сколько ещё таких предметов поместится в руках.
+    pub fn room(&self, item: Item) -> u32 {
+        match self.carry {
+            Some((held, n)) if held == item => item.fits(self.free_hands()).saturating_sub(n),
+            Some(_) => 0,
+            None => item.fits(self.free_hands()),
+        }
+    }
+
     pub fn is(&self, t: Trait) -> bool {
         self.traits.contains(&t)
     }
@@ -439,6 +518,7 @@ impl Settler {
             + weigh(self.loneliness)
             + weigh(self.boredom)
             + weigh(self.chill)
+            + self.thirst * 0.15
             + (100.0 - self.health) * 0.15;
         let sum = |sign: f32| self.moodlets.iter().map(|m| (m.value * sign).max(0.0)).sum::<f32>();
         // Десятая радость за день греет слабее первой, а беды — нет.

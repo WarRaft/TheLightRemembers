@@ -5,6 +5,7 @@ use macroquad::prelude::*;
 use tlr_sim::{Action, Item, Outburst, Settler, Slots, Spell, Wear, strain};
 
 use crate::pen::Pen;
+use crate::produce;
 use crate::view::Look;
 
 const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
@@ -316,7 +317,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let y = 0.95 + 0.32 * blow;
             (vec2(0.22, y - 0.08), vec2(0.36, y))
         }
-        Some(Action::Pick(_) | Action::Mow(_) | Action::PickUp(_)) if working => {
+        Some(Action::Pick(..) | Action::Mow(_) | Action::PickUp(_)) if working => {
             let reach = (t * 6.0).sin() * 0.10;
             (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
         }
@@ -344,6 +345,10 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         Some(Action::Rouse(_)) if working => (vec2(0.38, 0.84), vec2(0.46 + (t * 14.0).sin() * 0.04, 0.90)),
         Some(Action::Carve(..)) if working => (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05)),
         Some(Action::Remember(_)) if working => (vec2(0.02, 0.60), vec2(0.08, 0.58)),
+        Some(Action::Drink(_)) if working => {
+            let sip = (t * 2.2).sin().max(0.0);
+            (vec2(0.20, 0.50 + 0.45 * sip), vec2(0.26, 0.48 + 0.47 * sip))
+        }
         Some(Action::WarmUp) if working => {
             let rub = (t * 10.0).sin() * 0.03;
             (vec2(0.30, 0.72 + rub), vec2(0.36, 0.76 - rub))
@@ -411,18 +416,8 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
                 pen.dot(vec2(0.40, y + 0.03), 0.034, paint(0.82, 0.64, 0.42));
             }
         }
-        Some((Item::Berries, _)) => {
-            for (x, y) in [(0.08, 0.80), (0.16, 0.83), (0.24, 0.81), (0.30, 0.78)] {
-                pen.dot(vec2(x, y), 0.05, paint(0.90, 0.18, 0.26));
-            }
-            let basket = [vec2(0.02, 0.78), vec2(0.36, 0.78), vec2(0.31, 0.58), vec2(0.07, 0.58)];
-            pen.shape(&basket, paint(0.60, 0.43, 0.24));
-        }
-        Some((Item::Stew, _)) => {
-            let bowl = [vec2(0.08, 0.76), vec2(0.34, 0.76), vec2(0.28, 0.65), vec2(0.14, 0.65)];
-            pen.shape(&bowl, paint(0.45, 0.28, 0.17));
-            pen.oval(vec2(0.21, 0.76), vec2(0.12, 0.03), paint(0.80, 0.30, 0.22));
-        }
+        Some((Item::Fruit(f), n)) => produce::armful(pen, f, n, look),
+        Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Fiber, _)) => {
             for k in 0..5 {
                 let x = 0.08 + 0.05 * k as f32;

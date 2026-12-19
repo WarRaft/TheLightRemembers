@@ -4,10 +4,15 @@ use std::collections::HashMap;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use tlr_sim::{Action, Fallen, Furniture, Hex, HexMap, Piece, Settler, Shade, Terrain, Tile, World, noise, world};
+use tlr_sim::fruit::{Crop, Place as Grows};
+use tlr_sim::wood::Crown;
+use tlr_sim::{
+    Action, Fallen, Furniture, Hex, HexMap, Kind, Piece, Settler, Shade, Terrain, Tile, World, noise, world,
+};
 
 use crate::figure::{self, Motion, Rest, darker};
 use crate::pen::Pen;
+use crate::produce;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
@@ -403,20 +408,27 @@ impl View {
                 });
                 let alpha = if hides { 0.35 } else { 1.0 };
                 shadow(p, size * 0.5);
-                let trunk = look.paint(Color::new(0.34, 0.22, 0.13, 1.0)).with_alpha(alpha);
-                draw_line(p.x, p.y, p.x, p.y - size * 0.5, size * 0.15, trunk);
-                for layer in 0..3 {
+                let trunk = look.paint(produce::bark(tile.breed)).with_alpha(alpha);
+                let leaves = produce::foliage(tile.breed);
+                let shade = |k: f32| look.paint(darker(leaves, k)).with_alpha(alpha);
+                draw_line(p.x, p.y, p.x, p.y - size * 0.55, size * 0.15, trunk);
+                if tile.breed.crown == Crown::Round {
+                    for (x, y, r, k) in [(0.26, 0.70, 0.36, 0.70), (-0.26, 0.74, 0.36, 0.95), (0.02, 1.06, 0.42, 1.12)]
+                    {
+                        draw_circle(p.x + x * size + sway * y, p.y - y * size, r * size, shade(k));
+                    }
+                }
+                let layers = if tile.breed.crown == Crown::Sharp { 3 } else { 0 };
+                for layer in 0..layers {
                     let k = layer as f32;
                     let base = p.y - size * (0.25 + 0.38 * k);
                     let half = size * (0.56 - 0.13 * k);
                     let lean = sway * (k + 1.0) * 0.5;
                     let tip = vec2(p.x + lean * 1.6, base - size * 0.68);
                     let (left, right) = (vec2(p.x - half + lean, base), vec2(p.x + half + lean, base));
-                    let green = 0.30 + 0.06 * k + 0.08 * roll(5);
-                    draw_triangle(left, right, tip, look.paint(Color::new(0.10, green, 0.17, 1.0)).with_alpha(alpha));
+                    draw_triangle(left, right, tip, shade(0.85 + 0.15 * k));
                     let middle = vec2(p.x + lean, base);
-                    let dark = look.paint(Color::new(0.07, green * 0.75, 0.14, 1.0)).with_alpha(alpha);
-                    draw_triangle(middle, right, tip, dark);
+                    draw_triangle(middle, right, tip, shade(0.64 + 0.11 * k));
                 }
             }
             Terrain::Bush => {
@@ -425,12 +437,6 @@ impl View {
                 draw_circle(p.x - z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.34));
                 draw_circle(p.x + z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.32));
                 draw_circle(p.x + sway * 0.7, p.y - z * 0.30, z * 0.31, leaf(0.42));
-                if tile.ripe() {
-                    let berry = look.paint(Color::new(0.95, 0.20, 0.28, 1.0));
-                    for (x, y) in [(-0.25, -0.18), (0.02, -0.38), (0.24, -0.20), (-0.04, -0.12), (0.14, -0.46)] {
-                        draw_circle(p.x + x * z + sway * 0.6, p.y + y * z, z * 0.065, berry);
-                    }
-                }
             }
             Terrain::Rock => {
                 let top: Vec<Vec2> = (0..7)
@@ -468,6 +474,9 @@ impl View {
             }
             _ => {}
         }
+        if let Some(crop) = tile.harvest() {
+            self.draw_crop(p, z, sway, crop, look);
+        }
         if tile.pelts > 0 {
             let fur = look.paint(Color::new(0.30, 0.25, 0.42, 1.0));
             draw_ellipse(p.x, p.y, z * 0.26, z * 0.14, 0.0, fur);
@@ -482,7 +491,37 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, level: f32, pot: bool) {
+    /// Плоды там, где им положено расти.
+    fn draw_crop(&self, p: Vec2, z: f32, sway: f32, crop: Crop, look: Look) {
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let sway = sway / z;
+        let spots: &[(f32, f32)] = match crop.place {
+            Grows::Under => return produce::flower(&pen, Vec2::ZERO, crop.kind.hue, sway, look),
+            Grows::Bush => {
+                &[(-0.25, 0.20), (0.22, 0.22), (0.0, 0.40), (-0.06, 0.12), (0.16, 0.46), (-0.20, 0.42), (0.34, 0.10)]
+            }
+            Grows::Tree => {
+                &[(-0.32, 0.62), (0.30, 0.66), (0.0, 0.88), (-0.18, 1.12), (0.20, 1.16), (0.02, 0.56), (0.40, 0.92)]
+            }
+            Grows::Ground => {
+                // Плеть, чтобы лежащее не казалось обронённым.
+                let vine = look.paint(Color::new(0.26, 0.48, 0.20, 1.0));
+                pen.limb(vec2(-0.42, 0.02), vec2(0.0, 0.10), 0.05, vine);
+                pen.limb(vec2(0.0, 0.10), vec2(0.44, 0.0), 0.05, vine);
+                &[(-0.26, 0.06), (0.24, 0.04), (0.0, 0.16), (-0.08, -0.08), (0.40, 0.14), (-0.44, 0.16), (0.14, -0.14)]
+            }
+        };
+        let all = crop.fruits().flat_map(|(f, n)| (0..n).map(move |_| f));
+        // Крупные — в глубине, мелкие поверх.
+        let mut all: Vec<_> = all.collect();
+        all.sort_by_key(|f| std::cmp::Reverse(f.size as usize));
+        for (f, &(x, y)) in all.into_iter().zip(spots) {
+            let lift = if crop.place == Grows::Ground { 0.6 * produce::radius(f.size) } else { 0.0 };
+            produce::fruit(&pen, vec2(x + sway * y, y + lift), produce::radius(f.size), f.kind, look);
+        }
+    }
+
+    fn draw_fire(&self, p: Vec2, z: f32, level: f32, pot: Option<Kind>) {
         for k in 0..8 {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
             let stone = p + vec2(a.cos() * 0.58, a.sin() * 0.42) * z;
@@ -494,7 +533,7 @@ impl View {
         if level > 0.0 {
             self.flame(p, z * (0.45 + 0.6 * level.min(1.0)), 0.0);
         }
-        if pot {
+        if let Some(kind) = pot {
             let iron = Color::new(0.16, 0.14, 0.15, 1.0);
             let y = p.y - z * 0.62;
             for side in [-1.0, 1.0] {
@@ -502,7 +541,7 @@ impl View {
             }
             draw_line(p.x, y - z * 0.5, p.x, y, z * 0.04, iron);
             draw_ellipse(p.x, y + z * 0.06, z * 0.28, z * 0.22, 0.0, iron);
-            draw_ellipse(p.x, y - z * 0.06, z * 0.24, z * 0.08, 0.0, Color::new(0.75, 0.24, 0.22, 1.0));
+            draw_ellipse(p.x, y - z * 0.06, z * 0.24, z * 0.08, 0.0, produce::hue(kind.hue));
         }
     }
 
@@ -638,8 +677,11 @@ impl View {
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let pebble = paint(0.72, 0.72, 0.76);
         pen.oval(vec2(0.0, 0.57), vec2(0.13, 0.05), paint(0.40, 0.26, 0.16));
-        for k in 0..3 {
-            pen.dot(vec2(-0.05 + 0.05 * k as f32, 0.60), 0.035, paint(0.88, 0.20, 0.27));
+        // В миске то, что и вправду есть в запасе.
+        if let Some(food) = world.larder().find(|f| !f.stewed) {
+            for k in 0..3 {
+                produce::fruit(&pen, vec2(-0.07 + 0.07 * k as f32, 0.61), 0.045, food.kind, look);
+            }
         }
         for s in world.settlers().iter().filter(|s| s.pos.distance(table) == 1 && world.sitting(s)) {
             let side = Vec2::from(s.pos.to_plane()) - Vec2::from(table.to_plane());
@@ -649,8 +691,11 @@ impl View {
             };
             match action.verb() {
                 "есть" => {
-                    pen.oval(spot, vec2(0.12, 0.055), paint(0.40, 0.25, 0.15));
-                    pen.oval(spot + vec2(0.0, 0.012), vec2(0.09, 0.035), paint(0.84, 0.34, 0.22));
+                    if let Action::Eat(item) = action
+                        && let Some(food) = item.food()
+                    {
+                        produce::bowl(&pen, spot, 0.11, food.kind, look);
+                    }
                 }
                 "строить" => {
                     for k in 0..(s.work / 14).min(7) {
@@ -742,7 +787,7 @@ impl View {
             return world.table().map(|t| camera.to_screen(t.to_plane()).x);
         }
         match *s.plan.front()? {
-            Action::Chop(h) | Action::Pick(h) | Action::Craft(_, h) | Action::Stuff(h) => {
+            Action::Chop(h) | Action::Pick(_, h) | Action::Drink(h) | Action::Craft(_, h) | Action::Stuff(h) => {
                 Some(camera.to_screen(h.to_plane()).x)
             }
             Action::Carve(_, h) => Some(camera.to_screen(h.to_plane()).x),

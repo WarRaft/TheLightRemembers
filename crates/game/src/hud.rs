@@ -3,11 +3,14 @@
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
 use macroquad::prelude::*;
+use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
-use tlr_sim::{Hex, Item, Piece, Regard, Settler, Slots, Wear, World, world};
+use tlr_sim::wood::Crown;
+use tlr_sim::{Belief, Food, Guess, Hex, Item, Piece, Regard, Settler, Slots, Wear, World, world};
 
 use crate::figure;
 use crate::pen::Pen;
+use crate::produce;
 use crate::view::{Camera, FLAME, Look, View};
 
 const PALE: Color = Color::new(0.90, 0.86, 0.80, 1.0);
@@ -20,6 +23,10 @@ const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
 /// Сколько последних впечатлений помещается в досье.
 const SOUL_LINES: usize = 5;
+const LORE_LINES: usize = 5;
+const GUESS_LINES: usize = 3;
+/// Сколько видов еды видно в запасе сразу.
+const LARDER: usize = 5;
 const MARGIN: f32 = 14.0;
 
 pub enum Command {
@@ -31,6 +38,7 @@ pub enum Command {
 enum Tab {
     Now,
     Soul,
+    Lore,
     Things,
 }
 
@@ -134,14 +142,21 @@ impl Hud {
         let level = fire.fuel / fire.capacity();
         let dots = [
             (Item::Wood, "Дрова", Color::new(0.62, 0.42, 0.24, 1.0)),
-            (Item::Berries, "Ягоды", Color::new(0.90, 0.25, 0.32, 1.0)),
-            (Item::Stew, "Похлёбка", Color::new(0.92, 0.58, 0.28, 1.0)),
             (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
             (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
         ];
         let labels = dots.map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color));
         let total: f32 = labels.iter().map(|l| self.width(&l.0, 16.0) + 30.0).sum();
-        let width = 172.0 + total;
+        // Еду показывают такой, какая она есть. Названий у неё нет.
+        let count =
+            |food: Food| -> u32 { Item::foods().filter(|i| i.food() == Some(food)).map(|i| world.stock(i)).sum() };
+        let mut larder: Vec<(Food, u32)> = world.larder().map(|f| (f, count(f))).collect();
+        larder.sort_by_key(|l| std::cmp::Reverse(l.1));
+        let rest = larder.len().saturating_sub(LARDER);
+        larder.truncate(LARDER);
+        let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
+        let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
+        let width = 172.0 + total + foods + if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
         self.card(Rect::new(MARGIN, MARGIN, width, 40.0), FLAME.with_alpha(0.25));
         let y = MARGIN + 26.0;
         self.text("Костёр", MARGIN + 16.0, y, 16.0, FLAME);
@@ -154,6 +169,13 @@ impl Hud {
             self.text(label, x + 11.0, y, 16.0, PALE);
             x += self.width(label, 16.0) + 30.0;
         }
+        for (food, n) in larder {
+            food_icon(food, vec2(x + 4.0, y - 5.0), 9.0);
+            let n = n.to_string();
+            self.text(&n, x + 17.0, y, 16.0, PALE);
+            x += self.width(&n, 16.0) + 34.0;
+        }
+        self.text(&more, x - 4.0, y, 13.0, DIM);
         MARGIN + width
     }
 
@@ -310,7 +332,7 @@ impl Hud {
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
         let stats = world.stats();
         let line = format!(
-            "Сожжено дров: {:.0}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
+            "Сожжено дров: {}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
             stats.burnt, stats.talks, stats.trips, stats.kills, stats.saved
         );
         self.centered(&line, x, 162.0, 18.0, DIM);
@@ -330,6 +352,13 @@ impl Hud {
                 324.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 408.0,
+            Tab::Lore => {
+                let lines = [s.lore.len().min(LORE_LINES), guesses(world, s).len(), s.embers.len()];
+                let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
+                let empty = if lines == [0; 3] && s.truths.is_empty() { 33.0 } else { 0.0 };
+                let world_wise = part(s.truths.len(), 20.0);
+                142.0 + world_wise + part(lines[0], 37.0) + part(lines[1], 37.0) + part(lines[2], 22.0) + empty
+            }
         };
         self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
         let (x, width) = (left + 18.0, PANEL - 36.0);
@@ -340,9 +369,9 @@ impl Hud {
         self.text(&nature, x + 86.0, top + 56.0, 14.0, DIM);
         self.text(&format!("хочет {}", s.goal.label()), x + 86.0, top + 75.0, 14.0, PALE);
 
-        let tabs = [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::Things, "Вещи")];
+        let tabs = [(Tab::Now, "Сейчас"), (Tab::Soul, "Душа"), (Tab::Lore, "Знания"), (Tab::Things, "Вещи")];
         for (k, (tab, label)) in tabs.into_iter().enumerate() {
-            let w = width / 3.0;
+            let w = width / 4.0;
             let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
             let on = self.tab == tab;
             let fill = if on {
@@ -362,6 +391,7 @@ impl Hud {
         match self.tab {
             Tab::Now => self.tab_now(world, s, x, y, width),
             Tab::Soul => self.tab_soul(world, s, x, y, width),
+            Tab::Lore => self.tab_lore(world, s, x, y),
             Tab::Things => self.tab_things(world, s, x, y, width),
         }
     }
@@ -478,6 +508,94 @@ impl Hud {
         }
     }
 
+    /// Что человек знает, что слышал и о чём догадывается. Чужих знаний здесь нет,
+    /// а чего не знает никто, того не узнает и игрок.
+    fn tab_lore(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
+        let source = |told_by: Option<u32>| match told_by {
+            None => "на своём опыте".into(),
+            Some(id) => {
+                world.person(id).map_or("со слов погибшего".into(), |p| format!("со слов: {}", p.name))
+            }
+        };
+        let guesses = guesses(world, s);
+        if s.lore.is_empty() && guesses.is_empty() && s.embers.is_empty() && s.truths.is_empty() {
+            self.text("Мир ещё не изведан", x, y, 15.0, DIM);
+        }
+        if !s.truths.is_empty() {
+            self.text("Знает о мире", x, y, 14.0, DIM);
+            y += 22.0;
+            for (truth, from) in &s.truths {
+                let (what, how) = truth.label();
+                let line = format!("{what} = {how}");
+                self.text(&line, x, y, 14.0, PALE);
+                let from = match from {
+                    Source::Before => "знает с самого начала".into(),
+                    Source::Seen => source(None),
+                    Source::Told(id) => source(Some(*id)),
+                };
+                self.text(&from, x + self.width(&line, 14.0) + 10.0, y, 12.0, DIM);
+                y += 20.0;
+            }
+            y += 11.0;
+        }
+        if !guesses.is_empty() {
+            self.text("Догадки", x, y, 14.0, DIM);
+            y += 22.0;
+            for g in guesses {
+                food_icon(g.food, vec2(x + 10.0, y + 3.0), 11.0);
+                let hope = g.alike.savour.effect().unwrap_or("утоляет голод");
+                self.text(&format!("{} = {hope}?", g.food.kind.label()), x + 28.0, y, 14.0, FAIR);
+                let like = if g.alike.food.kind == g.food.kind {
+                    if g.food.stewed { "таким был сырой" } else { "таким был варёный" }.into()
+                } else {
+                    format!("похож на {}", g.alike.food.kind.label())
+                };
+                let like = if g.food.stewed { format!("варёный; {like}") } else { like };
+                self.text(&like, x + 28.0, y + 16.0, 12.0, DIM);
+                y += 37.0;
+            }
+            y += 11.0;
+        }
+        if !s.lore.is_empty() {
+            self.text(&format!("Знает о еде: {}", s.lore.len()), x, y, 14.0, DIM);
+            y += 22.0;
+            // Сперва то, что сейчас лежит в запасе, потом свежее.
+            let mut known: Vec<&Belief> = s.lore.iter().rev().collect();
+            known.sort_by_key(|b| !world.larder().any(|f| f == b.food));
+            for b in known.into_iter().take(LORE_LINES) {
+                food_icon(b.food, vec2(x + 10.0, y + 3.0), 11.0);
+                let facts = b.savour.label();
+                let (first, rest) = facts.split_once(", ").unwrap_or((&facts, ""));
+                let color = if b.savour.force < -0.12 { BAD } else { PALE };
+                self.text(&format!("{} = {first}", b.food.kind.label()), x + 28.0, y, 14.0, color);
+                let rest = if rest.is_empty() { String::new() } else { format!("{rest}; ") };
+                let rest = if b.food.stewed { format!("варёный, {rest}") } else { rest };
+                self.text(&format!("{rest}{}", source(b.told_by)), x + 28.0, y + 16.0, 12.0, DIM);
+                y += 37.0;
+            }
+            y += 11.0;
+        }
+        if !s.embers.is_empty() {
+            self.text("Знает о дровах", x, y, 14.0, DIM);
+            y += 22.0;
+            for e in &s.embers {
+                let at = vec2(x + 10.0, y + 3.0);
+                draw_line(at.x, at.y + 8.0, at.x, at.y, 4.0, produce::bark(e.breed));
+                let leaves = produce::foliage(e.breed);
+                match e.breed.crown {
+                    Crown::Sharp => {
+                        draw_triangle(at + vec2(-7.0, 3.0), at + vec2(7.0, 3.0), at - vec2(0.0, 10.0), leaves)
+                    }
+                    Crown::Round => draw_circle(at.x, at.y - 3.0, 6.5, leaves),
+                }
+                let line = format!("= {}", e.heat.label());
+                self.text(&line, x + 28.0, y + 4.0, 14.0, PALE);
+                self.text(&source(e.told_by), x + 38.0 + self.width(&line, 14.0), y + 4.0, 12.0, DIM);
+                y += 22.0;
+            }
+        }
+    }
+
     fn tab_things(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
         for wear in Wear::ALL {
             match s.wears(wear) {
@@ -532,6 +650,20 @@ fn portrait(s: &Settler, center: Vec2, size: f32) {
     draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
     let pen = Pen { at: center + vec2(-1.0, size * 0.03), scale: size * 1.25, flip: 1.0, turn: 0.0 };
     figure::draw_head(pen, s, BRIGHT, get_time() as f32 + s.id as f32 * 1.7);
+}
+
+fn food_icon(food: Food, at: Vec2, size: f32) {
+    let pen = Pen { at, scale: 1.0, flip: 1.0, turn: 0.0 };
+    if food.stewed {
+        produce::bowl(&pen, Vec2::ZERO, size, food.kind, BRIGHT);
+    } else {
+        produce::fruit(&pen, Vec2::ZERO, size * 0.72, food.kind, BRIGHT);
+    }
+}
+
+/// Догадки о том, что лежит в запасе и ждёт первой пробы.
+fn guesses(world: &World, s: &Settler) -> Vec<Guess> {
+    world.larder().filter_map(|f| s.guess(f)).take(GUESS_LINES).collect()
 }
 
 /// Самые больные обиды, от сильной к слабой.

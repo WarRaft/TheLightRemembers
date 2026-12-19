@@ -7,6 +7,13 @@ const BODY: Slots = Slots::ALL;
 const HEAD: Slots = Slots::HEAD;
 const TALK_HANDS: Slots = Slots::HEAD.and(Slots::HANDS);
 
+/// Разговор, в котором передают знание.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lore {
+    Tell,
+    Ask,
+}
+
 /// Взаимодействие с другим человеком.
 pub struct Talk {
     pub verb: &'static str,
@@ -24,6 +31,7 @@ pub struct Talk {
     pub for_sad: bool,
     /// Только для тех, кто вместе сидит за столом.
     pub seated: bool,
+    pub lore: Option<Lore>,
     /// Как меняются отношения, если удалось и если нет.
     pub gain: f32,
     pub loss: f32,
@@ -44,6 +52,7 @@ const NICE: Talk = Talk {
     loud: false,
     for_sad: false,
     seated: false,
+    lore: None,
     gain: 4.0,
     loss: -2.0,
     good: ("приятная болтовня", 5.0),
@@ -55,6 +64,34 @@ const NICE: Talk = Talk {
 
 pub const TALKS: &[Talk] = &[
     NICE,
+    Talk {
+        verb: "учить",
+        event: "рассказ о еде",
+        ticks: 45,
+        bond: (-40.0, 100.0),
+        lore: Some(Lore::Tell),
+        good: ("полезный совет", 4.0),
+        bad: ("разговор впустую", -2.0),
+        line: "Послушай, что я знаю",
+        reply: "Запомню!",
+        reply_bad: "Не до того.",
+        ..NICE
+    },
+    Talk {
+        verb: "расспрашивать",
+        event: "расспросы о еде",
+        ticks: 40,
+        bond: (-40.0, 100.0),
+        lore: Some(Lore::Ask),
+        gain: 3.0,
+        loss: 0.0,
+        good: ("полезный совет", 4.0),
+        bad: ("загадка без ответа", -1.0),
+        line: "А это вообще едят?",
+        reply: "Сейчас расскажу",
+        reply_bad: "Понятия не имею",
+        ..NICE
+    },
     Talk {
         verb: "шутить",
         event: "шутка у костра",

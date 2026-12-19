@@ -7,7 +7,7 @@ pub enum Terrain {
     Grass,
     Dirt,
     Tree,
-    /// Ягодный куст: спелый, когда `growth` полон.
+    /// Куст: плоды на нём спелые, когда `growth` полон.
     Bush,
     Rock,
     Water,
@@ -26,6 +26,7 @@ impl Terrain {
 
 /// Время — третья ось шума. Гексы, рождённые почти одновременно, стыкуются
 /// друг с другом, а то же место спустя `drift` >= 1 — уже другое место.
+/// `Bush` здесь значит «тьма расщедрилась»: что именно выросло и где, решает `fruit`.
 pub fn generate(seed: u64, hex: Hex, drift: f32) -> Terrain {
     let (x, y) = hex.to_plane();
     let field = |salt: u64, scale: f32| {

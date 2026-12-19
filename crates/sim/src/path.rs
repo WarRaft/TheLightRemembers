@@ -80,7 +80,7 @@ impl World {
                 let mut opened = false;
                 while at != Hex::ORIGIN {
                     if let Some(tile) = self.tiles.get_mut(&at).filter(|t| !t.terrain.passable()) {
-                        (tile.terrain, tile.growth) = (Terrain::Dirt, 0);
+                        (tile.terrain, tile.growth, tile.crop) = (Terrain::Dirt, 0, None);
                         opened = true;
                     }
                     at = came[&at].0;

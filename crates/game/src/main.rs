@@ -1,6 +1,7 @@
 mod figure;
 mod hud;
 mod pen;
+mod produce;
 mod view;
 
 use hud::{Command, Hud};

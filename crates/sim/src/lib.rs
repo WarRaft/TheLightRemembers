@@ -3,8 +3,10 @@
 
 mod act;
 pub mod body;
+pub mod fruit;
 pub mod hex;
 pub mod house;
+pub mod lore;
 pub mod memory;
 mod mind;
 pub mod noise;
@@ -18,18 +20,22 @@ pub mod strain;
 pub mod terrain;
 pub mod tide;
 pub mod vigil;
+pub mod wood;
 pub mod world;
 
 pub use body::Slots;
+pub use fruit::{Food, Fruit, Kind};
 pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Piece};
+pub use lore::{Belief, Guess, Truth};
 pub use memory::Fallen;
 pub use plan::Action;
-pub use settler::{Goal, Item, Settler, Wear};
+pub use settler::{Goal, Item, Quest, Settler, Wear};
 pub use shade::Shade;
 pub use society::{Deed, Regard, Value};
 pub use strain::Outburst;
 pub use terrain::Terrain;
 pub use tide::Tide;
 pub use vigil::Spell;
+pub use wood::Breed;
 pub use world::{Lamp, Tile, World};

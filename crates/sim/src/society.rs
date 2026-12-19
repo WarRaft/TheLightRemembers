@@ -309,7 +309,7 @@ impl World {
         let s = &self.settlers[i];
         let (me, pos, hunger) = (s.id, s.pos, s.hunger);
         let starving = |o: &Settler| o.id != me && o.hunger > 45.0 && o.hunger > hunger;
-        if self.meals() > 0 || !self.settlers.iter().any(starving) {
+        if self.meals() > 0.0 || !self.settlers.iter().any(starving) {
             return;
         }
         if !matches!(s.goal, Goal::Feed(_)) {
