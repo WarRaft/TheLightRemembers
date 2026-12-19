@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::settler::{FEAR_MAX, Garment, Trait};
-use crate::{Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
+use crate::{Furniture, Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Сколько тиков тьма ещё помнит гекс, с которого ушёл свет.
@@ -103,6 +103,7 @@ pub struct World {
     pub(crate) pot: bool,
     /// Сшитое, но ещё никем не надетое.
     pub(crate) wardrobe: Vec<Garment>,
+    pub(crate) furniture: Vec<Furniture>,
     pub(crate) shades: Vec<Shade>,
     /// Отношения пар, от -100 до 100; ключ — номера по возрастанию.
     bonds: HashMap<(u32, u32), f32>,
@@ -142,6 +143,7 @@ impl World {
             stock: [20, 18, 0, 0, 0],
             pot: false,
             wardrobe: Vec::new(),
+            furniture: Vec::new(),
             shades: Vec::new(),
             bonds: HashMap::new(),
             stats: Stats::default(),
@@ -278,6 +280,7 @@ impl World {
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
+        self.furniture.retain(|f| tiles.contains_key(&f.pos));
     }
 
     /// Растительность живёт только на свету.
@@ -306,13 +309,15 @@ impl World {
         let safe = self.is_safe(pos);
         let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
         let now = self.tick;
+        // На набитой траве высыпаются быстрее, чем на земле.
+        let recovery = if self.in_bed(&self.settlers[i]) { 0.36 } else { 0.25 };
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
 
         let asleep = s.asleep();
         let appetite = if s.is(Trait::Hungry) { 1.3 } else { 1.0 };
         rise(&mut s.hunger, appetite * 100.0 / 2_800.0);
-        rise(&mut s.fatigue, if asleep { -0.25 } else { 100.0 / 4_000.0 });
+        rise(&mut s.fatigue, if asleep { -recovery } else { 100.0 / 4_000.0 });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
@@ -347,6 +352,7 @@ impl World {
         let pounced = self.threat_to(i).is_some_and(|t| t.windup == 1 || t.stun == 1);
         let turn = (self.tick + i as u64).is_multiple_of(THINK_TICKS);
         if turn || pounced || self.settlers[i].options.is_empty() {
+            self.inherit(i);
             self.decide(i);
         }
         self.act(i);
@@ -362,6 +368,12 @@ impl World {
             }
             s.fear < FEAR_MAX && s.health > 0.0
         });
+        if !news.is_empty() {
+            let people = &self.settlers;
+            for f in &mut self.furniture {
+                f.owner = f.owner.filter(|&id| people.iter().any(|s| s.id == id));
+            }
+        }
         for line in news {
             self.stats.deaths += 1;
             for s in &mut self.settlers {
@@ -411,7 +423,9 @@ impl World {
         self.sites.retain(|&h| h != hex);
         self.lamps.retain(|l| l.pos != hex);
         let removed = self.sites.len() + self.lamps.len() < before;
-        let buildable = self.is_safe(hex) && self.tiles[&hex].terrain.passable();
+        let buildable = self.is_safe(hex)
+            && self.tiles[&hex].terrain.passable()
+            && self.furniture_at(hex).is_none();
         if !removed && buildable {
             self.sites.push(hex);
         }
@@ -505,7 +519,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::settler::Side;
-    use crate::{Action, Goal, Slots};
+    use crate::{Action, Goal, Piece, Slots};
 
     const ENDLESS: f32 = 1e6;
 
@@ -643,6 +657,58 @@ mod tests {
         );
     }
 
+    fn furnish(world: &mut World, piece: Piece, pos: Hex, owner: Option<u32>) {
+        world.furniture.push(Furniture { pos, piece, owner, done: true });
+    }
+
+    #[test]
+    fn bed_is_framed_then_stuffed() {
+        let mut world = World::new(1);
+        world.settlers[0].pos = Hex::new(1, 0);
+        *world.stock_mut(Item::Fiber) = 4;
+        let spot = world.spot_for(&world.settlers[0], Piece::Bed).unwrap();
+        let there = format!("идти точка {}, {}", spot.q, spot.r);
+        let goal = Goal::Furnish(Piece::Bed, spot);
+        assert_eq!(
+            chain(&world, goal),
+            [
+                "взять дрова ×4",
+                &there,
+                "мастерить постель",
+                "идти костёр",
+                "взять трава ×4",
+                &there,
+                "набивать постель",
+            ]
+        );
+        // Брошенный каркас доделывают, а не сколачивают заново.
+        furnish(&mut world, Piece::Bed, spot, Some(0));
+        world.furniture[0].done = false;
+        assert_eq!(chain(&world, goal), ["взять трава ×4", "идти постель", "набивать постель"]);
+    }
+
+    #[test]
+    fn meals_are_taken_to_the_table() {
+        let mut world = World::new(1);
+        world.settlers[0].pos = Hex::new(1, 0);
+        let table = world.spot_for(&world.settlers[0], Piece::Table).unwrap();
+        furnish(&mut world, Piece::Table, table, None);
+        let bench = world.spot_for(&world.settlers[0], Piece::Bench).unwrap();
+        furnish(&mut world, Piece::Bench, bench, Some(0));
+        assert_eq!(chain(&world, Goal::Eat), ["взять ягоды ×1", "идти лавка", "есть ягоды"]);
+        world.settlers[1].pos = bench;
+        assert_eq!(chain(&world, Goal::Eat), ["взять ягоды ×1", "есть ягоды"]);
+    }
+
+    #[test]
+    fn things_of_the_dead_are_inherited() {
+        let mut world = World::new(1);
+        furnish(&mut world, Piece::Bed, Hex::new(3, 0), Some(0));
+        world.settlers[0].health = -5.0;
+        run(&mut world, 12);
+        assert!(world.furniture[0].owner.is_some_and(|id| id != 0));
+    }
+
     #[test]
     fn shades_never_enter_lamp_light() {
         let mut world = World::new(3);
@@ -712,27 +778,39 @@ mod tests {
         // Тысячи вылазок — это не жизнь, а метание между целями.
         assert!(results.iter().all(|r| r.1.trips < 400), "люди мечутся");
         assert!(alive >= 7, "выжило поселений: {alive} из 8");
+        let homes = results.iter().filter(|r| r.3).count();
+        assert!(homes >= 6, "обжились поселений: {homes} из 8");
     }
 
-    fn half_an_hour(seed: u64) -> (usize, Stats, String) {
+    fn half_an_hour(seed: u64) -> (usize, Stats, String, bool) {
         let mut world = World::new(seed);
+        let mut settled = None;
         let (mut max_tiles, mut low_fire, mut mood) = (0, f32::MAX, 0.0);
         for _ in 0..18_000 {
             world.tick();
             max_tiles = max_tiles.max(world.known_count());
             low_fire = low_fire.min(world.lamps[0].fuel);
+            if settled.is_none() && world.settlers.iter().all(|s| world.lacks_at_home(s.id).is_none()) {
+                settled = Some(world.tick / 600);
+            }
             let people = world.settlers.len().max(1) as f32;
             mood += world.settlers.iter().map(Settler::mood).sum::<f32>() / people / 18_000.0;
         }
         assert!(max_tiles < 8_000);
         let wearing: usize = world.settlers.iter().map(|s| s.garments.len()).sum();
+        let reachable = world.reachable(Hex::new(1, 0), true);
+        for f in world.furniture.iter().filter(|f| f.piece != Piece::Table) {
+            assert!(reachable.contains_key(&f.pos), "отрезано: {f:?}");
+        }
         let report = format!(
-            "{} человек, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
+            "{} человек, дом за {settled:?} мин из {} вещей, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
             world.settlers.len(),
+            world.furniture.len(),
             world.stock,
             world.bonds.values().collect::<Vec<_>>(),
             world.stats
         );
-        (world.settlers.len(), world.stats, report)
+        let home = world.settlers.iter().filter(|s| world.lacks_at_home(s.id).is_none()).count();
+        (world.settlers.len(), world.stats, report, home >= 4)
     }
 }

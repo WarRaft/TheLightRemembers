@@ -4,6 +4,7 @@
 mod act;
 pub mod body;
 pub mod hex;
+pub mod house;
 mod mind;
 pub mod noise;
 mod path;
@@ -16,6 +17,7 @@ pub mod world;
 
 pub use body::Slots;
 pub use hex::{Hex, HexMap, HexSet};
+pub use house::{Furniture, Piece};
 pub use plan::Action;
 pub use settler::{Goal, Item, Settler, Wear};
 pub use shade::Shade;

@@ -9,9 +9,10 @@
 use std::collections::VecDeque;
 
 use crate::settler::{CARRY_LIMIT, TORCH_TICKS, Wear};
-use crate::social::{PASTIMES, TALKS};
+use crate::house::BED_FIBER;
+use crate::social::{PASTIMES, Place, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE};
-use crate::{Goal, Hex, Item, Settler, Slots, World};
+use crate::{Goal, Hex, Item, Piece, Settler, Slots, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Into {
@@ -45,6 +46,9 @@ pub enum Action {
     DouseTorch,
     Search(Item, Hex),
     Build(Hex),
+    Craft(Piece, Hex),
+    /// Набить постель травой.
+    Stuff(Hex),
     Sew(Wear),
     PutOn(Wear),
     WarmUp,
@@ -66,6 +70,8 @@ enum Fact {
     PotFilled,
     FireStoked,
     Sewn(Wear),
+    /// Здесь уже сколочен каркас.
+    Framed(Hex),
     /// Результат самого действия: наступает, только когда оно сделано.
     Done(Action),
 }
@@ -81,6 +87,7 @@ struct Sketch {
     pot: bool,
     stoked: bool,
     sewn: Option<Wear>,
+    framed: Option<Hex>,
     beside: Option<Who>,
     plan: VecDeque<Action>,
 }
@@ -96,6 +103,7 @@ impl Sketch {
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
             Fact::Sewn(wear) => self.sewn == Some(wear),
+            Fact::Framed(hex) => self.framed == Some(hex),
             Fact::Beside(who) => self.beside == Some(who),
             Fact::Done(_) => false,
         }
@@ -113,9 +121,13 @@ impl Sketch {
                 self.carry = None;
             }
             Action::Take(item, n) => self.carry = Some((item, n)),
-            Action::Put(item, n, into) => {
-                let left = self.carry.map_or(0, |c| c.1).saturating_sub(n);
-                self.carry = (left > 0).then_some((item, left));
+            Action::Craft(piece, hex) => {
+                self.framed = Some(hex);
+                self.spend(piece.wood());
+            }
+            Action::Stuff(_) => self.spend(BED_FIBER),
+            Action::Put(_, n, into) => {
+                self.spend(n);
                 self.pot |= into == Into::Pot;
                 self.stoked |= into == Into::Lamp(Hex::ORIGIN);
             }
@@ -124,6 +136,10 @@ impl Sketch {
             _ => {}
         }
         self.plan.push_back(action);
+    }
+
+    fn spend(&mut self, n: u32) {
+        self.carry = self.carry.filter(|c| c.1 > n).map(|(item, have)| (item, have - n));
     }
 }
 
@@ -150,14 +166,20 @@ impl Action {
             Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
-            Action::Pastime(p) if PASTIMES[p as usize].by_fire => vec![Fact::Near(Hex::ORIGIN, 2)],
+            Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => vec![Fact::Near(Hex::ORIGIN, 2)],
             Action::Pastime(_) => vec![],
             Action::Eat(item) => vec![Fact::Holding(item, 1)],
-            Action::Sleep => vec![Fact::Near(Hex::ORIGIN, 3)],
+            Action::Sleep => vec![Fact::Near(Hex::ORIGIN, 4)],
             Action::Cook => vec![Fact::PotFilled, Fact::FireStoked, Fact::HandsFree, BY_FIRE],
             Action::LightTorch | Action::DouseTorch => vec![BY_FIRE],
             Action::Search(..) => vec![Fact::HandsFree, Fact::TorchLit],
             Action::Build(hex) => vec![Fact::Holding(Item::Wood, LAMP_COST), Fact::Near(hex, 1)],
+            Action::Craft(piece, hex) => {
+                vec![Fact::Holding(Item::Wood, piece.wood()), Fact::Near(hex, 1)]
+            }
+            Action::Stuff(hex) => {
+                vec![Fact::Framed(hex), Fact::Holding(Item::Fiber, BED_FIBER), Fact::Near(hex, 1)]
+            }
         }
     }
 
@@ -177,6 +199,8 @@ impl Action {
             | Action::PickUp(_)
             | Action::Cook
             | Action::Build(_)
+            | Action::Craft(..)
+            | Action::Stuff(_)
             | Action::Sew(_)
             | Action::PutOn(_)
             | Action::WarmUp
@@ -193,7 +217,7 @@ impl Action {
     pub(crate) fn portable(self) -> bool {
         match self {
             Action::Eat(_) => true,
-            Action::Pastime(p) => self.slots() == Slots::HEAD && !PASTIMES[p as usize].by_fire,
+            Action::Pastime(p) => self.slots() == Slots::HEAD && PASTIMES[p as usize].place == Place::Anywhere,
             _ => false,
         }
     }
@@ -214,6 +238,8 @@ impl Action {
             Action::DouseTorch => "погасить",
             Action::Search(..) => "искать",
             Action::Build(_) => "ставить",
+            Action::Craft(..) => "мастерить",
+            Action::Stuff(_) => "набивать",
             Action::Sew(_) => "шить",
             Action::PutOn(_) => "надеть",
             Action::WarmUp => "греть",
@@ -228,7 +254,10 @@ impl Action {
         let name = |id| world.person(id).map_or("никто", |p| p.name).to_string();
         match self {
             Action::Go { to: Hex::ORIGIN, .. } => "костёр".into(),
-            Action::Go { to, .. } => format!("точка {}, {}", to.q, to.r),
+            Action::Go { to, .. } => match world.furniture_at(to) {
+                Some(f) => f.piece.label().into(),
+                None => format!("точка {}, {}", to.q, to.r),
+            },
             Action::Take(item, n) => format!("{} ×{n}", item.label()),
             Action::Put(item, _, into) => {
                 let place = match into {
@@ -248,6 +277,8 @@ impl Action {
             Action::Search(Item::Wood, _) => "лес".into(),
             Action::Search(..) => "еду".into(),
             Action::Build(_) => "фонарь".into(),
+            Action::Craft(piece, _) => piece.object().into(),
+            Action::Stuff(_) => "постель".into(),
             Action::Approach(Who::Person(id)) | Action::Talk(_, id) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) => "тень".into(),
             Action::Mow(_) => "траву".into(),
@@ -273,6 +304,7 @@ impl World {
             pot: self.pot,
             stoked: false,
             sewn: None,
+            framed: None,
             beside: None,
             plan: VecDeque::new(),
         };
@@ -286,8 +318,21 @@ impl World {
     fn wanted(&self, s: &Settler, goal: Goal) -> Option<Vec<Fact>> {
         Some(match goal {
             Goal::Idle => vec![],
-            Goal::Eat => vec![Fact::Done(Action::Eat(self.food_for(s)?))],
-            Goal::Sleep => vec![Fact::Done(Action::Sleep)],
+            Goal::Eat => {
+                let food = self.food_for(s)?;
+                let eat = Fact::Done(Action::Eat(food));
+                match self.seat_for(s) {
+                    // Что уже в руках, жуют на ходу, а от запаса идут к столу.
+                    Some(seat) if s.carried(food) == 0 => {
+                        vec![Fact::Holding(food, 1), Fact::Near(seat, 0), eat]
+                    }
+                    _ => vec![eat],
+                }
+            }
+            Goal::Sleep => {
+                let bed = self.bed_for(s).map(|bed| Fact::Near(bed, 0));
+                bed.into_iter().chain([Fact::Done(Action::Sleep)]).collect()
+            }
             Goal::Cook => vec![Fact::Done(Action::Cook)],
             Goal::Return => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 1), Fact::TorchOut],
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
@@ -300,6 +345,9 @@ impl World {
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],
             Goal::Talk(talk, id) => vec![Fact::Done(Action::Talk(talk, id))],
+            Goal::Pastime(p) if PASTIMES[p as usize].place == Place::Seat => {
+                vec![Fact::Near(self.seat_for(s)?, 0), Fact::Done(Action::Pastime(p))]
+            }
             Goal::Pastime(p) => vec![Fact::Done(Action::Pastime(p))],
             Goal::Fight(id) => vec![Fact::Done(Action::Strike(id))],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
@@ -317,6 +365,8 @@ impl World {
                 vec![Fact::Done(Action::Put(Item::Wood, n, Into::Lamp(hex)))]
             }
             Goal::Build(hex) => vec![Fact::Done(Action::Build(hex))],
+            Goal::Furnish(Piece::Bed, hex) => vec![Fact::Done(Action::Stuff(hex))],
+            Goal::Furnish(piece, hex) => vec![Fact::Done(Action::Craft(piece, hex))],
             Goal::Flee => {
                 let haven = self.safe.iter().min_by_key(|h| (h.distance(s.pos), h.q, h.r));
                 vec![Fact::Near(haven.copied().unwrap_or(Hex::ORIGIN), 0)]
@@ -327,8 +377,12 @@ impl World {
     fn satisfy(&self, fact: Fact, sketch: &mut Sketch) -> Option<()> {
         let already = match fact {
             Fact::Sewn(wear) => self.has_sewn(wear),
+            Fact::Framed(hex) => self.furniture_at(hex).is_some(),
             Fact::Beside(who) => {
-                sketch.slack == 0 && self.whereabouts(who)?.distance(sketch.pos) <= 1
+                let at = self.whereabouts(who)?;
+                // Через стол разговаривают не вставая.
+                let seated = self.is_bench(at) && self.is_bench(sketch.pos);
+                sketch.slack == 0 && at.distance(sketch.pos) <= if seated { 2 } else { 1 }
             }
             _ => false,
         };
@@ -358,6 +412,7 @@ impl World {
             Fact::PotFilled => Action::Put(Item::Berries, POT_SIZE, Into::Pot),
             Fact::FireStoked => Action::Put(Item::Wood, 1, Into::Lamp(Hex::ORIGIN)),
             Fact::Sewn(wear) => Action::Sew(wear),
+            Fact::Framed(hex) => Action::Craft(Piece::Bed, hex),
             Fact::Beside(who) => Action::Approach(who),
             Fact::Done(action) => action,
         })

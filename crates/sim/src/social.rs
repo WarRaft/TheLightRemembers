@@ -19,6 +19,8 @@ pub struct Talk {
     pub cross: bool,
     /// Годится, только когда собеседнику плохо.
     pub for_sad: bool,
+    /// Только для тех, кто вместе сидит за столом.
+    pub seated: bool,
     /// Как меняются отношения, если удалось и если нет.
     pub gain: f32,
     pub loss: f32,
@@ -37,6 +39,7 @@ const NICE: Talk = Talk {
     bond: (-30.0, 100.0),
     cross: false,
     for_sad: false,
+    seated: false,
     gain: 4.0,
     loss: -2.0,
     good: ("приятная болтовня", 5.0),
@@ -54,6 +57,7 @@ const CROSS: Talk = Talk {
     bond: (-100.0, 25.0),
     cross: true,
     for_sad: false,
+    seated: false,
     gain: -6.0,
     loss: -14.0,
     good: ("выпущенный пар", 2.0),
@@ -191,6 +195,37 @@ pub const TALKS: &[Talk] = &[
         reply_bad: "Нет уж.",
         ..NICE
     },
+    Talk {
+        verb: "играть в камешки с",
+        event: "игра в камешки",
+        slots: TALK_HANDS,
+        ticks: 90,
+        seated: true,
+        gain: 8.0,
+        loss: -4.0,
+        good: ("азартная игра", 11.0),
+        bad: ("обидный проигрыш", -4.0),
+        line: "Чёт или нечет?",
+        reply: "Моя взяла!",
+        reply_bad: "Ты жульничаешь!",
+        ..NICE
+    },
+    Talk {
+        verb: "чокаться с",
+        event: "кружки вместе",
+        slots: TALK_HANDS,
+        ticks: 30,
+        bond: (10.0, 100.0),
+        seated: true,
+        gain: 7.0,
+        loss: -1.0,
+        good: ("тост за свет", 9.0),
+        bad: ("пролитый отвар", -2.0),
+        line: "За свет!",
+        reply: "За нас!",
+        reply_bad: "Ой, пролилось…",
+        ..NICE
+    },
     CROSS,
     Talk {
         verb: "ворчать на",
@@ -223,6 +258,14 @@ pub const TALKS: &[Talk] = &[
     },
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Anywhere,
+    Fire,
+    /// Сидя за столом.
+    Seat,
+}
+
 /// Занятие для себя, от скуки.
 pub struct Pastime {
     pub verb: &'static str,
@@ -233,7 +276,7 @@ pub struct Pastime {
     pub relief: f32,
     pub mood: (&'static str, f32),
     pub line: Option<&'static str>,
-    pub by_fire: bool,
+    pub place: Place,
 }
 
 const REST: Pastime = Pastime {
@@ -244,7 +287,7 @@ const REST: Pastime = Pastime {
     relief: 45.0,
     mood: ("треск костра", 5.0),
     line: None,
-    by_fire: true,
+    place: Place::Fire,
 };
 
 pub const PASTIMES: &[Pastime] = &[
@@ -283,7 +326,7 @@ pub const PASTIMES: &[Pastime] = &[
         ticks: 50,
         relief: 18.0,
         mood: ("сладкая травинка", 2.0),
-        by_fire: false,
+        place: Place::Anywhere,
         ..REST
     },
     Pastime {
@@ -293,7 +336,7 @@ pub const PASTIMES: &[Pastime] = &[
         ticks: 60,
         relief: 25.0,
         mood: ("бодрящий чай", 4.0),
-        by_fire: false,
+        place: Place::Anywhere,
         ..REST
     },
     Pastime {
@@ -323,6 +366,36 @@ pub const PASTIMES: &[Pastime] = &[
         relief: 22.0,
         mood: ("умный собеседник", 3.0),
         line: Some("Так, на чём я…"),
-        by_fire: false,
+        place: Place::Anywhere,
+    },
+    Pastime {
+        verb: "строить",
+        object: "башню из камешков",
+        slots: TALK_HANDS,
+        ticks: 100,
+        relief: 60.0,
+        mood: ("башня в семь камней", 7.0),
+        line: Some("Не дыши…"),
+        place: Place::Seat,
+    },
+    Pastime {
+        verb: "пить",
+        object: "травяной отвар",
+        slots: TALK_HANDS,
+        ticks: 70,
+        relief: 40.0,
+        mood: ("кружка отвара", 7.0),
+        place: Place::Seat,
+        ..REST
+    },
+    Pastime {
+        verb: "чертить",
+        object: "карту по памяти",
+        slots: TALK_HANDS,
+        ticks: 110,
+        relief: 60.0,
+        mood: ("карта того, чего нет", 6.0),
+        line: Some("Тут был лес. Был ведь?"),
+        place: Place::Seat,
     },
 ];

@@ -8,9 +8,9 @@
 use std::collections::VecDeque;
 
 use crate::settler::{CARRY_LIMIT, Side, Trait, Wear};
-use crate::social::{PASTIMES, TALKS};
+use crate::social::{PASTIMES, Place, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Piece, Settler, Slots, Terrain, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -162,7 +162,11 @@ impl World {
             self.weigh_cooking(i, &mut options);
             self.weigh_dressing(i, &mut options);
             self.weigh_company(i, &mut options);
-            let idea = self.whim(s, 37, PASTIMES.len()) as u8;
+            self.weigh_home(i, &mut options);
+            let seat = self.seat_for(s).is_some();
+            let ideas: Vec<usize> =
+                (0..PASTIMES.len()).filter(|&p| seat || PASTIMES[p].place != Place::Seat).collect();
+            let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
         options
@@ -276,6 +280,29 @@ impl World {
         }
     }
 
+    fn weigh_home(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        let weight = |piece| match piece {
+            Piece::Bed => 0.5,
+            Piece::Table => 0.42,
+            Piece::Bench => 0.38,
+        };
+        if let Goal::Furnish(..) = s.goal {
+            // Иначе ноша в руках перевесит, и материал понесут обратно.
+            options.push((s.goal, 0.6));
+            return;
+        }
+        let Some(piece) = self.lacks_at_home(s.id) else { return };
+        // Стол один на всех, и делает его кто-то один.
+        let shared = |o: &Settler| matches!(o.goal, Goal::Furnish(Piece::Table, _));
+        if piece == Piece::Table && self.settlers.iter().any(shared) {
+            return;
+        }
+        if let Some(hex) = self.spot_for(s, piece).filter(|&h| self.can_furnish(piece, h)) {
+            options.push((Goal::Furnish(piece, hex), weight(piece)));
+        }
+    }
+
     fn weigh_dressing(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         let missing = Wear::ALL.into_iter().filter(|&w| s.wears(w).is_none());
@@ -316,10 +343,14 @@ impl World {
         let temper = 0.35 * (1.0 - s.mood() / 100.0) + if s.is(Trait::Grumpy) { 0.2 } else { 0.0 };
         let cross = noise::hash01(self.seed ^ 43, s.id as i64, self.hour(), 0) < temper;
         let sad = o.mood() < 40.0;
+        let seated = self.sitting(s) && self.sitting(o);
         let fitting: Vec<usize> = (0..TALKS.len())
             .filter(|&t| {
                 let talk = &TALKS[t];
-                talk.cross == cross && (!talk.for_sad || sad) && (talk.bond.0..=talk.bond.1).contains(&bond)
+                talk.cross == cross
+                    && (!talk.for_sad || sad)
+                    && (!talk.seated || seated)
+                    && (talk.bond.0..=talk.bond.1).contains(&bond)
             })
             .collect();
         if fitting.is_empty() {
@@ -358,10 +389,15 @@ impl World {
             };
             self.settlers.iter().any(lacks)
         };
+        let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
+        let unfurnished = [Piece::Bed, Piece::Table, Piece::Bench].into_iter().any(lacks);
         match item {
-            Item::Wood => lack(self.stock(Item::Wood), 15.0 + 8.0 * self.lamps.len() as f32),
+            Item::Wood => {
+                let building = if unfurnished { 8.0 } else { 0.0 };
+                lack(self.stock(item), 15.0 + 8.0 * self.lamps.len() as f32 + building)
+            }
             Item::Berries | Item::Stew => lack(self.meals(), people * 5.0),
-            Item::Fiber if bare(item) => 0.4 * lack(self.stock(item), 6.0),
+            Item::Fiber if bare(item) || lacks(Piece::Bed) => 0.4 * lack(self.stock(item), 6.0),
             Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
             _ => 0.0,
         }

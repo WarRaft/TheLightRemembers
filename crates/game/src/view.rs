@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use tlr_sim::{Action, Hex, HexMap, Settler, Shade, Terrain, Tile, World, noise, world};
+use tlr_sim::{Action, Furniture, Hex, HexMap, Piece, Settler, Shade, Terrain, Tile, World, noise, world};
 
-use crate::figure::{self, Motion};
+use crate::figure::{self, Motion, Rest, darker};
 use crate::pen::Pen;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
@@ -115,7 +115,7 @@ impl View {
     }
 
     pub fn body(&self, s: &Settler) -> Vec2 {
-        self.bodies.get(&s.id).map_or_else(|| stand(s), |b| b.at)
+        self.bodies.get(&s.id).map_or_else(|| stand(s.id, s.pos), |b| b.at)
     }
 
     /// `pace` — во сколько раз время мира быстрее обычного.
@@ -132,10 +132,23 @@ impl View {
 
         self.bodies.retain(|id, _| world.settlers().iter().any(|s| s.id == *id));
         for s in world.settlers() {
-            let spot = stand(s);
-            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0 };
+            let rest = if world.in_bed(s) {
+                Rest::Bed
+            } else if world.sitting(s) {
+                Rest::Bench
+            } else {
+                Rest::Nowhere
+            };
+            let spot = match rest {
+                Rest::Nowhere => stand(s.id, s.pos),
+                // Чуть ближе к зрителю, чем мебель, чтобы рисоваться поверх.
+                _ => place(world, s.pos) + vec2(0.0, 0.02),
+            };
+            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest };
             let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still });
             let left = spot - body.at;
+            // Садятся, только дойдя.
+            body.motion.rest = if left.length() < 0.1 { rest } else { Rest::Nowhere };
             // Ровный шаг; отстав, тело догоняет.
             let speed = WALK_SPEED * (1.0 + (left.length() - 2.0).max(0.0)) * pace;
             let step = left.clamp_length_max(speed * dt);
@@ -275,6 +288,7 @@ impl View {
         enum Thing<'a> {
             Plant(Hex, &'a Tile),
             Light(usize),
+            Furniture(&'a Furniture),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -288,6 +302,9 @@ impl View {
         }
         for (i, lamp) in world.lamps().iter().enumerate() {
             things.push((lamp.pos.to_plane().into(), Thing::Light(i)));
+        }
+        for f in world.furniture() {
+            things.push((place(world, f.pos), Thing::Furniture(f)));
         }
         for s in world.shades() {
             things.push((self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into()), Thing::Shade(s)));
@@ -309,6 +326,7 @@ impl View {
                     self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.pot());
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
+                Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
@@ -455,21 +473,132 @@ impl View {
         }
     }
 
+    fn draw_furniture(&self, world: &World, p: Vec2, z: f32, f: &Furniture) {
+        let look = self.look(f.pos);
+        let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+        let (board, plank, leg) = (paint(0.60, 0.42, 0.25), paint(0.50, 0.34, 0.20), paint(0.33, 0.21, 0.13));
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let slab = |x: f32, bottom: f32, top: f32, c: Color| {
+            let lean = x * 0.94;
+            pen.shape(&[vec2(-x, bottom), vec2(x, bottom), vec2(lean, top), vec2(-lean, top)], c);
+        };
+        match f.piece {
+            Piece::Bench => {
+                shadow(p, z * 0.42);
+                for x in [-0.32, 0.32] {
+                    pen.limb(vec2(x, 0.24), vec2(x * 1.08, 0.02), 0.07, leg);
+                }
+                slab(0.42, 0.20, 0.25, plank);
+                slab(0.42, 0.25, 0.36, board);
+            }
+            Piece::Table => {
+                shadow(p, z * 0.85);
+                for x in [-0.60, 0.60] {
+                    pen.limb(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.16), 0.08, darker(leg, 0.8));
+                    pen.limb(vec2(x, 0.36), vec2(x * 1.04, -0.10), 0.10, leg);
+                }
+                slab(0.78, 0.30, 0.37, plank);
+                slab(0.78, 0.37, 0.74, board);
+                for y in [0.49, 0.61] {
+                    pen.limb(vec2(-0.74, y), vec2(0.74, y), 0.012, plank);
+                }
+                self.lay_table(world, pen, look, f.pos);
+            }
+            Piece::Bed => {
+                shadow(p, z * 0.80);
+                for x in [-0.74, 0.70] {
+                    pen.limb(vec2(x, 0.14), vec2(x, -0.08), 0.08, leg);
+                }
+                slab(0.78, -0.02, 0.07, plank);
+                slab(0.78, 0.07, 0.34, darker(board, if f.done { 1.0 } else { 0.7 }));
+                pen.limb(vec2(-0.77, 0.02), vec2(-0.75, 0.50), 0.08, leg);
+                if !f.done {
+                    // Каркас с поперечинами ждёт травы.
+                    for k in 0..5 {
+                        let x = -0.52 + 0.26 * k as f32;
+                        pen.limb(vec2(x, 0.09), vec2(x, 0.32), 0.05, board);
+                    }
+                    return;
+                }
+                let straw = paint(0.78, 0.68, 0.36);
+                slab(0.70, 0.09, 0.36, straw);
+                for k in 0..7 {
+                    let x = -0.66 + 0.22 * k as f32;
+                    pen.limb(vec2(x, 0.10), vec2(x + 0.05, 0.03), 0.025, straw);
+                }
+                pen.oval(vec2(-0.50, 0.30), vec2(0.18, 0.11), paint(0.86, 0.80, 0.66));
+                let empty = !world.settlers().iter().any(|s| s.pos == f.pos && world.in_bed(s));
+                if empty {
+                    let cover = look.paint(f.owner.map_or(Color::new(0.5, 0.48, 0.45, 1.0), figure::blanket));
+                    let fold = [vec2(-0.22, 0.07), vec2(0.74, 0.07), vec2(0.70, 0.40), vec2(-0.20, 0.40)];
+                    pen.shape(&fold, cover);
+                    pen.limb(vec2(-0.21, 0.08), vec2(-0.20, 0.39), 0.06, darker(cover, 1.35));
+                }
+            }
+        }
+    }
+
+    /// Что стоит на столе: перед каждым — то, чем он занят.
+    fn lay_table(&self, world: &World, pen: Pen, look: Look, table: Hex) {
+        let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+        let pebble = paint(0.72, 0.72, 0.76);
+        pen.oval(vec2(0.0, 0.57), vec2(0.13, 0.05), paint(0.40, 0.26, 0.16));
+        for k in 0..3 {
+            pen.dot(vec2(-0.05 + 0.05 * k as f32, 0.60), 0.035, paint(0.88, 0.20, 0.27));
+        }
+        for s in world.settlers().iter().filter(|s| s.pos.distance(table) == 1 && world.sitting(s)) {
+            let side = Vec2::from(s.pos.to_plane()) - Vec2::from(table.to_plane());
+            let spot = vec2(side.x * 0.34, 0.56 - side.y * 0.08);
+            let Some(action) = s.plan.front().filter(|_| s.work > 0) else { continue };
+            match action.verb() {
+                "есть" => {
+                    pen.oval(spot, vec2(0.12, 0.055), paint(0.40, 0.25, 0.15));
+                    pen.oval(spot + vec2(0.0, 0.012), vec2(0.09, 0.035), paint(0.84, 0.34, 0.22));
+                }
+                "строить" => {
+                    for k in 0..(s.work / 14).min(7) {
+                        let k = k as f32;
+                        pen.oval(spot + vec2(0.0, 0.055 * k), vec2(0.07 - 0.006 * k, 0.034), darker(pebble, 0.8 + 0.04 * k));
+                    }
+                }
+                "чертить" => {
+                    let sheet = [vec2(-0.16, -0.06), vec2(0.16, -0.06), vec2(0.14, 0.07), vec2(-0.14, 0.07)];
+                    pen.shape(&sheet.map(|p| spot + p), paint(0.90, 0.84, 0.68));
+                    pen.limb(spot + vec2(-0.09, -0.02), spot + vec2(0.0, 0.03), 0.014, paint(0.3, 0.2, 0.2));
+                    pen.limb(spot + vec2(0.0, 0.03), spot + vec2(0.08, -0.01), 0.014, paint(0.3, 0.2, 0.2));
+                }
+                "играть в камешки с" => {
+                    for (x, y) in [(-0.08, 0.0), (0.0, 0.03), (0.07, -0.02), (0.02, -0.04)] {
+                        pen.dot(spot + vec2(x, y), 0.028, pebble);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
         let look = Look { brightness: self.look(s.pos).brightness.clamp(0.4, 0.96), warmth: 1.0 };
-        shadow(p, z * 0.36);
+        let body = self.bodies.get(&s.id);
+        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
+        let mut motion = body.map_or(still, |b| b.motion);
+        if motion.rest == Rest::Nowhere {
+            shadow(p, z * 0.36);
+        }
         if selected {
             draw_ellipse_lines(p.x, p.y, z * 0.50, z * 0.24, 0.0, 2.5, FLAME);
         }
-        let body = self.bodies.get(&s.id);
-        let mut motion = body.map_or(Motion { facing: 1.0, stride: 0.0, pace: 0.0 }, |b| b.motion);
         // Собеседники смотрят друг на друга, работающие — на дело.
         if let Some(x) = self.gaze(world, s)
             && motion.pace < 0.3
         {
             motion.facing = if x < p.x { -1.0 } else { 1.0 };
         }
-        let pen = Pen { at: p, scale: z, flip: motion.facing, turn: 0.0 };
+        let mut pen = Pen { at: p, scale: z, flip: motion.facing, turn: 0.0 };
+        if motion.rest == Rest::Bed {
+            // Изголовье всегда слева, а лежат выше земли.
+            pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
+        }
         figure::draw(pen, s, look, motion, self.time);
         if s.torch > 0 && !s.asleep() {
             self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32);
@@ -499,8 +628,11 @@ impl View {
         if let Some(o) = other.and_then(|id| world.person(id)) {
             return Some(camera.to_screen(self.body(o)).x);
         }
+        if world.sitting(s) {
+            return world.table().map(|t| camera.to_screen(t.to_plane()).x);
+        }
         match *s.plan.front()? {
-            Action::Chop(h) | Action::Pick(h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Chop(h) | Action::Pick(h) | Action::Craft(_, h) | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Strike(id) => {
                 let shade = world.shades().iter().find(|x| x.id == id)?;
                 Some(camera.to_screen(shade.pos.to_plane()).x)
@@ -561,9 +693,18 @@ impl View {
 
 /// Место человека на его гексе: чуть в стороне, чтобы двое не слились в
 /// одного, и ближе к зрителю, чтобы дерево не заслоняло того, кто его рубит.
-fn stand(s: &Settler) -> Vec2 {
-    let aside = [-0.38, 0.38, 0.0, -0.55, 0.55][s.id as usize % 5];
-    Vec2::from(s.pos.to_plane()) + vec2(aside, 0.30)
+fn stand(id: u32, pos: Hex) -> Vec2 {
+    let aside = [-0.38, 0.38, 0.0, -0.55, 0.55][id as usize % 5];
+    Vec2::from(pos.to_plane()) + vec2(aside, 0.30)
+}
+
+/// Где на плоскости стоит мебель: лавки придвинуты к столу.
+fn place(world: &World, pos: Hex) -> Vec2 {
+    let at = Vec2::from(pos.to_plane());
+    match (world.furniture_at(pos).map(|f| f.piece), world.table()) {
+        (Some(Piece::Bench), Some(table)) => at.lerp(table.to_plane().into(), 0.22),
+        _ => at,
+    }
 }
 
 fn shadow(p: Vec2, radius: f32) {

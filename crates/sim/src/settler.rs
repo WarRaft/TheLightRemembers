@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::{Action, Hex, Slots, noise};
+use crate::{Action, Hex, Piece, Slots, noise};
 
 pub const TORCH_TICKS: u32 = 900;
 /// Сколько тиков человек выдерживает в полной темноте.
@@ -177,6 +177,8 @@ pub enum Goal {
     Explore(Item, Hex),
     Refuel(Hex),
     Build(Hex),
+    /// Обзавестись мебелью.
+    Furnish(Piece, Hex),
     Fight(u32),
     Help(u32),
     Shout,
@@ -188,7 +190,7 @@ impl Goal {
     /// Место, которое незачем занимать двоим.
     pub fn target(self) -> Option<Hex> {
         match self {
-            Goal::Gather(_, h) | Goal::Refuel(h) | Goal::Build(h) => Some(h),
+            Goal::Gather(_, h) | Goal::Refuel(h) | Goal::Build(h) | Goal::Furnish(_, h) => Some(h),
             _ => None,
         }
     }
@@ -197,6 +199,7 @@ impl Goal {
     pub fn same_kind(self, other: Goal) -> bool {
         match (self, other) {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
+            (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
@@ -208,8 +211,15 @@ impl Goal {
     pub(crate) fn leisurely(self) -> bool {
         matches!(
             self,
-            Goal::Idle | Goal::Pastime(_) | Goal::Talk(..) | Goal::Cook | Goal::Dress(_) | Goal::Warm
-        ) || matches!(self, Goal::Gather(..))
+            Goal::Idle
+                | Goal::Pastime(_)
+                | Goal::Talk(..)
+                | Goal::Cook
+                | Goal::Dress(_)
+                | Goal::Warm
+                | Goal::Furnish(..)
+                | Goal::Gather(..)
+        )
     }
 
     pub fn label(self) -> &'static str {
@@ -232,6 +242,9 @@ impl Goal {
             Goal::Refuel(Hex::ORIGIN) => "накормить костёр",
             Goal::Refuel(_) => "заправить фонарь",
             Goal::Build(_) => "поставить фонарь",
+            Goal::Furnish(Piece::Bed, _) => "обзавестись постелью",
+            Goal::Furnish(Piece::Table, _) => "сделать общий стол",
+            Goal::Furnish(Piece::Bench, _) => "сделать себе лавку",
             Goal::Fight(_) => "прогнать тень",
             Goal::Help(_) => "прийти на помощь",
             Goal::Shout => "позвать на помощь",
@@ -349,8 +362,10 @@ impl Settler {
             + weigh(self.boredom)
             + weigh(self.chill)
             + (100.0 - self.health) * 0.15;
-        let events: f32 = self.moodlets.iter().map(|m| m.value).sum();
-        (58.0 + nature - burden + events).clamp(0.0, 100.0)
+        let sum = |sign: f32| self.moodlets.iter().map(|m| (m.value * sign).max(0.0)).sum::<f32>();
+        // Десятая радость за день греет слабее первой, а беды — нет.
+        let (joys, woes) = (sum(1.0), sum(-1.0));
+        (58.0 + nature - burden + joys / (1.0 + joys / 45.0) - woes).clamp(0.0, 100.0)
     }
 
     /// Готовность рисковать, около 1.

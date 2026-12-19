@@ -1,10 +1,11 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
+use crate::house::{BED_FIBER, Furniture};
 use crate::plan::{Into, Who};
 use crate::settler::{CARRY_LIMIT, Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{PASTIMES, TALKS};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Piece, Slots, Terrain, World, noise};
 
 const CHOP_TICKS: u32 = 35;
 const PICK_TICKS: u32 = 25;
@@ -15,6 +16,8 @@ const BUSH_YIELD: u32 = 4;
 const MOW_TICKS: u32 = 20;
 const GRASS_YIELD: u32 = 2;
 const SEW_TICKS: u32 = 90;
+const CRAFT_TICKS: u32 = 80;
+const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
 const FEELING_TICKS: u64 = 1_500;
 
@@ -52,12 +55,13 @@ impl World {
         }
         let mut work = s.work;
         let progress = self.perform(i, action, &mut work);
+        let seated = self.sitting(&self.settlers[i]);
         let s = &mut self.settlers[i];
         s.work = work;
         match progress {
             Going => {
                 // Осталось лишь дожевать — незачем стоять, займёмся чем-то ещё.
-                if s.plan.len() == 1 && s.side.is_none() && action.portable() {
+                if s.plan.len() == 1 && s.side.is_none() && action.portable() && !seated {
                     s.side = Some(Side { goal: s.goal, action, work });
                     self.rethink(i);
                 }
@@ -137,7 +141,9 @@ impl World {
                         return Failed;
                     }
                     s.carry = (have > 1).then_some((item, have - 1));
+                    self.mind_the_seat(i);
                 }
+                let s = &mut self.settlers[i];
                 if !labour(work, EAT_TICKS) {
                     return Going;
                 }
@@ -145,12 +151,22 @@ impl World {
                 if item == Item::Stew {
                     s.feel(("горячая еда", 7.0), self.tick + FEELING_TICKS);
                 }
+                self.savour(i);
                 Done
             }
             Action::Sleep => {
                 *work += 1;
                 self.settlers[i].speech = None;
-                if self.settlers[i].fatigue > 2.0 { Going } else { Done }
+                if self.settlers[i].fatigue > 2.0 {
+                    return Going;
+                }
+                let rest = if self.in_bed(&self.settlers[i]) {
+                    ("сон в своей постели", 9.0)
+                } else {
+                    ("сон на голой земле", -5.0)
+                };
+                self.settlers[i].feel(rest, self.tick + FEELING_TICKS);
+                Done
             }
             Action::Cook => {
                 if !self.pot || self.lamps[0].fuel == 0.0 {
@@ -266,6 +282,8 @@ impl World {
                 }
                 if labour(work, 12) { Done } else { Going }
             }
+            Action::Craft(piece, hex) => self.craft(i, piece, hex, work),
+            Action::Stuff(hex) => self.stuff(i, hex, work),
             Action::Build(hex) => {
                 let wood = self.settlers[i].carried(Item::Wood);
                 if !self.sites.contains(&hex) || wood < LAMP_COST {
@@ -279,6 +297,88 @@ impl World {
                 self.log(format!("{name}: новый фонарь горит"));
                 Done
             }
+        }
+    }
+
+    fn craft(&mut self, i: usize, piece: Piece, hex: Hex, work: &mut u32) -> Progress {
+        let s = &self.settlers[i];
+        let (me, name, left) = (s.id, s.name, s.carried(Item::Wood).checked_sub(piece.wood()));
+        let (Some(left), None) = (left, self.furniture_at(hex)) else { return Failed };
+        // Место могли занять, пока мастер шёл.
+        let taken = self.sites.contains(&hex)
+            || self.lamps.iter().any(|l| l.pos == hex)
+            || (piece == Piece::Table && self.table().is_some());
+        if taken || !self.is_safe(hex) {
+            return Failed;
+        }
+        // Стол непроходим: ждём, пока с этого места сойдут.
+        if piece == Piece::Table && self.settlers.iter().any(|o| o.pos == hex) {
+            return Going;
+        }
+        if !labour(work, CRAFT_TICKS) {
+            return Going;
+        }
+        self.settlers[i].carry = (left > 0).then_some((Item::Wood, left));
+        if let Some(tile) = self.tiles.get_mut(&hex) {
+            (tile.terrain, tile.growth) = (Terrain::Dirt, 0);
+        }
+        let owner = (piece != Piece::Table).then_some(me);
+        self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed });
+        if piece != Piece::Bed {
+            self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
+            let what = if piece == Piece::Table { "общий стол готов" } else { "своё место за столом" };
+            self.log(format!("{name}: {what}"));
+        }
+        Done
+    }
+
+    fn stuff(&mut self, i: usize, hex: Hex, work: &mut u32) -> Progress {
+        let s = &self.settlers[i];
+        let (name, left) = (s.name, s.carried(Item::Fiber).checked_sub(BED_FIBER));
+        let (Some(left), true) = (left, self.furniture_at(hex).is_some_and(|f| !f.done)) else {
+            return Failed;
+        };
+        if !labour(work, STUFF_TICKS) {
+            return Going;
+        }
+        self.settlers[i].carry = (left > 0).then_some((Item::Fiber, left));
+        for f in self.furniture.iter_mut().filter(|f| f.pos == hex) {
+            f.done = true;
+        }
+        self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
+        self.log(format!("{name}: своя постель"));
+        Done
+    }
+
+    /// Занятое место за столом замечают, и это задевает.
+    fn mind_the_seat(&mut self, i: usize) {
+        let me = self.settlers[i].id;
+        if !self.sitting(&self.settlers[i]) {
+            return;
+        }
+        if let Some(thief) = self.seat_thief(me) {
+            let now = self.tick;
+            self.change_bond(me, thief, -2.0);
+            let s = &mut self.settlers[i];
+            s.speech = Some(("Это моё место!", now + 25));
+            s.feel(("занятое место", -4.0), now + FEELING_TICKS);
+        }
+    }
+
+    /// За столом еда вкуснее, а в компании тем более.
+    fn savour(&mut self, i: usize) {
+        if !self.sitting(&self.settlers[i]) {
+            return;
+        }
+        let me = self.settlers[i].id;
+        let company = self.settlers.iter().any(|o| o.id != me && self.sitting(o));
+        let until = self.tick + FEELING_TICKS;
+        let s = &mut self.settlers[i];
+        if company {
+            s.loneliness = (s.loneliness - 15.0).max(0.0);
+            s.feel(("застолье", 8.0), until);
+        } else {
+            s.feel(("еда за столом", 4.0), until);
         }
     }
 
@@ -366,7 +466,9 @@ impl World {
             && !self.settlers[i].path.is_empty()
             && self.occupied(pos, self.settlers[i].id);
         if pos.distance(goal) <= reach && !crowded {
-            return Done;
+            // Пока шёл, на лавку мог сесть кто-то другой.
+            let beaten = self.is_bench(goal) && reach == 0 && self.occupied(goal, self.settlers[i].id);
+            return if beaten { Failed } else { Done };
         }
         if !(self.tick + i as u64).is_multiple_of(STEP_TICKS) {
             return Going;
@@ -402,7 +504,15 @@ impl World {
         let id = self.settlers[i].id as i64;
         let spot = noise::hash(self.seed ^ 19, id, (self.tick / 80) as i64, 0);
         let goal = Hex::new((spot % 7) as i32 - 3, (spot / 7 % 7) as i32 - 3);
-        let open = self.is_safe(goal) && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
+        // То пройдётся, то присядет.
+        if (spot / 49).is_multiple_of(2)
+            && let Some(seat) = self.seat_for(&self.settlers[i])
+        {
+            self.go(i, seat, 0);
+            return;
+        }
+        let open = self.furniture_at(goal).is_none()
+            && self.is_safe(goal) && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
         if open && goal != Hex::ORIGIN {
             // Прогулка никуда не ведёт, так что её исход не важен.
             self.go(i, goal, 0);

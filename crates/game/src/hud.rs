@@ -3,7 +3,7 @@
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
 use macroquad::prelude::*;
-use tlr_sim::{Item, Settler, Slots, Wear, World, world};
+use tlr_sim::{Hex, Item, Piece, Settler, Slots, Wear, World, world};
 
 use crate::figure;
 use crate::pen::Pen;
@@ -63,6 +63,7 @@ impl Hud {
         self.clicked = is_mouse_button_pressed(MouseButton::Left).then(|| mouse_position().into());
 
         self.bubbles(world, view, camera);
+        self.whose(world, camera);
         let edge = self.stock(world);
         let mut command = self.speeds(speed, edge + 10.0);
         command = self.people(world, selected).or(command);
@@ -231,6 +232,22 @@ impl Hud {
         }
     }
 
+    /// Под курсором мебель: чья она.
+    fn whose(&self, world: &World, camera: &Camera) {
+        let mouse = Vec2::from(mouse_position());
+        let at = camera.to_plane(mouse);
+        let Some(f) = world.furniture_at(Hex::from_plane(at.x, at.y)) else { return };
+        let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
+        let line = match owner {
+            Some(name) => format!("{}: {name}", f.piece.label()),
+            None if f.piece == Piece::Table => "общий стол".into(),
+            None => format!("{}: ничья", f.piece.label()),
+        };
+        let r = Rect::new(mouse.x + 16.0, mouse.y + 14.0, self.width(&line, 15.0) + 20.0, 26.0);
+        rounded(r, 8.0, PAPER);
+        self.text(&line, r.x + 10.0, r.y + 18.0, 15.0, PALE);
+    }
+
     fn ending(&self, world: &World) {
         let x = screen_width() / 2.0;
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
@@ -249,7 +266,7 @@ impl Hud {
         let height = match self.tab {
             Tab::Now => 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32,
             Tab::Soul => 272.0 + 21.0 * (s.moodlets.len().min(7) + world.settlers().len()) as f32,
-            Tab::Things => 350.0,
+            Tab::Things => 408.0,
         };
         self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
         let (x, width) = (left + 18.0, PANEL - 36.0);
@@ -276,7 +293,7 @@ impl Hud {
         match self.tab {
             Tab::Now => self.tab_now(world, s, x, y, width),
             Tab::Soul => self.tab_soul(world, s, x, y, width),
-            Tab::Things => self.tab_things(s, x, y, width),
+            Tab::Things => self.tab_things(world, s, x, y, width),
         }
     }
 
@@ -363,7 +380,7 @@ impl Hud {
         }
     }
 
-    fn tab_things(&self, s: &Settler, x: f32, mut y: f32, width: f32) {
+    fn tab_things(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
         for wear in Wear::ALL {
             match s.wears(wear) {
                 Some(g) => {
@@ -393,6 +410,17 @@ impl Hud {
             None => "Руки свободны".into(),
         };
         self.text(&carry, x, y + 52.0, 15.0, PALE);
+        let bed = match world.owned(s.id, Piece::Bed) {
+            Some(bed) if bed.done => "Постель: своя",
+            Some(_) => "Постель: нужна трава на набивку",
+            None => "Постель: спит на земле",
+        };
+        let seat = match world.owned(s.id, Piece::Bench) {
+            Some(_) => "За столом: своё место",
+            None => "За столом: своего места нет",
+        };
+        self.text(bed, x, y + 76.0, 15.0, PALE);
+        self.text(seat, x, y + 97.0, 15.0, PALE);
     }
 }
 
