@@ -15,7 +15,7 @@ const PAPER: Color = Color::new(0.075, 0.062, 0.078, 0.93);
 const GOOD: Color = Color::new(0.50, 0.76, 0.42, 1.0);
 const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
-const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0 };
+const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, night: 0.0 };
 const PANEL: f32 = 330.0;
 const MARGIN: f32 = 14.0;
 
@@ -67,6 +67,7 @@ impl Hud {
         let edge = self.stock(world);
         let mut command = self.speeds(speed, edge + 10.0);
         command = self.people(world, selected).or(command);
+        self.clock(world);
         self.chronicle(world);
         match selected {
             Some(s) => self.dossier(world, s),
@@ -165,6 +166,33 @@ impl Hud {
             }
         }
         command
+    }
+
+    /// Какой день и далеко ли до ночи.
+    fn clock(&mut self, world: &World) {
+        let r = Rect::new(MARGIN + 222.0, 62.0, 160.0, 44.0);
+        self.card(r, FLAME.with_alpha(0.25));
+        // Уголёк дня, который заслоняет тьма.
+        let sky = vec2(r.x + 22.0, r.y + 22.0);
+        let gloom = world.gloom();
+        let pale = Color::new(0.62, 0.68, 0.90, 1.0);
+        let ember = Color::new(
+            FLAME.r + (pale.r - FLAME.r) * gloom,
+            FLAME.g + (pale.g - FLAME.g) * gloom,
+            FLAME.b + (pale.b - FLAME.b) * gloom,
+            1.0,
+        );
+        draw_circle(sky.x, sky.y, 10.0, ember);
+        if gloom > 0.0 {
+            draw_circle(sky.x + 20.0 - 14.0 * gloom, sky.y - 2.0, 9.0, PAPER.with_alpha(1.0));
+        }
+        let x = r.x + 42.0;
+        self.text(&format!("День {}, {}", world.day(), world.phase().label()), x, r.y + 20.0, 15.0, PALE);
+        let bar = Rect::new(x, r.y + 29.0, 104.0, 5.0);
+        rounded(bar, 2.5, WHITE.with_alpha(0.10));
+        // Ночь на шкале занимает последнюю четверть.
+        draw_rectangle(bar.x + bar.w * 0.75, bar.y, bar.w * 0.25, bar.h, pale.with_alpha(0.35));
+        draw_circle(bar.x + bar.w * world.time_of_day(), bar.y + 2.5, 4.0, ember);
     }
 
     /// Портреты слева: кто здесь живёт, как настроение и что делает.

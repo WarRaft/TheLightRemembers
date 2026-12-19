@@ -170,6 +170,8 @@ pub enum Goal {
     Talk(u8, u32),
     /// Занятие из `social::PASTIMES`.
     Pastime(u8),
+    /// Провести вечер со всеми за столом или у огня.
+    Gathering,
     /// Вернуться к костру и сложить ношу.
     Return,
     Gather(Item, Hex),
@@ -218,6 +220,7 @@ impl Goal {
                 | Goal::Dress(_)
                 | Goal::Warm
                 | Goal::Furnish(..)
+                | Goal::Gathering
                 | Goal::Gather(..)
         )
     }
@@ -232,6 +235,7 @@ impl Goal {
             Goal::Dress(_) => "приодеться",
             Goal::Talk(..) => "побыть с кем-то",
             Goal::Pastime(_) => "развеяться",
+            Goal::Gathering => "посидеть со всеми",
             Goal::Return => "вернуться к костру",
             Goal::Gather(Item::Wood, _) => "добыть дров",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
@@ -297,6 +301,8 @@ pub struct Settler {
     /// Последнее взвешивание целей, от лучшей к худшей.
     pub options: Vec<(Goal, f32)>,
     pub(crate) path: Vec<Hex>,
+    /// Цели, к которым не нашлось дороги, и до какого тика о них не думать.
+    pub(crate) given_up: Vec<(Goal, u64)>,
 }
 
 impl Settler {
@@ -337,6 +343,7 @@ impl Settler {
             called_at: None,
             options: Vec::new(),
             path: Vec::new(),
+            given_up: Vec::new(),
         }
     }
 

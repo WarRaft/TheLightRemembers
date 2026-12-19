@@ -54,6 +54,8 @@ pub enum Action {
     WarmUp,
     Talk(u8, u32),
     Pastime(u8),
+    /// Сидеть до конца вечера: заняты только ноги, есть и болтать не мешает.
+    Linger,
     Strike(u32),
     Shout,
 }
@@ -149,7 +151,7 @@ impl Action {
     fn needs(self) -> Vec<Fact> {
         const BY_FIRE: Fact = Fact::Near(Hex::ORIGIN, 1);
         match self {
-            Action::Go { .. } | Action::Approach(_) | Action::Shout => vec![],
+            Action::Go { .. } | Action::Approach(_) | Action::Shout | Action::Linger => vec![],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
                 let place = if let Into::Lamp(hex) = into { hex } else { Hex::ORIGIN };
@@ -186,7 +188,7 @@ impl Action {
     /// Какие части тела занимает действие.
     pub fn slots(self) -> Slots {
         match self {
-            Action::Go { .. } | Action::Approach(_) => Slots::LEGS,
+            Action::Go { .. } | Action::Approach(_) | Action::Linger => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) => Slots::LEGS.and(Slots::HEAD),
             Action::Take(..) | Action::Put(..) | Action::LightTorch | Action::DouseTorch => {
@@ -245,6 +247,7 @@ impl Action {
             Action::WarmUp => "греть",
             Action::Talk(t, _) => TALKS[t as usize].verb,
             Action::Pastime(p) => PASTIMES[p as usize].verb,
+            Action::Linger => "коротать",
             Action::Strike(_) => "бить",
             Action::Shout => "кричать",
         }
@@ -286,6 +289,7 @@ impl Action {
             Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
+            Action::Linger => "вечер".into(),
             Action::Shout => "«помогите!»".into(),
         }
     }
@@ -349,6 +353,13 @@ impl World {
                 vec![Fact::Near(self.seat_for(s)?, 0), Fact::Done(Action::Pastime(p))]
             }
             Goal::Pastime(p) => vec![Fact::Done(Action::Pastime(p))],
+            Goal::Gathering => {
+                let place = match self.seat_for(s) {
+                    Some(seat) => Fact::Near(seat, 0),
+                    None => Fact::Near(Hex::ORIGIN, 2),
+                };
+                vec![place, Fact::Done(Action::Linger)]
+            }
             Goal::Fight(id) => vec![Fact::Done(Action::Strike(id))],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
@@ -368,8 +379,8 @@ impl World {
             Goal::Furnish(Piece::Bed, hex) => vec![Fact::Done(Action::Stuff(hex))],
             Goal::Furnish(piece, hex) => vec![Fact::Done(Action::Craft(piece, hex))],
             Goal::Flee => {
-                let haven = self.safe.iter().min_by_key(|h| (h.distance(s.pos), h.q, h.r));
-                vec![Fact::Near(haven.copied().unwrap_or(Hex::ORIGIN), 0)]
+                let haven = self.haven(s.pos);
+                vec![haven.map_or(Fact::Near(Hex::ORIGIN, 1), |h| Fact::Near(h, 0))]
             }
         })
     }
@@ -416,6 +427,19 @@ impl World {
             Fact::Beside(who) => Action::Approach(who),
             Fact::Done(action) => action,
         })
+    }
+
+    /// Куда бежать из темноты. Светлый островок, с которого не дойти до костра,
+    /// хуже костра, если тот не слишком далеко.
+    pub(crate) fn haven(&self, from: Hex) -> Option<Hex> {
+        const ISLAND_PENALTY: u32 = 12;
+        let home = self.around_fire(u32::MAX);
+        // Освещённая скала — тоже свет, но на неё не взобраться.
+        let open = |h: &&Hex| {
+            self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && self.table() != Some(**h)
+        };
+        let cost = |h: &Hex| h.distance(from) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
+        self.safe.iter().filter(open).min_by_key(|h| (cost(h), h.q, h.r)).copied()
     }
 
     pub(crate) fn whereabouts(&self, who: Who) -> Option<Hex> {

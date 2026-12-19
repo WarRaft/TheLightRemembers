@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use crate::settler::{CARRY_LIMIT, Side, Trait, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::world::{LAMP_COST, POT_SIZE, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Phase, Piece, Settler, Slots, Terrain, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -24,6 +24,13 @@ impl World {
     pub(crate) fn decide(&mut self, i: usize) {
         let mut options = self.weigh(i);
         let current = self.settlers[i].goal;
+        let now = self.tick;
+        let given_up = &mut self.settlers[i].given_up;
+        given_up.retain(|g| g.1 > now);
+        // Бежать и отдыхать можно всегда, от остального иногда отступаются.
+        options.retain(|(goal, _)| {
+            matches!(goal, Goal::Idle | Goal::Flee) || given_up.iter().all(|g| g.0 != *goal)
+        });
         for (goal, score) in &mut options {
             if goal.same_kind(current) {
                 *goal = current;
@@ -104,6 +111,12 @@ impl World {
             return options;
         }
 
+        // Светло, но до костра не дойти: лучше перебежать через тьму, чем голодать.
+        let cut_off = safe && s.torch == 0 && !self.around_fire(u32::MAX).contains(&s.pos);
+        if cut_off && self.haven(s.pos).is_some_and(|h| h != s.pos) {
+            options.push((Goal::Flee, 3.0));
+        }
+
         options.push((Goal::Idle, 0.05));
         let hunger = s.hunger / 100.0;
         let fatigue = s.fatigue / 100.0;
@@ -133,6 +146,10 @@ impl World {
             options.push((Goal::Return, 5.0));
             return options;
         }
+        if !safe && self.is_night() {
+            // Ночь застала в пути: искать дальше — безумие.
+            options.push((Goal::Return, 1.0));
+        }
         self.weigh_help(i, &mut options);
 
         if let Some((_, amount)) = s.carry {
@@ -148,10 +165,16 @@ impl World {
         if safe {
             let sleeping = s.goal == Goal::Sleep;
             let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
-            if sleeping || fatigue > 0.5 {
+            // Спят по ночам, а днём — только свалившись с ног.
+            let night = self.is_night();
+            if sleeping || fatigue > if night { 0.25 } else { 0.8 } {
                 // Начав спать, досыпает, а не вскакивает на полпути.
                 let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
-                options.push((Goal::Sleep, depth.powf(2.0) * sleepy));
+                let pull = if night { depth.sqrt() } else { depth.powf(2.0) };
+                options.push((Goal::Sleep, pull * sleepy));
+            }
+            if self.phase() == Phase::Evening {
+                options.push((Goal::Gathering, 0.42));
             }
             let warming = s.goal == Goal::Warm;
             if warming || chill > 0.3 {
@@ -232,7 +255,9 @@ impl World {
             let rested = fit && s.hunger < 60.0 && s.fatigue < 65.0;
             let desperate = item == Item::Berries && self.meals() == 0 && s.fatigue < 90.0;
             let torch = s.torch > 0 || self.lamps[0].fuel > TORCH_MIN_FUEL;
-            let can_leave = torch && (!safe || rested || desperate);
+            // В ночь выходят, только когда иначе не дожить до утра.
+            let dire = desperate || (item == Item::Wood && self.stock(Item::Wood) == 0);
+            let can_leave = torch && (!safe || ((rested || desperate) && (!self.is_night() || dire)));
             if vital && can_leave && s.carry.is_none() && need > 0.15 {
                 // Если рядом есть что собирать, тьма подождёт.
                 let patience = if nearest.is_some() { 0.45 } else { 0.9 };
@@ -253,9 +278,15 @@ impl World {
         if s.carry.is_some_and(|c| c.0 != Item::Wood) || wood == 0 {
             return;
         }
+        // Ночью дорогу к дальнему фонарю может отрезать тьмой.
+        let mut known = None;
+        let mut near = |hex: Hex| {
+            let dist = known.get_or_insert_with(|| self.reachable(s.pos, s.torch > 0));
+            hex == Hex::ORIGIN || hex.neighbors().iter().any(|n| dist.contains_key(n))
+        };
         for lamp in &self.lamps {
             let empty = 1.0 - lamp.fuel / lamp.capacity();
-            if empty > 0.3 && !self.claimed(i, lamp.pos) {
+            if empty > 0.3 && !self.claimed(i, lamp.pos) && near(lamp.pos) {
                 // Погаснет костёр — погибнут все.
                 let weight = if lamp.pos == Hex::ORIGIN { 1.7 } else { 1.0 };
                 options.push((Goal::Refuel(lamp.pos), empty * weight));
@@ -263,6 +294,9 @@ impl World {
         }
         if wood >= LAMP_COST {
             for &site in self.sites.iter().filter(|&&h| !self.claimed(i, h)) {
+                if !near(site) {
+                    continue;
+                }
                 options.push((Goal::Build(site), 0.6));
             }
         }
@@ -361,7 +395,10 @@ impl World {
         let longing = (s.loneliness / 100.0).powf(1.3) * 0.75;
         let eager = if s.is(Trait::Chatty) { 1.5 } else { 1.0 };
         let pity = if comfort.is_some() { 0.3 } else { 0.0 };
-        options.push((Goal::Talk(talk as u8, o.id), longing * eager + pity));
+        // Вечером за столом разговор завязывается сам.
+        let evening = self.phase() == Phase::Evening && seated;
+        let table_talk = if evening { 0.3 * (s.loneliness / 50.0).min(1.0) } else { 0.0 };
+        options.push((Goal::Talk(talk as u8, o.id), longing * eager + pity + table_talk));
     }
 
     /// Прихоть: случайна, но держится какое-то время.

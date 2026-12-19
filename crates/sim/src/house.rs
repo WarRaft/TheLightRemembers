@@ -34,6 +34,8 @@ impl Piece {
     }
 }
 
+/// Этот круг костёр освещает, даже догорая.
+const HOME_RADIUS: u32 = 4;
 /// Травы на набивку одной постели.
 pub const BED_FIBER: u32 = 4;
 /// Дрова, которые мастера не трогают: они для костра.
@@ -73,7 +75,9 @@ impl World {
 
     /// Сидит на лавке, а не проходит мимо неё.
     pub fn sitting(&self, s: &Settler) -> bool {
-        let leaving = s.plan.front().is_some_and(|a| a.slots() == Slots::LEGS || matches!(a, Action::Search(..)));
+        let leaving = s.plan.front().is_some_and(|a| {
+            *a != Action::Linger && (a.slots() == Slots::LEGS || matches!(a, Action::Search(..)))
+        });
         !leaving && s.path.is_empty() && self.is_bench(s.pos)
     }
 
@@ -141,9 +145,10 @@ impl World {
             Piece::Table => self.table_spot(),
             Piece::Bench => {
                 let around = self.table()?.neighbors();
+                let home = self.around_fire(HOME_RADIUS);
                 around
                     .into_iter()
-                    .filter(|&h| self.vacant(h))
+                    .filter(|&h| self.vacant(h) && home.contains(&h))
                     .min_by_key(|h| (h.distance(Hex::ORIGIN), h.distance(s.pos), h.q, h.r))
             }
         }
@@ -167,6 +172,8 @@ impl World {
             return Some(frame.pos);
         }
         let table = self.table().or_else(|| self.table_spot());
+        // Ночью круг сжимается: дорога к постели должна идти у самого огня.
+        let home = self.around_fire(HOME_RADIUS);
         let cosy = |h: Hex| {
             let neighbours = self.furniture.iter().filter(|f| f.piece == Piece::Bed && f.pos.distance(h) <= 2);
             let company: f32 = neighbours.filter_map(|f| f.owner).map(|o| self.bond(s.id, o) / 100.0).sum();
@@ -181,8 +188,8 @@ impl World {
         };
         ring(2)
             .chain(ring(3))
-            .chain(ring(4))
-            .filter(|&h| self.vacant(h) && table.is_none_or(|t| t.distance(h) > 1))
+            .chain(ring(HOME_RADIUS as i32))
+            .filter(|&h| self.vacant(h) && home.contains(&h) && table.is_none_or(|t| t.distance(h) > 1))
             .max_by(|&a, &b| cosy(a).total_cmp(&cosy(b)))
     }
 
@@ -190,14 +197,15 @@ impl World {
     /// а вокруг него нужно место для лавок.
     fn table_spot(&self) -> Option<Hex> {
         let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable());
+        let home = self.around_fire(HOME_RADIUS);
         ring(3)
-            .filter(|&h| self.vacant(h) && self.settlers.iter().all(|s| s.pos != h))
+            .filter(|&h| self.vacant(h) && home.contains(&h) && self.settlers.iter().all(|s| s.pos != h))
             .filter(|h| {
                 // Свободные соседи идут одной дугой — значит обойти можно всегда.
                 let around = h.neighbors();
                 (0..6).filter(|&k| open(around[k]) && !open(around[(k + 1) % 6])).count() <= 1
             })
-            .map(|h| (h.neighbors().into_iter().filter(|&n| self.vacant(n)).count(), h.q, h.r))
+            .map(|h| (h.neighbors().into_iter().filter(|&n| self.vacant(n) && home.contains(&n)).count(), h.q, h.r))
             .filter(|&(seats, ..)| seats >= 3)
             .max()
             .map(|(_, q, r)| Hex::new(q, r))

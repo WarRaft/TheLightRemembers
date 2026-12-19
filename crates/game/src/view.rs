@@ -49,15 +49,22 @@ pub struct Look {
     pub brightness: f32,
     /// 1 — живой цвет, 0 — серое воспоминание.
     pub warmth: f32,
+    /// Ночная синева там, куда огонь едва достаёт.
+    pub night: f32,
 }
 
 impl Look {
     fn of(world: &World, hex: Hex, tile: &Tile) -> Self {
         match tile.dark_since {
-            None => Self { brightness: 0.18 + world.light(hex), warmth: 1.0 },
+            None => {
+                let gloom = world.gloom();
+                // Днём видно ровно до самой кромки, ночью — только у огня.
+                let light = world.light(hex).powf(0.75 + 0.75 * gloom);
+                Self { brightness: 0.30 - 0.22 * gloom + 0.92 * light, warmth: 1.0, night: gloom }
+            }
             Some(since) => {
                 let left = 1.0 - (world.now() - since) as f32 / world::MEMORY_TICKS as f32;
-                Self { brightness: 0.22 * left.clamp(0.0, 1.0), warmth: 0.0 }
+                Self { brightness: 0.22 * left.clamp(0.0, 1.0), warmth: 0.0, night: 0.0 }
             }
         }
     }
@@ -69,10 +76,13 @@ impl Look {
             let memory = grey * cold;
             dark + (memory + (v * warm - memory) * self.warmth) * self.brightness
         };
+        // Днём свет ровнее и белее, ночью у огня рыжий, а поодаль синий.
+        let blue = self.night * (1.0 - self.brightness).clamp(0.0, 1.0);
+        let amber = self.night - blue;
         Color::new(
-            mix(c.r, 0.85, 1.12, DARKNESS.r),
-            mix(c.g, 0.95, 0.98, DARKNESS.g),
-            mix(c.b, 1.30, 0.80, DARKNESS.b),
+            mix(c.r, 0.85, 1.04 + 0.12 * amber - 0.50 * blue, DARKNESS.r),
+            mix(c.g, 0.95, 0.99 - 0.05 * amber - 0.20 * blue, DARKNESS.g),
+            mix(c.b, 1.30, 0.92 - 0.20 * amber + 0.55 * blue, DARKNESS.b),
             1.0,
         )
     }
@@ -128,6 +138,7 @@ impl View {
             let look = self.looks.entry(hex).or_default();
             look.brightness += (goal.brightness - look.brightness) * ease;
             look.warmth += (goal.warmth - look.warmth) * ease;
+            look.night += (goal.night - look.night) * ease;
         }
 
         self.bodies.retain(|id, _| world.settlers().iter().any(|s| s.id == *id));
@@ -241,6 +252,7 @@ impl View {
                     (Some(a), Some(b)) => Look {
                         brightness: (look.brightness + a.brightness + b.brightness) / 3.0,
                         warmth: (look.warmth + a.warmth + b.warmth) / 3.0,
+                        night: look.night,
                     },
                     _ => Look { brightness: 0.0, ..look },
                 };
@@ -267,6 +279,7 @@ impl View {
     }
 
     fn draw_glow(&self, world: &World, camera: &Camera) {
+        let gloom = world.gloom();
         let halo = |at: Vec2, radius: f32, alpha: f32| {
             let size = radius * camera.zoom * 2.0;
             let p = camera.to_screen(at) - size / 2.0;
@@ -274,8 +287,8 @@ impl View {
             draw_texture_ex(&self.glow, p.x, p.y, FLAME.with_alpha(alpha), params);
         };
         for (i, lamp) in world.lamps().iter().enumerate() {
-            if let Some(r) = lamp.radius() {
-                halo(lamp.pos.to_plane().into(), r as f32 * self.flicker(i as f32), 0.34);
+            if let Some(r) = lamp.radius(gloom) {
+                halo(lamp.pos.to_plane().into(), r as f32 * self.flicker(i as f32), 0.20 + 0.20 * gloom);
             }
         }
         for s in world.settlers().iter().filter(|s| s.torch > 0) {
@@ -578,7 +591,8 @@ impl View {
     }
 
     fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
-        let look = Look { brightness: self.look(s.pos).brightness.clamp(0.4, 0.96), warmth: 1.0 };
+        let under = self.look(s.pos);
+        let look = Look { brightness: under.brightness.clamp(0.42, 0.96), warmth: 1.0, ..under };
         let body = self.bodies.get(&s.id);
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);

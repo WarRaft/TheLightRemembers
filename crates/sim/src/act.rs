@@ -5,7 +5,7 @@ use crate::plan::{Into, Who};
 use crate::settler::{CARRY_LIMIT, Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{PASTIMES, TALKS};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Goal, Hex, Item, Piece, Slots, Terrain, World, noise};
+use crate::{Action, Goal, Hex, Item, Phase, Piece, Settler, Slots, Terrain, World, noise};
 
 const CHOP_TICKS: u32 = 35;
 const PICK_TICKS: u32 = 25;
@@ -19,6 +19,7 @@ const SEW_TICKS: u32 = 90;
 const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
+const GIVE_UP_TICKS: u64 = 60;
 const FEELING_TICKS: u64 = 1_500;
 
 enum Progress {
@@ -26,6 +27,8 @@ enum Progress {
     Done,
     /// Мир оказался не таким, как думалось: план придётся строить заново.
     Failed,
+    /// Туда нет дороги: цель стоит на время оставить.
+    Stuck,
 }
 use Progress::*;
 
@@ -67,6 +70,12 @@ impl World {
                 }
             }
             Failed => self.rethink(i),
+            Stuck => {
+                let until = self.tick + GIVE_UP_TICKS;
+                let goal = s.goal;
+                s.given_up.push((goal, until));
+                self.rethink(i);
+            }
             Done => {
                 s.plan.pop_front();
                 s.work = 0;
@@ -261,6 +270,19 @@ impl World {
                 }
                 s.boredom = (s.boredom - pastime.relief).max(0.0);
                 s.feel(pastime.mood, now + FEELING_TICKS);
+                Done
+            }
+            Action::Linger => {
+                *work += 1;
+                if self.phase() == Phase::Evening {
+                    return Going;
+                }
+                let me = &self.settlers[i];
+                let together = |o: &Settler| o.id != me.id && !o.asleep() && o.pos.distance(me.pos) <= 3;
+                if *work > 100 && self.settlers.iter().any(together) {
+                    let until = self.tick + FEELING_TICKS;
+                    self.settlers[i].feel(("вечер вместе", 9.0), until);
+                }
                 Done
             }
             Action::Strike(id) => {
@@ -473,13 +495,14 @@ impl World {
         if !(self.tick + i as u64).is_multiple_of(STEP_TICKS) {
             return Going;
         }
-        let bold = self.settlers[i].torch > 0 || !self.is_safe(pos);
+        let s = &self.settlers[i];
+        let bold = s.torch > 0 || !self.is_safe(pos) || s.goal == Goal::Flee;
         let mut path = std::mem::take(&mut self.settlers[i].path);
         // Во тьме карта меняется на ходу, поэтому там путь ищется каждый шаг.
         if path.is_empty() || bold {
             match self.find_path(&self.settlers[i], goal, reach, bold) {
                 Some(found) => path = found,
-                None => return Failed,
+                None => return Stuck,
             }
         }
         if let Some(next) = path.pop() {

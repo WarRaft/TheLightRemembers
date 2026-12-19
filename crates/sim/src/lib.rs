@@ -3,6 +3,7 @@
 
 mod act;
 pub mod body;
+pub mod day;
 pub mod hex;
 pub mod house;
 mod mind;
@@ -16,6 +17,7 @@ pub mod terrain;
 pub mod world;
 
 pub use body::Slots;
+pub use day::Phase;
 pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Piece};
 pub use plan::Action;

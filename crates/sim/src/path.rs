@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::{Hex, HexMap, Settler, World};
+use crate::{Hex, HexMap, HexSet, Settler, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
 
@@ -66,6 +66,20 @@ impl World {
             }
         }
         None
+    }
+
+    /// Куда можно дойти от костра по свету, не удаляясь от него дальше `limit`.
+    pub(crate) fn around_fire(&self, limit: u32) -> HexSet {
+        let mut seen = HexSet::default();
+        let mut queue = VecDeque::from([Hex::ORIGIN]);
+        while let Some(hex) = queue.pop_front() {
+            for next in hex.neighbors() {
+                if next.distance(Hex::ORIGIN) <= limit && self.walkable(next, false) && seen.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        seen
     }
 
     /// Расстояния до всех известных гексов, куда можно дойти.

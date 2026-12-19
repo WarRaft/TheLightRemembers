@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
+use crate::day::DAY_TICKS;
 use crate::settler::{FEAR_MAX, Garment, Trait};
 use crate::{Furniture, Hex, HexMap, HexSet, Item, Settler, Shade, Terrain, Wear, noise, terrain};
 
@@ -14,12 +15,13 @@ pub(crate) const POT_SIZE: u32 = 4;
 pub(crate) const STEW_PER_POT: u32 = 3;
 /// С огня слабее этого факел не зажигают.
 pub(crate) const TORCH_MIN_FUEL: f32 = 8.0;
+/// Докуда достаёт полный круг костра.
+const HOME_RANGE: u32 = 9;
 pub(crate) const STEP_TICKS: u64 = 5;
 
 const THINK_TICKS: u64 = 10;
 const START_PEOPLE: usize = 3;
 const MAX_PEOPLE: usize = 5;
-const ARRIVAL_TICKS: u64 = 4_000;
 
 #[derive(Clone, Debug)]
 pub struct Tile {
@@ -64,9 +66,10 @@ impl Lamp {
         if self.is_fire() { 1.0 / 130.0 } else { 1.0 / 450.0 }
     }
 
-    /// `None` — погас.
-    pub fn radius(&self) -> Option<u32> {
-        let (min, max) = if self.is_fire() { (4.0, 9.0) } else { (2.0, 5.0) };
+    /// `None` — погас. Ночью тьма давит, и даже сытый огонь светит ближе.
+    pub fn radius(&self, gloom: f32) -> Option<u32> {
+        let (min, max) =
+            if self.is_fire() { (4.0, 9.0 - 3.0 * gloom) } else { (2.0, 5.0 - gloom) };
         // Полный круг держится до половины запаса, потом сжимается.
         let level = (self.fuel / self.capacity() * 2.0).min(1.0);
         (self.fuel > 0.0).then(|| (min + (max - min) * level).round() as u32)
@@ -170,6 +173,7 @@ impl World {
 
     pub fn tick(&mut self) {
         self.tick += 1;
+        self.turn_of_day();
         self.burn();
         for i in 0..self.settlers.len() {
             self.live(i);
@@ -202,8 +206,9 @@ impl World {
 
     fn relight(&mut self) {
         self.light.clear();
+        let gloom = self.gloom();
         let lamps: Vec<_> =
-            self.lamps.iter().filter_map(|l| l.radius().map(|r| (l.pos, r))).collect();
+            self.lamps.iter().filter_map(|l| l.radius(gloom).map(|r| (l.pos, r))).collect();
         for (pos, radius) in lamps {
             self.flood(pos, radius);
         }
@@ -262,6 +267,10 @@ impl World {
             .or_insert_with(|| {
                 let terrain = terrain::generate(seed, hex, tick as f32 / MEMORY_TICKS as f32);
                 let roll = noise::hash(seed, hex.q as i64, hex.r as i64, tick as i64);
+                // Земля у костра отдала своё ещё в первый день: богатства — дальше, во тьме.
+                let spent = tick > MEMORY_TICKS && hex.distance(Hex::ORIGIN) <= HOME_RANGE;
+                let rich = matches!(terrain, Terrain::Tree | Terrain::Bush);
+                let terrain = if spent && rich && roll % 7 > 1 { Terrain::Grass } else { terrain };
                 let growth = match terrain {
                     Terrain::Bush if roll.is_multiple_of(3) => (roll % 90) as u8,
                     Terrain::Bush => GROWTH_MAX,
@@ -310,14 +319,15 @@ impl World {
         let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
         let now = self.tick;
         // На набитой траве высыпаются быстрее, чем на земле.
-        let recovery = if self.in_bed(&self.settlers[i]) { 0.36 } else { 0.25 };
+        let recovery = if self.in_bed(&self.settlers[i]) { 0.11 } else { 0.08 };
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
 
         let asleep = s.asleep();
         let appetite = if s.is(Trait::Hungry) { 1.3 } else { 1.0 };
-        rise(&mut s.hunger, appetite * 100.0 / 2_800.0);
-        rise(&mut s.fatigue, if asleep { -recovery } else { 100.0 / 4_000.0 });
+        let metabolism = if asleep { 0.5 } else { 1.0 };
+        rise(&mut s.hunger, metabolism * appetite * 100.0 / 2_800.0);
+        rise(&mut s.fatigue, if asleep { -recovery } else { 100.0 / 3_600.0 });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
@@ -383,10 +393,10 @@ impl World {
         }
     }
 
-    /// На свет выходят люди, если поселению есть чем их кормить.
+    /// На рассвете на свет выходят люди, если поселению есть чем их кормить.
     fn welcome(&mut self) {
         let people = self.settlers.len();
-        if !self.tick.is_multiple_of(ARRIVAL_TICKS)
+        if !self.tick.is_multiple_of(DAY_TICKS)
             || people == 0
             || people >= MAX_PEOPLE
             || ((self.stock(Item::Berries) + self.stock(Item::Stew)) as usize) < people * 2
@@ -519,7 +529,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::settler::Side;
-    use crate::{Action, Goal, Piece, Slots};
+    use crate::{Action, Goal, Phase, Piece, Slots};
 
     const ENDLESS: f32 = 1e6;
 
@@ -596,9 +606,31 @@ mod tests {
 
     #[test]
     fn light_shrinks_with_fuel_and_dies() {
-        let lamp = |fuel| Lamp { pos: Hex::ORIGIN, fuel }.radius();
+        let lamp = |fuel| Lamp { pos: Hex::ORIGIN, fuel }.radius(0.0);
         assert!(lamp(40.0) > lamp(5.0));
         assert_eq!(lamp(0.0), None);
+    }
+
+    #[test]
+    fn night_rewrites_the_edge_of_the_world() {
+        let mut world = still_world();
+        let until = |world: &mut World, share: f32| {
+            while world.time_of_day() < share {
+                world.tick();
+            }
+        };
+        until(&mut world, 0.5);
+        let day = world.safe.clone();
+        until(&mut world, 0.7);
+        assert_eq!(world.phase(), Phase::Evening);
+        until(&mut world, 0.9);
+        let edge: Vec<Hex> = day.difference(&world.safe).copied().collect();
+        assert!(edge.len() > 30 && edge.iter().all(|h| world.tile(*h).is_none()));
+        // Дом ночью остаётся на свету.
+        assert!(day.iter().filter(|h| h.distance(Hex::ORIGIN) <= 4).all(|h| world.is_safe(*h)));
+        run(&mut world, DAY_TICKS / 5);
+        assert_eq!(world.day(), 2);
+        assert!(edge.iter().filter(|h| world.is_safe(**h)).count() > 20);
     }
 
     #[test]
@@ -608,6 +640,64 @@ mod tests {
         *world.stock_mut(Item::Wood) = 0;
         run(&mut world, FEAR_MAX as u64 + 5);
         assert!(world.settlers.is_empty());
+    }
+
+    #[test]
+    fn flight_never_ends_at_a_rock() {
+        for seed in 0..10 {
+            let mut world = World::new(seed);
+            for k in 0..60 {
+                let angle = k as f32 / 60.0 * std::f32::consts::TAU;
+                world.settlers[0].pos = Hex::from_plane(angle.cos() * 22.0, angle.sin() * 22.0);
+                let plan = world.plan(&world.settlers[0], Goal::Flee).unwrap();
+                let Some(Action::Go { to, .. }) = plan.front() else { panic!("{plan:?}") };
+                assert!(world.tiles[to].terrain.passable());
+            }
+        }
+    }
+
+    #[test]
+    fn castaways_run_home_through_the_dark() {
+        // Ровная дорога от костра и фонарь на ней, поодаль от круга света.
+        let island = |distance: i32| {
+            let mut world = still_world();
+            for q in 1..=distance + 1 {
+                world.remember(Hex::new(q, 0));
+                world.tiles.get_mut(&Hex::new(q, 0)).unwrap().terrain = Terrain::Dirt;
+            }
+            light_post(&mut world, Hex::new(distance, 0));
+            world.spawn(Hex::new(distance + 1, 0));
+            assert!(world.is_safe(world.settlers[0].pos));
+            assert!(!world.around_fire(u32::MAX).contains(&world.settlers[0].pos));
+            world
+        };
+        let mut near = island(16);
+        run(&mut near, 120);
+        assert!(near.around_fire(u32::MAX).contains(&near.settlers[0].pos));
+
+        let far = island(30);
+        assert_eq!(far.haven(far.settlers[0].pos), Some(far.settlers[0].pos));
+    }
+
+    #[test]
+    fn nobody_besieges_the_unreachable() {
+        let mut world = World::new(1);
+        let den = Hex::new(6, 0);
+        for h in den.neighbors().into_iter().chain([den]) {
+            world.remember(h);
+            world.tiles.get_mut(&h).unwrap().terrain = Terrain::Water;
+        }
+        let shade = Shade { id: 99, pos: den, health: 2.0, nerve: 0.0, windup: 0, stun: 0 };
+        world.shades.push(shade);
+        let goal = Goal::Fight(99);
+        world.settlers[0].goal = goal;
+        world.settlers[0].plan = [Action::Approach(crate::plan::Who::Shade(99))].into();
+        for _ in 0..STEP_TICKS {
+            world.act(0);
+            world.tick += 1;
+        }
+        assert!(world.settlers[0].given_up.iter().any(|g| g.0 == goal));
+        assert_ne!(world.settlers[0].goal, goal);
     }
 
     #[test]
@@ -777,6 +867,7 @@ mod tests {
         assert!(total(|s| s.talks) > 200 && total(|s| s.sewn) > 10 && total(|s| s.kills) > 5);
         // Тысячи вылазок — это не жизнь, а метание между целями.
         assert!(results.iter().all(|r| r.1.trips < 400), "люди мечутся");
+        assert!(total(|s| s.trips) > 80, "во тьму незачем ходить");
         assert!(alive >= 7, "выжило поселений: {alive} из 8");
         let homes = results.iter().filter(|r| r.3).count();
         assert!(homes >= 6, "обжились поселений: {homes} из 8");
@@ -785,6 +876,8 @@ mod tests {
     fn half_an_hour(seed: u64) -> (usize, Stats, String, bool) {
         let mut world = World::new(seed);
         let mut settled = None;
+        // Сон ночью и днём, посиделки: доли человеко-времени.
+        let (mut night_sleep, mut day_sleep, mut evenings) = (0.0, 0.0, 0.0);
         let (mut max_tiles, mut low_fire, mut mood) = (0, f32::MAX, 0.0);
         for _ in 0..18_000 {
             world.tick();
@@ -794,10 +887,25 @@ mod tests {
                 settled = Some(world.tick / 600);
             }
             let people = world.settlers.len().max(1) as f32;
+            let share = |f: &dyn Fn(&Settler) -> bool| {
+                world.settlers.iter().filter(|s| f(s)).count() as f32 / people / 18_000.0
+            };
+            match world.phase() {
+                Phase::Night => night_sleep += share(&Settler::asleep) / 0.25,
+                Phase::Evening => {
+                    evenings += share(&|s| world.sitting(s)) / 0.20;
+                    day_sleep += share(&Settler::asleep) / 0.75;
+                }
+                _ => day_sleep += share(&Settler::asleep) / 0.75,
+            }
             mood += world.settlers.iter().map(Settler::mood).sum::<f32>() / people / 18_000.0;
         }
         assert!(max_tiles < 8_000);
         let wearing: usize = world.settlers.iter().map(|s| s.garments.len()).sum();
+        println!("спят ночью {night_sleep:.2}, днём {day_sleep:.2}, вечером за столом {evenings:.2}");
+        if world.settlers.len() > 2 {
+            assert!(night_sleep > 0.5 && day_sleep < 0.2 && evenings > 0.2, "сутки без ритма");
+        }
         let reachable = world.reachable(Hex::new(1, 0), true);
         for f in world.furniture.iter().filter(|f| f.piece != Piece::Table) {
             assert!(reachable.contains_key(&f.pos), "отрезано: {f:?}");

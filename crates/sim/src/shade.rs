@@ -13,6 +13,8 @@ const WINDUP_TICKS: u32 = 14;
 const STUN_TICKS: u32 = 16;
 /// Ближе этого трусливая тень не подходит.
 const WARY_DISTANCE: u32 = 5;
+/// А ночью подбирается к самой кромке.
+const NIGHT_DISTANCE: u32 = 2;
 const LOSE_INTEREST: u32 = 26;
 pub const SHADE_HEALTH: f32 = 2.0;
 
@@ -41,9 +43,10 @@ impl World {
         });
     }
 
-    /// Чем старше поселение, тем больше теней его замечает.
+    /// Чем старше поселение, тем больше теней его замечает, а ночью их вдвое больше.
     fn spawn_shade(&mut self) {
-        let limit = (1 + self.tick / 6_000).min(3) as usize;
+        let calm = (1 + self.tick / 6_000).min(3) as usize;
+        let limit = if self.is_night() { calm * 2 } else { calm };
         if !self.tick.is_multiple_of(SPAWN_TICKS) || self.shades.len() >= limit {
             return;
         }
@@ -86,6 +89,7 @@ impl World {
             (true, true) => 0.8,
             (true, false) => 2.0,
         };
+        let gain = if gain > 0.0 && self.is_night() { gain * 1.8 } else { gain };
         let near = target.pos.distance(pos) < 10;
         let goal = target.pos;
         let shade = &mut self.shades[k];
@@ -105,13 +109,29 @@ impl World {
         if (self.tick + k as u64).is_multiple_of(STEP_TICKS) {
             self.creep(k, goal, attacking);
         }
+        self.stare(k);
+    }
+
+    /// Ночью глаза на кромке света видны всем, кто не спит.
+    fn stare(&mut self, k: usize) {
+        if !self.is_night() {
+            return;
+        }
+        let (pos, until) = (self.shades[k].pos, self.tick + 300);
+        for s in self.settlers.iter_mut().filter(|s| s.pos.distance(pos) <= 4 && !s.asleep()) {
+            s.feel(("взгляд из темноты", -5.0), until);
+        }
     }
 
     fn creep(&mut self, k: usize, goal: Hex, attacking: bool) {
         let Shade { id, pos, nerve, .. } = self.shades[k];
         let bearable = 0.10 + nerve * 0.009;
         let hurts = self.light(pos) > bearable || self.is_safe(pos);
-        let wanted = if attacking { 0 } else { WARY_DISTANCE };
+        let wanted = match (attacking, self.is_night()) {
+            (true, _) => 0,
+            (false, true) => NIGHT_DISTANCE,
+            (false, false) => WARY_DISTANCE,
+        };
         let drift = |h: Hex| noise::hash01(id as u64, h.q as i64, h.r as i64, (self.tick / 30) as i64);
         let cost = |h: Hex| {
             if hurts {
