@@ -194,6 +194,11 @@ impl Savour {
         parts.join(", ")
     }
 
+    /// Самое важное одним словом.
+    pub fn gist(&self) -> &'static str {
+        self.effect().unwrap_or("утоляет голод")
+    }
+
     /// Заметное действие, если оно есть.
     pub fn effect(&self) -> Option<&'static str> {
         Some(match (self.gift, self.force) {
@@ -415,7 +420,8 @@ impl World {
         let power = self.power(item);
         let s = &mut self.settlers[i];
         let novel = !s.tasted(food);
-        let hoped = s.guess(food).map(|g| g.alike.savour.force);
+        let told = s.belief(food).copied().filter(|b| b.told_by.is_some());
+        let hoped = told.map(|b| b.savour).or(s.guess(food).map(|g| g.alike.savour)).map(|s| s.force);
         // Осторожные незнакомое сперва лизнут.
         let sip =
             novel && s.belief(food).is_none() && s.is(Trait::Careful) && (savour.force < 0.0 || savour.taste < -0.35);
@@ -451,10 +457,11 @@ impl World {
             return;
         }
         s.lore.retain(|b| b.food != food);
-        s.lore.push(Belief { food, savour, told_by: None });
+        s.lore.push(Belief { food, savour, told_by: None, sure: true });
         // Догадка по сходству была, а вышло наоборот.
         let wrong = hoped.is_some_and(|h| h * savour.force < 0.0 && (h - savour.force).abs() > 0.3);
         let line = match (savour.effect().unwrap_or(""), savour.taste) {
+            _ if wrong && told.is_some() => "А говорили совсем другое!",
             _ if wrong => "Вот тебе и похож!",
             ("крутит живот", _) => "Ох… живот…",
             ("бодрит", _) => "Сна ни в одном глазу!",
@@ -471,8 +478,16 @@ impl World {
             _ => "Есть можно",
         };
         s.speech = Some((line, now + 40));
-        let name = s.name;
+        let (me, name) = (s.id, s.name);
         self.stats.surprised += wrong as u32;
+        // Слово проверено делом: доверие к рассказчику крепнет или тает.
+        if let Some((by, lie)) = told.and_then(|b| b.told_by.map(|by| (by, b.savour.gist() != savour.gist()))) {
+            self.change_regard(me, by, (0.0, if lie { -4.0 } else { 2.0 }, 0.0));
+            if lie {
+                self.stats.refuted += 1;
+                self.log(format!("{name}, слух не подтвердился: {} = {}", food.label(), savour.label()));
+            }
+        }
         if unheard {
             self.stats.tasted += 1;
             self.log(format!("{name}, новый вкус: {} = {}", food.label(), savour.label()));

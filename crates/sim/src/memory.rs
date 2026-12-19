@@ -73,7 +73,7 @@ impl World {
         }
     }
 
-    fn mourn(&mut self, dead: Settler) {
+    pub(crate) fn mourn(&mut self, dead: Settler) {
         let (cause, news) = match &dead {
             s if s.fear >= FEAR_MAX => ("тьма", "тьма больше не помнит это имя"),
             s if s.hunger >= 100.0 => ("голод", "смерть от голода"),

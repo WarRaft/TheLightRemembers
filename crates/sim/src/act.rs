@@ -761,13 +761,24 @@ impl World {
         };
         let good = if talk.lore == Some(Lore::Ask) { lesson.is_some() } else { good };
 
+        // Ни один из них этого не ел: вслух прозвучит догадка.
+        let hunch = lesson.is_some_and(|(from, _, b)| self.settlers[from].belief(b.food).is_none())
+            && (talk.lore == Some(Lore::Ask) || self.truth_for(a, b).is_none());
+        let line =
+            if hunch && talk.lore == Some(Lore::Tell) { "Есть у меня догадка…" } else { talk.line };
+        let reply = if hunch && talk.lore == Some(Lore::Ask) {
+            "Точно не знаю, но похоже…"
+        } else {
+            talk.reply
+        };
+
         if *work == 0 {
             self.make_merry(i, talk.loud);
-            self.settlers[i].speech = Some((talk.line, now + talk.ticks as u64 / 2));
+            self.settlers[i].speech = Some((line, now + talk.ticks as u64 / 2));
             self.settlers[j].listening = Some((me, now + talk.ticks as u64 + 2));
         }
         if *work == talk.ticks / 2 {
-            let reply = if good { talk.reply } else { talk.reply_bad };
+            let reply = if good { reply } else { talk.reply_bad };
             self.settlers[j].speech = Some((reply, now + talk.ticks as u64 / 2 + 8));
         }
         if !labour(work, talk.ticks) {

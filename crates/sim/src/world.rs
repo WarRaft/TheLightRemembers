@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
-use crate::settler::{Garment, Trait};
+use crate::settler::{Garment, NAMES, Trait};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
@@ -113,6 +113,9 @@ pub struct Stats {
     /// Знания, переданные в разговоре, и догадки, которые не сбылись.
     pub taught: u32,
     pub surprised: u32,
+    /// Догадки, рассказанные вслух, и слухи, которые опровергла проба.
+    pub rumours: u32,
+    pub refuted: u32,
     pub together: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
     pub burnt: u32,
@@ -235,7 +238,19 @@ impl World {
 
     fn spawn(&mut self, pos: Hex) {
         let id = self.fresh_id();
-        self.settlers.push(Settler::new(self.seed, id, pos));
+        let mut s = Settler::new(self.seed, id, pos);
+        s.name = self.fresh_name(s.name);
+        self.settlers.push(s);
+    }
+
+    /// Двух людей с одним именем рядом не бывает, и имя погибшего не отдают другому.
+    /// Кончатся все имена — вернутся те, которых не носит никто из живых.
+    fn fresh_name(&self, wish: &'static str) -> &'static str {
+        let start = NAMES.iter().position(|&n| n == wish).unwrap_or(0);
+        let names = || (0..NAMES.len()).map(|k| NAMES[(start + k) % NAMES.len()]);
+        let worn = |name: &str| self.settlers.iter().any(|s| s.name == name);
+        let remembered = |name: &str| self.fallen.iter().any(|f| f.name == name);
+        names().find(|n| !worn(n) && !remembered(n)).or_else(|| names().find(|n| !worn(n))).unwrap_or(wish)
     }
 
     /// Для проверок, где важно не само открытие, а жизнь после него.
@@ -1174,6 +1189,72 @@ mod tests {
     }
 
     #[test]
+    fn names_do_not_repeat() {
+        let mut world = wise(1);
+        while world.settlers.len() < 12 {
+            world.spawn(Hex::new(1, 0));
+        }
+        // Погибших помнят, и их имён новым людям не дают.
+        for _ in 0..30 {
+            let dead = world.settlers.remove(0);
+            world.mourn(dead);
+            world.spawn(Hex::new(1, 0));
+        }
+        let mut names: Vec<_> = world.settlers.iter().map(|s| s.name).collect();
+        names.extend(world.fallen.iter().map(|f| f.name));
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
+
+    #[test]
+    fn a_wrong_hunch_spreads_until_someone_tastes() {
+        let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
+        world.spawn(Hex::new(0, 1));
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        // Красный и острый лежит в запасе, а пробовали только красный и круглый.
+        let sharp = Kind { hue: Hue::Red, shape: Shape::Sharp };
+        let (food, fruit) =
+            (Food { kind: sharp, stewed: false }, Item::Fruit(Fruit { kind: sharp, size: Size::Plain }));
+        *world.stock_mut(fruit) = 3;
+        let truth = *world.savour(food);
+        let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
+        let wrong = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        let round = Food { kind: RED_ROUND, stewed: false };
+        world.settlers[0].lore = vec![Belief { food: round, savour: wrong, told_by: None, sure: true }];
+        let pass = |w: &mut World, from: usize, to: usize| {
+            while let Some(news) = w.news_for(&w.settlers[from], &w.settlers[to]) {
+                w.teach(from, to, news);
+            }
+        };
+        // Первый вслух гадает, второй пересказывает уже как правду.
+        let hunch = world.answer_for(&world.settlers[1], &world.settlers[0]).unwrap();
+        world.teach(0, 1, hunch);
+        assert!(world.settlers[0].belief(food).is_none(), "для самого это всё ещё догадка");
+        pass(&mut world, 1, 2);
+        let heard = *world.settlers[2].belief(food).unwrap();
+        assert!(!heard.sure && heard.told_by == Some(world.settlers[1].id));
+        assert_eq!(heard.savour.force, force);
+        // Третий попробовал: слух опровергнут, и доверия к рассказчику меньше.
+        let (me, teller) = (world.settlers[2].id, world.settlers[1].id);
+        let before = world.regard(me, teller).trust;
+        world.ingest(2, fruit);
+        assert!(world.settlers[2].tasted(food) && world.regard(me, teller).trust < before);
+        assert_eq!(world.stats.refuted, 1);
+        // Слух сам не исчезает: его надо опровергнуть словом, и назад он уже не вернётся.
+        assert_eq!(world.settlers[1].belief(food).unwrap().savour.force, force);
+        pass(&mut world, 2, 1);
+        pass(&mut world, 1, 2);
+        for k in [1, 2] {
+            let known = world.settlers[k].belief(food).unwrap();
+            assert!(known.sure && known.savour.force == truth.force);
+        }
+    }
+
+    #[test]
     fn simple_truths_drive_deeds() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         world.lamps[0].fuel = 6.0;
@@ -1297,7 +1378,12 @@ mod tests {
         let food = |hue, shape| Food { kind: Kind { hue, shape }, stewed: false };
         let red_sharp = food(Hue::Red, Shape::Sharp);
         let blank = world.esteem(&world.settlers[0], red_sharp);
-        world.settlers[0].lore.push(Belief { food: food(Hue::Red, Shape::Round), savour: savour(-0.9), told_by: None });
+        world.settlers[0].lore.push(Belief {
+            food: food(Hue::Red, Shape::Round),
+            savour: savour(-0.9),
+            told_by: None,
+            sure: true,
+        });
         let guess = world.settlers[0].guess(red_sharp).unwrap();
         assert_eq!(guess.alike.food.kind, RED_ROUND);
         // Обжёгшись на красном, к красному тянутся меньше.

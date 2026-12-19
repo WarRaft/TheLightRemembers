@@ -10,6 +10,10 @@ use crate::{Item, Settler, Terrain, Tile, Value, World};
 
 /// С какого расстояния видно, что у соседа получилось.
 const SIGHT: u32 = 4;
+/// Насколько верят слуху — как самой близкой догадке.
+const HEARSAY: f32 = 0.7;
+/// Догадку слабее этой держат при себе: одной общей формы мало.
+const WORTH_SAYING: f32 = 0.3;
 
 /// То, в чём человек уверен.
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +22,9 @@ pub struct Belief {
     pub savour: Savour,
     /// Кто рассказал; `None` — свой опыт.
     pub told_by: Option<u32>,
+    /// Узнано от того, кто ел сам, или на себе. Иначе это слух: за ним может
+    /// стоять и чужой опыт, и просто чья-то догадка, а отличить их нельзя.
+    pub sure: bool,
 }
 
 /// Чем щупают мир. Камень и палку носят за поясом.
@@ -309,20 +316,26 @@ impl Settler {
             return None;
         }
         // Из одинаково похожих вспоминается та, от которой было хуже.
-        let key = |b: &Belief| (likeness(food, b.food), -b.savour.force);
+        let faith = |b: &Belief| likeness(food, b.food) * if b.sure { 1.0 } else { HEARSAY };
+        let key = |b: &Belief| (faith(b), -b.savour.force);
         let alike = *self.lore.iter().max_by(|a, b| {
             let (a, b) = (key(a), key(b));
             a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
         })?;
-        let faith = likeness(food, alike.food);
+        let faith = faith(&alike);
         (faith > 0.0).then_some(Guess { food, alike, faith })
     }
 
-    /// Поверить рассказанному. Свой опыт чужими словами не перебить.
-    fn hear(&mut self, belief: Belief, from: u32) {
-        if self.belief(belief.food).is_none() {
-            self.lore.push(Belief { told_by: Some(from), ..belief });
-        }
+    /// Переубедит ли такой рассказ. Свой опыт чужими словами не перебить,
+    /// а слух уступает тому, кто ел сам.
+    fn convinced_by(&self, news: &Belief) -> bool {
+        self.belief(news.food)
+            .is_none_or(|b| !b.sure && news.told_by.is_none() && b.savour.gist() != news.savour.gist())
+    }
+
+    /// Догадка, которую не стыдно произнести вслух.
+    fn surmise(&self, food: Food) -> Option<Guess> {
+        self.guess(food).filter(|g| g.faith > WORTH_SAYING)
     }
 }
 
@@ -336,7 +349,7 @@ impl World {
             (Some(b), _) => {
                 // Слову верят настолько, насколько верят человеку.
                 let trust = b.told_by.map_or(1.0, |id| 0.75 + self.regard(s.id, id).trust / 400.0);
-                (b.savour, trust)
+                (b.savour, if b.sure { trust } else { trust * HEARSAY })
             }
             (None, Some(g)) => (g.alike.savour, g.faith),
             (None, None) => return unknown,
@@ -344,11 +357,20 @@ impl World {
         faith * worth(s, &savour) + (1.0 - faith) * unknown
     }
 
-    /// О какой еде первый мог бы рассказать второму. Начинают с самого важного.
+    /// О какой еде первый мог бы рассказать второму. Начинают с самого важного,
+    /// а когда знания кончились, делятся догадками.
     pub(crate) fn news_for(&self, from: &Settler, to: &Settler) -> Option<Belief> {
-        let fresh = from.lore.iter().filter(|b| to.belief(b.food).is_none() && b.told_by != Some(to.id));
+        let fresh = from.lore.iter().filter(|b| b.told_by != Some(to.id) && to.convinced_by(b));
         let weight = |b: &Belief| b.savour.force.abs() + b.savour.taste.abs() * 0.3;
-        fresh.max_by(|a, b| weight(a).total_cmp(&weight(b))).copied()
+        let known = fresh.max_by(|a, b| weight(a).total_cmp(&weight(b))).copied();
+        known.or_else(|| self.larder().find_map(|food| self.hunch_for(from, to, food)))
+    }
+
+    /// Догадка первого, если у второго нет своей, не хуже.
+    fn hunch_for(&self, from: &Settler, to: &Settler, food: Food) -> Option<Belief> {
+        let hunch = from.surmise(food)?;
+        let open = to.belief(food).is_none() && to.guess(food).is_none_or(|own| own.faith < hunch.faith);
+        open.then_some(Belief { food, savour: hunch.alike.savour, told_by: None, sure: false })
     }
 
     /// Лежит ли в запасе что-то, о чём стоило бы спросить.
@@ -358,7 +380,9 @@ impl World {
 
     /// Что второй знает о загадках первого.
     pub(crate) fn answer_for(&self, asking: &Settler, knowing: &Settler) -> Option<Belief> {
-        self.larder().filter(|&f| asking.belief(f).is_none()).find_map(|f| knowing.belief(f).copied())
+        let riddles = || self.larder().filter(|&f| asking.belief(f).is_none());
+        let known = riddles().find_map(|f| knowing.belief(f).copied());
+        known.or_else(|| riddles().find_map(|f| self.hunch_for(knowing, asking, f)))
     }
 
     /// Виды еды в запасе, без размеров.
@@ -416,10 +440,21 @@ impl World {
     /// Знание переходит из головы в голову — только так.
     pub(crate) fn teach(&mut self, from: usize, to: usize, belief: Belief) {
         let (teacher, name) = (self.settlers[from].id, self.settlers[from].name);
-        self.settlers[to].hear(belief, teacher);
+        let (food, savour) = (belief.food, belief.savour);
+        let (hunch, sure) = (self.settlers[from].belief(food).is_none(), self.settlers[from].tasted(food));
+        let s = &mut self.settlers[to];
+        let pupil = s.name;
+        let refuted = s.belief(food).is_some();
+        s.lore.retain(|b| b.food != food);
+        // «Наверное» до слушателя не доходит: запоминают само утверждение.
+        s.lore.push(Belief { food, savour, told_by: Some(teacher), sure });
         self.stats.taught += 1;
-        let pupil = self.settlers[to].name;
-        self.log(format!("{name} и {pupil}, о еде: {} = {}", belief.food.label(), belief.savour.label()));
+        self.stats.rumours += hunch as u32;
+        self.log(match (hunch, refuted) {
+            (true, _) => format!("{name} и {pupil}, догадка: {} = {}?", food.label(), savour.gist()),
+            (_, true) => format!("{name} и {pupil}, слух неверен: {} = {}", food.label(), savour.label()),
+            _ => format!("{name} и {pupil}, о еде: {} = {}", food.label(), savour.label()),
+        });
     }
 }
 

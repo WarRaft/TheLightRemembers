@@ -21,6 +21,8 @@ const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
 const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
+/// Ширина кнопок скорости вместе с зазором.
+const SPEEDS: f32 = 190.0;
 /// Сколько последних впечатлений помещается в досье.
 const SOUL_LINES: usize = 5;
 const LORE_LINES: usize = 9;
@@ -152,15 +154,24 @@ impl Hud {
             |food: Food| -> u32 { Item::foods().filter(|i| i.food() == Some(food)).map(|i| world.stock(i)).sum() };
         let mut larder: Vec<(Food, u32)> = world.larder().map(|f| (f, count(f))).collect();
         larder.sort_by_key(|l| std::cmp::Reverse(l.1));
-        let rest = larder.len().saturating_sub(LARDER);
-        larder.truncate(LARDER);
-        let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
-        let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
         // Дерево тоже видно без слов: палки, поленья, брёвна, доски.
         let timber: Vec<(Cut, u32)> = Cut::ALL.map(|c| (c, world.stock(Item::Wood(c)))).to_vec();
         let timber: Vec<_> = timber.into_iter().filter(|t| t.1 > 0 || t.0 == Cut::Stick).collect();
         let woods: f32 = timber.iter().map(|t| self.width(&t.1.to_string(), 16.0) + 42.0).sum();
-        let width = 172.0 + woods + total + foods + if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
+        // Справа нужно место для кнопок скорости и карточки: что не влезло, уходит в «ещё».
+        let kinds = larder.len();
+        larder.truncate(LARDER);
+        let room = screen_width() - PANEL - SPEEDS - 3.0 * MARGIN;
+        let (width, more) = loop {
+            let rest = kinds - larder.len();
+            let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
+            let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
+            let tail = if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
+            let width = 172.0 + woods + total + foods + tail;
+            if width <= room || larder.pop().is_none() {
+                break (width, more);
+            }
+        };
         self.card(Rect::new(MARGIN, MARGIN, width, 40.0), FLAME.with_alpha(0.25));
         let y = MARGIN + 26.0;
         self.text("Костёр", MARGIN + 16.0, y, 16.0, FLAME);
@@ -589,7 +600,7 @@ impl Hud {
             y += 22.0;
             for g in guesses {
                 food_icon(g.food, vec2(x + 10.0, y + 3.0), 11.0);
-                let hope = g.alike.savour.effect().unwrap_or("утоляет голод");
+                let hope = g.alike.savour.gist();
                 self.text(&format!("{} = {hope}?", g.food.kind.label()), x + 28.0, y, 14.0, FAIR);
                 let like = if g.alike.food.kind == g.food.kind {
                     if g.food.stewed { "таким был сырой" } else { "таким был варёный" }.into()
@@ -616,7 +627,7 @@ impl Hud {
                 self.text(&format!("{} = {first}", b.food.kind.label()), x + 28.0, y, 14.0, color);
                 let rest = if rest.is_empty() { String::new() } else { format!("{rest}; ") };
                 let rest = if b.food.stewed { format!("варёный, {rest}") } else { rest };
-                self.text(&format!("{rest}{}", source(world, b.told_by)), x + 28.0, y + 16.0, 12.0, DIM);
+                self.text(&format!("{rest}{}", hearsay(world, b)), x + 28.0, y + 16.0, 12.0, DIM);
                 y += 37.0;
             }
         }
@@ -719,6 +730,15 @@ fn source(world: &World, told_by: Option<u32>) -> String {
         Some(id) => {
             world.person(id).map_or("со слов погибшего".into(), |p| format!("со слов: {}", p.name))
         }
+    }
+}
+
+/// Видел ли рассказчик это сам. Правдив ли слух, не знает ни человек, ни игрок.
+fn hearsay(world: &World, b: &Belief) -> String {
+    match b.told_by.and_then(|id| world.person(id)) {
+        _ if b.sure => source(world, b.told_by),
+        Some(p) => format!("слух, говорит {}", p.name),
+        None => "слух".into(),
     }
 }
 
