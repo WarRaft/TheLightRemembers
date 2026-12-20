@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::craft::Craft;
+use crate::fruit::State;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
@@ -41,7 +42,9 @@ pub enum Item {
 
 impl Item {
     const PLAIN: usize = Cut::ALL.len() + 9;
-    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
+    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS;
+    /// Три размера в четырёх состояниях и похлёбка.
+    const FOODS: usize = 13;
 
     pub fn index(self) -> usize {
         match self {
@@ -53,17 +56,23 @@ impl Item {
             Item::Oil => Self::PLAIN - 2,
             Item::Lamp => Self::PLAIN - 3,
             Item::Char => Self::PLAIN - 4,
-            Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
-            Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
+            Item::Fruit(f) => Self::PLAIN + f.kind.index() * Self::FOODS + f.state as usize * 3 + f.size as usize,
+            Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
         }
     }
 
     /// Всё, что можно есть.
     pub fn foods() -> impl Iterator<Item = Item> {
         Kind::all().flat_map(|kind| {
-            let fruits = Size::ALL.into_iter().map(move |size| Item::Fruit(Fruit { kind, size }));
+            let sizes = move |state| Size::ALL.into_iter().map(move |size| Item::Fruit(Fruit { kind, size, state }));
+            let fruits = State::ALL.into_iter().flat_map(sizes);
             fruits.chain([Item::Stew(kind)])
         })
+    }
+
+    /// Насколько это свежо. Похлёбку едят горячей, а скисшую сразу выливают.
+    pub fn state(self) -> State {
+        if let Item::Fruit(f) = self { f.state } else { State::Fresh }
     }
 
     pub fn food(self) -> Option<Food> {
@@ -81,6 +90,8 @@ impl Item {
             Item::Wood(cut) => cut.fits(hands),
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
             Item::Cane | Item::Char => 4 * hands,
+            // Высохшее легче и меньше.
+            Item::Fruit(f) if f.state == State::Dried => 2 * f.size.fits(hands),
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) | Item::Lamp => hands,
             Item::Oil => 2 * hands,
@@ -101,7 +112,8 @@ impl Item {
                     Size::Plain => "",
                     Size::Big => "огромный ",
                 };
-                format!("{size}{} плод", f.kind.label())
+                let state = ["", "вялый ", "гнилой ", "сушёный "][f.state as usize];
+                format!("{state}{size}{} плод", f.kind.label())
             }
             Item::Stew(_) => "похлёбка".into(),
             Item::Oil => "масло".into(),
@@ -287,6 +299,10 @@ pub enum Goal {
     Raise(Hex),
     /// Укрыть дрова землёй, а потом раскопать.
     Char(Hex),
+    /// Повесить плоды сушиться, снять высохшие, вынести гнилые.
+    Dry,
+    TakeDown(u8),
+    Dump(Hex),
     /// Выдавить масло.
     Press,
     /// Сделать лампу.
@@ -371,6 +387,7 @@ impl Goal {
             | Goal::Sow(h)
             | Goal::Raise(h)
             | Goal::Char(h)
+            | Goal::Dump(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -422,6 +439,9 @@ impl Goal {
                 | Goal::Line
                 | Goal::Raise(_)
                 | Goal::Char(_)
+                | Goal::Dry
+                | Goal::TakeDown(_)
+                | Goal::Dump(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -459,6 +479,9 @@ impl Goal {
             Goal::Line => "обложить костёр",
             Goal::Raise(_) => "сложить печь",
             Goal::Char(_) => "жечь дрова под землёй",
+            Goal::Dry => "засушить плоды",
+            Goal::TakeDown(_) => "снять сушёное",
+            Goal::Dump(_) => "вынести гнилое",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",

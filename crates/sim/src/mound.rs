@@ -12,10 +12,8 @@ use crate::{Breed, Cube, Cut, Fate, Goal, Hex, Item, Ore, Settler, World, noise}
 
 /// Столько тиков горн держит жар на одном угле.
 const GLOW: u64 = 900;
-/// Жар открытого костра, в который подложили уголь.
-const OPEN_HEAT: f32 = 0.9;
 /// Сколько огня даёт уголь сам по себе.
-const CHAR_FIRE: f32 = 2.0;
+pub(crate) const CHAR_FIRE: f32 = 2.0;
 /// Про запас держат столько.
 const RESERVE: u32 = 2;
 
@@ -72,21 +70,10 @@ impl World {
         self.coaled() || self.stock(Item::Char) > 0
     }
 
-    /// Самый сильный жар, какой даёт уголь: в костре или, если она есть, в печи.
-    pub(crate) fn coal_heat(&self) -> f32 {
-        let open = || OPEN_HEAT + if self.sweltering() { 0.3 } else { 0.0 };
-        self.furnace().map_or_else(open, |k| k.heat(self.tick))
-    }
-
-    /// Подложить уголь туда, где куют.
+    /// Подложить уголь в печь.
     pub(crate) fn feed_char(&mut self, hex: Hex, n: u32) -> bool {
-        if hex != self.forge_place() {
-            return false;
-        }
-        match self.kiln.as_mut().filter(|k| k.done) {
-            Some(kiln) => kiln.feed(CHAR_FIRE * n as f32),
-            None => self.lamps[0].feed(CHAR_FIRE * n as f32),
-        }
+        let Some(kiln) = self.kiln.as_mut().filter(|k| k.done && k.pos == hex) else { return false };
+        kiln.feed(CHAR_FIRE * n as f32);
         self.coal_until = self.coal_until.max(self.tick) + GLOW * n as u64;
         true
     }

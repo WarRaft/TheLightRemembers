@@ -2,7 +2,7 @@
 
 use crate::clay::{CLAY, POT_CLAY};
 use crate::craft::Craft;
-use crate::fruit::{Place, Size};
+use crate::fruit::{Place, Size, State};
 use crate::house::{BED_FIBER, Furniture};
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
@@ -28,6 +28,8 @@ const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const WHITTLE_TICKS: u32 = 80;
+const SLICE_TICKS: u32 = 50;
+const TAKE_DOWN_TICKS: u32 = 25;
 const UNEARTH_TICKS: u32 = 90;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
@@ -215,6 +217,9 @@ impl World {
                 if trying && !labour(work, WATCH_FIRE_TICKS) {
                     return Going;
                 }
+                if into == Into::Rack && !labour(work, SLICE_TICKS) {
+                    return Going;
+                }
                 let progress = self.put(i, item, n, into);
                 if trying && matches!(progress, Done) {
                     let line = if matches!(item, Item::Wood(_)) {
@@ -224,7 +229,14 @@ impl World {
                     } else if self.settlers[i].speech.is_some_and(|s| s.0 == "Жир вспыхнул!") {
                         "Жир вспыхнул!"
                     } else {
-                        "Нет, это не горит"
+                        match Fuel::of(item) {
+                            Some(Fuel::Fruit) => "Сморщился… и обуглился!",
+                            Some(Fuel::Rot) => "Фу, ну и вонь!",
+                            Some(Fuel::Stew) => "Зашипело… и обеда нет",
+                            Some(Fuel::Brick) => "Покраснел и остыл",
+                            Some(Fuel::Oil | Fuel::Char | Fuel::Dried) => "Ух, как занялось!",
+                            _ => "Нет, это не горит",
+                        }
                     };
                     self.settlers[i].speech = Some((line, self.tick + 40));
                 }
@@ -279,7 +291,7 @@ impl World {
                 if !labour(work, STOKE_TICKS) {
                     return Going;
                 }
-                if self.stoke(i) { Done } else { Failed }
+                if self.stoke(i, Hex::ORIGIN) { Done } else { Failed }
             }
             Action::Press(fruit, n) => {
                 if self.settlers[i].carried(Item::Fruit(fruit)) < n || !self.settlers[i].has_stone {
@@ -424,6 +436,12 @@ impl World {
                 }
                 if self.inquire(i, craft) { Done } else { Failed }
             }
+            Action::TakeDown(slot) => {
+                if !labour(work, TAKE_DOWN_TICKS) {
+                    return Going;
+                }
+                if self.take_down(i, slot) { Done } else { Failed }
+            }
             Action::Unearth(hex) => {
                 if self.mound().is_none_or(|m| m.pos != hex) {
                     return Failed;
@@ -482,7 +500,9 @@ impl World {
                 }
                 self.ingest(i, item);
                 self.dine(i, item);
-                if let Item::Fruit(f) = item {
+                if let Item::Fruit(f) = item
+                    && matches!(f.state, State::Fresh | State::Wilted)
+                {
                     self.drop_core(i, f.kind);
                 }
                 Done
@@ -1214,7 +1234,7 @@ impl World {
                 }
             }
             Into::Hearth => return Failed,
-            Into::Lamp(hex) | Into::Kiln(hex) if item == Item::Char => {
+            Into::Kiln(hex) if item == Item::Char => {
                 if !self.feed_char(hex, n) {
                     return Failed;
                 }
@@ -1236,6 +1256,17 @@ impl World {
                     kiln.feed(fire);
                 }
             }
+            Into::Rack => {
+                let Item::Fruit(f) = item else { return Failed };
+                if !self.hang(i, f, n) {
+                    return Failed;
+                }
+            }
+            Into::Soil(hex) => {
+                if !self.compost(i, hex) {
+                    return Failed;
+                }
+            }
             Into::Pot if self.crock().is_none() => return Failed,
             Into::Pot => match (self.pot, item) {
                 (None, Item::Fruit(f)) => self.pot = Some(f.kind),
@@ -1250,8 +1281,11 @@ impl World {
                     return Failed;
                 }
                 let fire = match (item, Fuel::of(item)) {
-                    (Item::Oil, _) => OIL_FIRE * n as f32,
-                    (Item::Fruit(f), _) if self.savour(crate::Food { kind: f.kind, stewed: false }).oily => {
+                    (Item::Oil, _) if k > 0 => OIL_FIRE * n as f32,
+                    (Item::Fruit(f), _)
+                        if matches!(f.state, State::Fresh | State::Wilted)
+                            && self.savour(crate::Food { kind: f.kind, stewed: false }).oily =>
+                    {
                         self.flare(i);
                         0.6 * n as f32
                     }

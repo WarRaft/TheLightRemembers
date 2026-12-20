@@ -2,7 +2,9 @@
 //!
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
+use crate::produce::Age;
 use std::cell::RefCell;
+use tlr_sim::fruit::State;
 
 use macroquad::prelude::*;
 use tlr_sim::lore::Source;
@@ -265,10 +267,8 @@ impl Hud {
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
         let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
-        let count =
-            |food: Food| -> u32 { Item::foods().filter(|i| i.food() == Some(food)).map(|i| world.stock(i)).sum() };
-        let mut larder: Vec<(Food, u32)> = world.larder().map(|f| (f, count(f))).collect();
-        larder.sort_by_key(|l| std::cmp::Reverse(l.1));
+        let mut larder = world.provisions();
+        larder.sort_by_key(|l| std::cmp::Reverse(l.2));
         // Дерево тоже видно без слов: палки, поленья, брёвна, доски.
         let timber: Vec<(Cut, u32)> = Cut::ALL.map(|c| (c, world.stock(Item::Wood(c)))).to_vec();
         let timber: Vec<_> = timber.into_iter().filter(|t| t.1 > 0 || t.0 == Cut::Stick).collect();
@@ -284,7 +284,7 @@ impl Hud {
         let more = loop {
             let rest = kinds - larder.len();
             let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
-            let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
+            let foods: f32 = larder.iter().map(|l| self.width(&l.2.to_string(), 16.0) + 34.0).sum();
             let tail = if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
             let width = 20.0 + woods + soils + total + foods + tail;
             if width <= room || larder.pop().is_none() {
@@ -346,11 +346,11 @@ impl Hud {
             self.text(&n, x + 21.0, y, 16.0, PALE);
             x += wide;
         }
-        for (food, n) in larder {
-            food_icon(food, vec2(x + 4.0, y - 5.0), 9.0);
+        for (food, state, n) in larder {
+            food_icon(food, state, vec2(x + 4.0, y - 5.0), 9.0);
             let label = n.to_string();
             let wide = self.width(&label, 16.0) + 34.0;
-            self.tip(slot(x, wide), || hint::larder(world, food, n));
+            self.tip(slot(x, wide), || hint::larder(world, food, state, n));
             self.text(&label, x + 17.0, y, 16.0, PALE);
             x += wide;
         }
@@ -477,7 +477,7 @@ impl Hud {
                 }
                 placed.push(r);
                 rounded(r, 12.0, paper);
-                food_icon(Food { kind: relish.kind, stewed: false }, vec2(r.x + 15.0, r.y + 14.0), 12.0);
+                food_icon(Food { kind: relish.kind, stewed: false }, State::Fresh, vec2(r.x + 15.0, r.y + 14.0), 12.0);
                 verdict_mark(vec2(r.x + 35.0, r.y + 14.0), relish.likes);
             }
         }
@@ -909,7 +909,7 @@ impl Hud {
             self.text("Догадки", x, y, 14.0, DIM);
             y += 22.0;
             for g in guesses {
-                food_icon(g.food, vec2(x + 10.0, y + 3.0), 11.0);
+                food_icon(g.food, State::Fresh, vec2(x + 10.0, y + 3.0), 11.0);
                 let hope = g.alike.savour.gist();
                 self.text(&format!("{} = {hope}?", g.food.kind.label()), x + 28.0, y, 14.0, FAIR);
                 let like = if g.alike.food.kind == g.food.kind {
@@ -930,7 +930,7 @@ impl Hud {
             let mut known: Vec<&Belief> = s.lore.iter().rev().collect();
             known.sort_by_key(|b| !world.larder().any(|f| f == b.food));
             for b in known.into_iter().take(lore_lines(world, s)) {
-                food_icon(b.food, vec2(x + 10.0, y + 3.0), 11.0);
+                food_icon(b.food, State::Fresh, vec2(x + 10.0, y + 3.0), 11.0);
                 let facts = b.savour.label();
                 let (first, rest) = facts.split_once(", ").unwrap_or((&facts, ""));
                 let color = match b.savour.edible {
@@ -1133,12 +1133,12 @@ fn palates(world: &World, s: &Settler) -> Vec<String> {
     world.settlers().iter().filter_map(about).collect()
 }
 
-fn food_icon(food: Food, at: Vec2, size: f32) {
+fn food_icon(food: Food, state: State, at: Vec2, size: f32) {
     let pen = Pen { at, scale: 1.0, flip: 1.0, turn: 0.0 };
     if food.stewed {
         produce::bowl(&pen, Vec2::ZERO, size, food.kind, BRIGHT);
     } else {
-        produce::fruit(&pen, Vec2::ZERO, size * 0.72, food.kind, BRIGHT);
+        produce::aged(&pen, Vec2::ZERO, size * 0.72, food.kind, Age::of(state), BRIGHT);
     }
 }
 

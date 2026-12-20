@@ -4,7 +4,10 @@
 //! вместе с ним, если не успел разойтись в разговорах. О незнакомом судят по
 //! сходству — цвету и форме — и поэтому нередко ошибаются.
 
+use crate::fruit::State;
 use crate::fruit::{Food, Gift, Kind, Savour};
+use crate::mound::CHAR_FIRE;
+use crate::oil::OIL_FIRE;
 use crate::soil::{LAYER, Matter};
 use crate::wood::{BILLETS_PER_LOG, Cut};
 use crate::{Item, Settler, Terrain, Tile, Value, World};
@@ -243,6 +246,12 @@ pub enum Fuel {
     Cane,
     Pelt,
     Fruit,
+    Rot,
+    Dried,
+    Stew,
+    Oil,
+    Brick,
+    Char,
     Turf,
     /// Не горит, а каменеет.
     Clay,
@@ -255,16 +264,30 @@ impl Fuel {
             Item::Fiber => Some(Fuel::Fiber),
             Item::Cane => Some(Fuel::Cane),
             Item::Pelt => Some(Fuel::Pelt),
-            Item::Fruit(_) => Some(Fuel::Fruit),
+            Item::Fruit(f) => Some(match f.state {
+                State::Rotten => Fuel::Rot,
+                State::Dried => Fuel::Dried,
+                _ => Fuel::Fruit,
+            }),
+            Item::Stew(_) => Some(Fuel::Stew),
+            Item::Oil => Some(Fuel::Oil),
+            Item::Char => Some(Fuel::Char),
+            Item::Cube(Matter::Brick) => Some(Fuel::Brick),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Stew(_) | Item::Cube(Matter::Brick) | Item::Oil | Item::Lamp | Item::Char => None,
+            Item::Lamp => None,
         }
     }
 
     /// Сколько огня в том, что не дрова: у дров это решает порода.
     pub(crate) fn fire(self) -> f32 {
-        if matches!(self, Fuel::Fiber | Fuel::Cane) { 0.2 } else { 0.0 }
+        match self {
+            Fuel::Fiber | Fuel::Cane => 0.2,
+            Fuel::Dried => 0.3,
+            Fuel::Oil => OIL_FIRE,
+            Fuel::Char => CHAR_FIRE,
+            _ => 0.0,
+        }
     }
 }
 
@@ -317,13 +340,19 @@ pub enum Truth {
     Lamp,
     /// Дерево, тлевшее без воздуха.
     Char,
+    /// Лежалая еда.
+    Rots,
+    /// Плод, повисевший у костра.
+    Dries,
+    /// Гнилое в земле.
+    Compost,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 40] = [
+    pub const VITAL: [Truth; 43] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -356,6 +385,9 @@ impl Truth {
         Truth::Burns(Fuel::Clay),
         Truth::DenseClay,
         Truth::Yields(Tool::Stone, Thing::Vein),
+        Truth::Rots,
+        Truth::Dries,
+        Truth::Compost,
         Truth::Char,
         Truth::Blade,
         Truth::Adze,
@@ -370,7 +402,7 @@ impl Truth {
     pub fn futile(self) -> bool {
         match self {
             Truth::Yields(tool, thing) => !thing.yields_to(tool),
-            Truth::Burns(fuel) => !matches!(fuel, Fuel::Wood | Fuel::Clay),
+            Truth::Burns(fuel) => !matches!(fuel, Fuel::Wood | Fuel::Clay | Fuel::Fruit | Fuel::Oil | Fuel::Char),
             _ => false,
         }
     }
@@ -390,6 +422,7 @@ impl Truth {
                 | Truth::Press
                 | Truth::Lamp
                 | Truth::Char
+                | Truth::Dries
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -448,7 +481,16 @@ impl Truth {
             Truth::Burns(Fuel::Turf) => ("земля", "глушит огонь"),
             Truth::Burns(Fuel::Clay) => ("ком глины в огне", "кирпич"),
             Truth::Burns(Fuel::Pelt) => ("тёмный мех", "чадит и не горит"),
-            Truth::Burns(Fuel::Fruit) => ("плод", "шипит и не горит"),
+            Truth::Burns(Fuel::Fruit) => ("плод у огня", "сморщивается и сохнет"),
+            Truth::Burns(Fuel::Rot) => ("гнилой плод", "воняет и не горит"),
+            Truth::Burns(Fuel::Dried) => ("сушёный плод", "вспыхивает и гаснет"),
+            Truth::Burns(Fuel::Stew) => ("похлёбка", "шипит и заливает огонь"),
+            Truth::Burns(Fuel::Oil) => ("масло", "горит жарко"),
+            Truth::Burns(Fuel::Brick) => ("кирпич", "краснеет и остывает"),
+            Truth::Burns(Fuel::Char) => ("древесный уголь", "горит жарко и без дыма"),
+            Truth::Rots => ("лежалая еда", "гниёт"),
+            Truth::Dries => ("ломти плода у костра", "сохнут и не гниют"),
+            Truth::Compost => ("гниль в земле", "тёмная земля"),
         };
         (what.into(), how)
     }
@@ -600,9 +642,9 @@ impl World {
 
     /// Виды еды в запасе, без размеров.
     pub fn larder(&self) -> impl Iterator<Item = Food> {
-        Kind::all()
-            .flat_map(|kind| [false, true].map(|stewed| Food { kind, stewed }))
-            .filter(|&food| Item::foods().any(|item| item.food() == Some(food) && self.stock(item) > 0))
+        Kind::all().flat_map(|kind| [false, true].map(|stewed| Food { kind, stewed })).filter(|&food| {
+            Item::foods().any(|item| item.food() == Some(food) && item.state() != State::Rotten && self.stock(item) > 0)
+        })
     }
 
     /// Человек видит, как исчезают его руки, и делает вывод: это тьма.

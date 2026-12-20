@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::clay::Ware;
+use crate::fruit::State;
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
 use crate::oil::OIL_BURN;
@@ -10,7 +11,7 @@ use crate::soil::{self, Earth, Pile};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, sleep};
+use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, Rack, sleep};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -205,6 +206,11 @@ pub struct Stats {
     pub smouldered: u32,
     /// Сколько кусков угля выжгли.
     pub charred: u32,
+    /// Сколько плодов сгнило, высушили и похлёбки скисло, сколько раз гнилое ушло в землю.
+    pub rotted: u32,
+    pub dried: u32,
+    pub soured: u32,
+    pub composted: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -280,6 +286,8 @@ pub struct World {
     /// До какого тика горн раскалён древесным углём.
     pub(crate) coal_until: u64,
     pub(crate) mound: Option<Mound>,
+    /// Палки с плодами у костра.
+    pub(crate) racks: Vec<Rack>,
     /// Запас дров по породам.
     pub(crate) woodpile: [Logs; Cut::ALL.len()],
     /// Сшитое, но ещё никем не надетое.
@@ -375,6 +383,7 @@ impl World {
             swelter_until: 0,
             coal_until: 0,
             mound: None,
+            racks: Vec::new(),
             woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
@@ -403,7 +412,7 @@ impl World {
         let count = [22.0, 11.0, 5.0][nature.size as usize] * (0.8 + 0.4 * rolls.next().unwrap_or(0.5));
         for _ in 0..count as u32 {
             let size = nature.size.deviate(nature.deviance, || rolls.next().unwrap_or(1.0));
-            *world.stock_mut(Item::Fruit(Fruit { kind: staple, size })) += 1;
+            *world.stock_mut(Item::Fruit(Fruit { kind: staple, size, state: State::Fresh })) += 1;
         }
         world.relight();
         world
@@ -458,6 +467,7 @@ impl World {
         self.tick += 1;
         self.breathe();
         self.burn();
+        self.spoil();
         self.dry();
         self.fade();
         self.besiege();
@@ -1339,7 +1349,7 @@ mod tests {
             let food = Food { kind: RED_ROUND, stewed: false };
             s.lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
         }
-        Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain })
+        Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh })
     }
 
     #[test]
@@ -1999,7 +2009,7 @@ mod tests {
     #[test]
     fn what_looks_the_same_works_the_same() {
         let food = Food { kind: RED_ROUND, stewed: false };
-        let item = |size| Item::Fruit(Fruit { kind: RED_ROUND, size });
+        let item = |size| Item::Fruit(Fruit { kind: RED_ROUND, size, state: State::Fresh });
         let mut world = wise(1);
         let law = |w: &World| {
             let s = w.savour(food);
@@ -2048,7 +2058,7 @@ mod tests {
     fn knowledge_travels_only_by_word() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         let food = Food { kind: RED_ROUND, stewed: false };
-        world.ingest(0, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }));
+        world.ingest(0, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh }));
         assert!(world.settlers[0].tasted(food));
         run(&mut world, 5);
         assert!(world.settlers[1].belief(food).is_none(), "само знание не разлетается");
@@ -2088,8 +2098,10 @@ mod tests {
         }
         // Красный и острый лежит в запасе, а пробовали только красный и круглый.
         let sharp = Kind { hue: Hue::Red, shape: Shape::Sharp };
-        let (food, fruit) =
-            (Food { kind: sharp, stewed: false }, Item::Fruit(Fruit { kind: sharp, size: Size::Plain }));
+        let (food, fruit) = (
+            Food { kind: sharp, stewed: false },
+            Item::Fruit(Fruit { kind: sharp, size: Size::Plain, state: State::Fresh }),
+        );
         *world.stock_mut(fruit) = 3;
         let truth = *world.savour(food);
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
@@ -2173,7 +2185,7 @@ mod tests {
         let read = *world.settlers[1].belief(food).unwrap();
         assert!(read.carved && !read.sure && read.savour.force == force);
         // Третий пробовал сам: доске он не верит и исправляет её.
-        world.ingest(2, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }));
+        world.ingest(2, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh }));
         assert!(world.peruse(2, hex) && world.settlers[2].tasted(food));
         assert!(world.inscribe(2, hex));
         assert_eq!(world.tablets[0].signs.len(), 1);
@@ -2253,8 +2265,8 @@ mod tests {
         // Доску берёт только металл: его куют, насаживают на палку и тешут.
         let metal = world.ores.kinds().find(|k| matches!(k.1, Fate::Metal { .. })).unwrap().0;
         world.settlers[0].ore = Some(metal);
-        (world.lamps[0].fuel, world.swelter_until) = (40.0, world.tick + 100);
-        assert!(world.feed_char(Hex::ORIGIN, 1));
+        world.give_kiln(Hex::new(2, 0));
+        assert!(world.feed_char(Hex::new(2, 0), 1));
         assert!(world.forge(0) && world.settlers[0].blade == Some(metal));
         (world.settlers[0].has_stick, world.settlers[0].has_rope) = (true, true);
         assert!(world.haft(0) && world.settlers[0].wields(Tool::Adze));
@@ -2293,37 +2305,25 @@ mod tests {
     }
 
     #[test]
-    fn a_lasting_metal_asks_for_a_hotter_fire() {
-        // Стойкость и жар идут рука об руку, но не шаг в шаг.
-        let metals: Vec<_> = (0..300)
-            .flat_map(|n| Ores::new(n).kinds().collect::<Vec<_>>())
-            .filter_map(|k| if let Fate::Metal { wear, heat } = k.1 { Some((wear, heat)) } else { None })
-            .collect();
-        let n = metals.len() as f32;
-        let (w, h) = (metals.iter().map(|m| m.0).sum::<f32>() / n, metals.iter().map(|m| m.1).sum::<f32>() / n);
-        let cov: f32 = metals.iter().map(|m| (m.0 - w) * (m.1 - h)).sum();
-        let (vw, vh): (f32, f32) =
-            (metals.iter().map(|m| (m.0 - w).powi(2)).sum(), metals.iter().map(|m| (m.1 - h).powi(2)).sum());
-        let tie = cov / (vw * vh).sqrt();
-        assert!((0.75..0.99).contains(&tie), "{tie}");
-
+    fn hard_metal_yields_only_to_a_kiln_on_charcoal() {
         let mut world = wise(1);
         let ore = Ore::all()[0];
-        world.ores = Ores::only(ore, Fate::Metal { wear: 1.5, heat: 1.0 });
+        world.ores = Ores::only(ore, Fate::Metal { wear: 1.0 });
         world.lamps[0].fuel = 40.0;
         (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
-        assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "дровам металл не поддаётся, но руда цела");
+        assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "костру металл не поддаётся, но руда цела");
         assert!(!world.settlers[0].assay(ore).unwrap().worked && !world.hot_enough(&world.settlers[0], ore));
-        // На угле жарче, но стойкому металлу мало и этого, пока костёр не раскалит горючая руда.
-        assert!(world.feed_char(Hex::ORIGIN, 1) && world.coaled());
+        // Ни уголь без печи, ни костёр, раскалённый горючей рудой, не помогут.
+        (world.coal_until, world.swelter_until) = (world.tick + 100, world.tick + 100);
         assert!(!world.hot_enough(&world.settlers[0], ore) && !world.forge(0));
-        world.swelter_until = world.tick + 100;
+        // И печь на одних дровах тоже.
+        world.coal_until = 0;
+        world.give_kiln(Hex::new(2, 0));
+        assert!(!world.forge(0) && !world.hot_enough(&world.settlers[0], ore));
+        assert!(!world.feed_char(Hex::ORIGIN, 1) && world.feed_char(Hex::new(2, 0), 1));
         assert!(world.hot_enough(&world.settlers[0], ore));
         assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
         assert!(world.settlers[0].assay(ore).unwrap().worked);
-        // Одной горючей руды без угля тоже не хватит.
-        (world.settlers[0].blade, world.settlers[0].ore, world.coal_until) = (None, Some(ore), 0);
-        assert!(!world.forge(0) && world.settlers[0].blade.is_none());
     }
 
     #[test]
@@ -2331,7 +2331,7 @@ mod tests {
         let mut world = wise(1);
         let mut lasts = |strength: f32| {
             let ore = Ore::all()[0];
-            world.ores = Ores::only(ore, Fate::Metal { wear: strength, heat: 1.0 });
+            world.ores = Ores::only(ore, Fate::Metal { wear: strength });
             world.settlers[0].adze = Some(ore);
             let mut n = 0;
             while world.settlers[0].adze.is_some() {
@@ -2597,7 +2597,7 @@ mod tests {
         assert!(world.esteem(&world.settlers[0], red_sharp) < blank);
         assert!(world.settlers[0].guess(food(Hue::Blue, Shape::Long)).is_none());
         // Проба превращает догадку в знание.
-        world.ingest(0, Item::Fruit(Fruit { kind: red_sharp.kind, size: Size::Plain }));
+        world.ingest(0, Item::Fruit(Fruit { kind: red_sharp.kind, size: Size::Plain, state: State::Fresh }));
         assert!(world.settlers[0].guess(red_sharp).is_none() && world.settlers[0].tasted(red_sharp));
     }
 
@@ -2628,7 +2628,9 @@ mod tests {
     #[test]
     fn torch_takes_a_hand() {
         let mut s = Settler::new(1, 0, Hex::new(1, 0));
-        let room = |s: &Settler| Size::ALL.map(|size| s.room(Item::Fruit(Fruit { kind: RED_ROUND, size })));
+        let room = |s: &Settler| {
+            Size::ALL.map(|size| s.room(Item::Fruit(Fruit { kind: RED_ROUND, size, state: State::Fresh })))
+        };
         assert_eq!(room(&s), [8, 2, 1]);
         s.torch = 100;
         assert_eq!(room(&s), [4, 1, 0]);
@@ -2877,7 +2879,7 @@ mod tests {
     }
 
     fn plain(kind: Kind) -> Item {
-        Item::Fruit(Fruit { kind, size: Size::Plain })
+        Item::Fruit(Fruit { kind, size: Size::Plain, state: State::Fresh })
     }
 
     #[test]
@@ -3026,7 +3028,7 @@ mod tests {
         }
         let mut world = wise(1);
         let kind = Kind::all().find(|&k| world.savour(Food { kind: k, stewed: false }).oily).unwrap();
-        let fruit = Fruit { kind, size: Size::Plain };
+        let fruit = Fruit { kind, size: Size::Plain, state: State::Fresh };
         assert!(!world.settlers[0].knows_fat(kind), "жирный ли плод, с виду не понять");
         let savour = *world.savour(Food { kind, stewed: false });
         let food = Food { kind, stewed: false };
@@ -3044,7 +3046,7 @@ mod tests {
     fn a_kiln_is_hotter_than_any_fire() {
         let mut world = wise(1);
         let ore = Ore::all()[0];
-        world.ores = Ores::only(ore, Fate::Metal { wear: 1.4, heat: 1.34 });
+        world.ores = Ores::only(ore, Fate::Metal { wear: 1.4 });
         world.lamps[0].fuel = 40.0;
         (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
         assert!(!world.forge(0), "костру не хватает жара");
@@ -3143,7 +3145,7 @@ mod tests {
             let options = world.weigh(0);
             options.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
         };
-        let plum = Goal::Gather(Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }), find);
+        let plum = Goal::Gather(Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh }), find);
         assert_eq!(goal(&world), plum, "{:?}", world.weigh(0));
         // Но если на обратный путь огня не хватит, туда и незачем.
         world.settlers[0].torch = 190;
@@ -3317,7 +3319,7 @@ mod tests {
             world.store_cubes(&[Cube { matter: Matter::Turf, grade }; 2]);
         }
         let ore = Ore::all()[0];
-        world.ores = Ores::only(ore, Fate::Metal { wear: 1.0, heat: 0.8 });
+        world.ores = Ores::only(ore, Fate::Metal { wear: 1.0 });
         let s = &mut world.settlers[0];
         (s.hunger, s.fatigue, s.carry, s.ore) = (10.0, 10.0, None, Some(ore));
         s.truths.retain(|t| t.0 != Truth::Char);
@@ -3364,7 +3366,9 @@ mod tests {
         let n = world.settlers[0].carried(Item::Char);
         assert!(n > 0 && world.mound.is_none() && world.settlers[0].holds(Truth::Char));
 
-        // С углём металл наконец поддаётся, и план об этом знает.
+        // С углём и печью металл наконец поддаётся, и план об этом знает.
+        let kiln = world.nook(2..=3).unwrap();
+        world.give_kiln(kiln);
         world.settlers[0].carry = None;
         *world.stock_mut(Item::Char) = n;
         world.settlers[0].has_stone = true;
@@ -3431,5 +3435,119 @@ mod tests {
         }
         world.settlers[0].rely(Craft::Binding, id, 0);
         assert!(world.plan(&world.settlers[0], Goal::Bind).is_none(), "есть кому");
+    }
+
+    /// Мир без похода за едой: в запасе только то, что положат.
+    fn pantry() -> (World, Fruit) {
+        let mut world = wise(1);
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        let edible = |k: &Kind| world.savour(Food { kind: *k, stewed: false }).edible;
+        let kind = Kind::all()
+            .find(|k| edible(k) && world.esteem(&world.settlers[0], Food { kind: *k, stewed: false }) > 0.0)
+            .unwrap();
+        (world, Fruit { kind, size: Size::Plain, state: State::Fresh })
+    }
+
+    #[test]
+    fn food_wilts_then_rots_but_dried_food_keeps() {
+        let (mut world, fruit) = pantry();
+        let of = |state| Item::Fruit(Fruit { state, ..fruit });
+        *world.stock_mut(of(State::Fresh)) = 300;
+        *world.stock_mut(of(State::Dried)) = 40;
+        let life = world.keeps(of(State::Fresh)).unwrap();
+        let wait = |world: &mut World, ticks: u64| {
+            for _ in 0..ticks {
+                world.tick += 1;
+                world.spoil();
+            }
+        };
+        wait(&mut world, life as u64);
+        let left = world.stock(of(State::Fresh));
+        // Без гнили осталась бы треть, но сгнившее подгоняет остальных.
+        assert!((45..110).contains(&left), "за свой срок осталось {left}");
+        assert!(world.stock(of(State::Wilted)) > 0 && world.stock(of(State::Rotten)) > 0);
+        assert!(world.settlers.iter().any(|s| s.holds(Truth::Rots)));
+        wait(&mut world, 12 * life as u64);
+        // Какой большой ни собери запас, вечным будет только сушёное.
+        assert_eq!(world.stock(of(State::Fresh)) + world.stock(of(State::Wilted)), 0);
+        assert_eq!(world.stock(of(State::Dried)), 40);
+    }
+
+    #[test]
+    fn looks_tell_how_filling_a_fruit_is() {
+        let eat = |state| {
+            let (mut w, fruit) = pantry();
+            (w.settlers[0].hunger, w.settlers[0].thirst, w.settlers[0].health) = (90.0, 30.0, 100.0);
+            w.ingest(0, Item::Fruit(Fruit { state, ..fruit }));
+            (90.0 - w.settlers[0].hunger, w.settlers[0].thirst, w.settlers[0].health)
+        };
+        let (fresh, wilted, dried, rotten) =
+            (eat(State::Fresh), eat(State::Wilted), eat(State::Dried), eat(State::Rotten));
+        assert!(fresh.0 > wilted.0 && wilted.0 > dried.0 && dried.0 > rotten.0 && rotten.0 > 0.0);
+        assert!(dried.1 > fresh.1, "от сушёного хочется пить");
+        assert!(rotten.2 < fresh.2.min(90.0), "от гнилого болеют");
+        // Гнилое едят только с большого голода.
+        let (mut w, fruit) = pantry();
+        let rot = Item::Fruit(Fruit { state: State::Rotten, ..fruit });
+        w.settlers[0].hunger = 60.0;
+        assert!(!w.would_eat(&w.settlers[0], rot));
+    }
+
+    #[test]
+    fn slices_dry_by_the_fire_once_the_secrets_are_known() {
+        let (mut world, fruit) = pantry();
+        world.settlers.truncate(1);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        world.lamps[0].fuel = 25.0;
+        let fresh = Item::Fruit(fruit);
+        *world.stock_mut(fresh) = 10;
+        world.ingest(0, fresh);
+        // Плод в огне сморщился, а лежалый сгнил: отсюда и мысль.
+        for truth in [Truth::Burns(Fuel::Fruit), Truth::Rots] {
+            world.settlers[0].truths.push((truth, Source::Seen));
+        }
+        let mut options = Vec::new();
+        world.weigh_spoil(0, &mut options);
+        assert!(options.iter().any(|o| o.0 == Goal::Dry), "{options:?}");
+        let mut tries = 0;
+        while world.stats.dried == 0 {
+            tries += 1;
+            assert!(tries <= 5, "отвергнутое не повторяют");
+            world.settlers[0].carry = Some((fresh, 2));
+            assert!(world.hang(0, fruit, 2));
+            world.settlers[0].carry = None;
+            let slot = world.racks[0].slot;
+            assert!(!world.take_down(0, slot), "сырое не снимают");
+            for _ in 0..2_000 {
+                world.tick += 1;
+                world.lamps[0].fuel = 25.0;
+                world.spoil();
+            }
+            world.take_down(0, slot);
+            assert!(world.racks.is_empty());
+        }
+        assert_eq!(world.settlers[0].carried(Item::Fruit(Fruit { state: State::Dried, ..fruit })), 2);
+        assert!(world.settlers[0].holds(Truth::Dries) && world.settlers[0].master_of(Craft::Drying));
+    }
+
+    #[test]
+    fn rot_goes_into_the_soil_and_darkens_it() {
+        let (mut world, fruit) = pantry();
+        let rot = Item::Fruit(Fruit { state: State::Rotten, ..fruit });
+        *world.stock_mut(rot) = 5;
+        world.settlers[0].carry = None;
+        let mut options = Vec::new();
+        world.weigh_spoil(0, &mut options);
+        let hex = options.iter().find_map(|o| if let Goal::Dump(h) = o.0 { Some(h) } else { None }).unwrap();
+        let plan = world.plan(&world.settlers[0], Goal::Dump(hex)).unwrap();
+        assert!(
+            matches!(plan.back(), Some(Action::Put(item, _, crate::plan::Into::Soil(h))) if *item == rot && *h == hex)
+        );
+        let grade = world.tiles[&hex].top().unwrap().grade;
+        assert!(world.compost(0, hex));
+        assert_eq!(world.tiles[&hex].top().unwrap().grade, grade + 1);
+        assert!(world.settlers[0].holds(Truth::Compost));
     }
 }

@@ -13,6 +13,7 @@ use crate::craft::Craft;
 use crate::fruit::{Place as Grows, STARVING, Size};
 use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
+use crate::plan::Into;
 use crate::settler::{FEAR_MAX, Side, Trait, Wear};
 use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
@@ -260,7 +261,9 @@ impl World {
         self.weigh_rescue(i, &mut options);
 
         if let Some((item, _)) = s.carry {
-            let full = s.room(item) == 0;
+            // Ноша, которой уже нашли дело, в запас не просится.
+            let bound = s.plan.iter().any(|a| matches!(a, Action::Put(_, _, into) if *into != Into::Stock));
+            let full = s.room(item) == 0 && !bound;
             options.push((Goal::Return, if full { 0.95 } else { 0.5 }));
         } else if s.torch > 0 {
             // У огня факел гасят, если не собираются с ним уходить.
@@ -329,6 +332,7 @@ impl World {
             self.weigh_clay(i, &mut options);
             self.weigh_oil(i, &mut options);
             self.weigh_char(i, &mut options);
+            self.weigh_spoil(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
@@ -554,12 +558,9 @@ impl World {
         };
         let low = 1.0 - self.lamps[0].fuel / self.lamps[0].capacity();
         let wants = s.assays.iter().any(|a| s.knows_burning(a.ore)) && safe && s.carry.is_none();
-        // Раскалить костёр хотят и ради металла, который иначе не взять.
-        let smelt = !self.white_hot() && self.has_char() && self.lacks_heat(s);
-        if wants && (low > 0.35 || smelt) && coal() {
+        if wants && low > 0.35 && coal() {
             let begun = if s.goal == Goal::Stoke { 0.1 } else { 0.0 };
-            let eager = if smelt { 0.4 } else { 0.0 };
-            options.push((Goal::Stoke, (0.75 * low.max(fuel)).max(eager) + begun));
+            options.push((Goal::Stoke, 0.75 * low.max(fuel) + begun));
         }
 
         if burns || knows(Tool::Hand, Thing::Tree) {

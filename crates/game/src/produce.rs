@@ -2,10 +2,12 @@
 //! одинаково, поэтому вид, размер и порода должны читаться с одного взгляда.
 
 use macroquad::prelude::*;
-use tlr_sim::fruit::{Hue, Place, Shape, Size};
+use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
-use tlr_sim::{Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Settler, Thing, Tool, Truth};
+use tlr_sim::{
+    Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth,
+};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -34,10 +36,54 @@ pub fn radius(size: Size) -> f32 {
 }
 
 /// Плод с серединой в `at`.
+/// Что время и огонь делают с плодом. Доли от нуля до единицы.
+#[derive(Clone, Copy, Default)]
+pub struct Age {
+    /// Насколько побурел и потускнел.
+    pub brown: f32,
+    /// Насколько съёжился и пошёл морщинами.
+    pub dry: f32,
+    pub mould: f32,
+    pub burnt: f32,
+}
+
+impl Age {
+    pub fn of(state: State) -> Self {
+        let new = Self::default();
+        match state {
+            State::Fresh => new,
+            State::Wilted => Self { brown: 0.45, ..new },
+            State::Rotten => Self { brown: 1.0, mould: 1.0, ..new },
+            State::Dried => Self { brown: 0.35, dry: 1.0, ..new },
+        }
+    }
+
+    /// Плод в огне: сперва сохнет, потом чернеет.
+    pub fn in_fire(k: f32) -> Self {
+        Self { brown: 0.3 * k, dry: (2.0 * k).min(1.0), mould: 0.0, burnt: (2.0 * k - 1.0).clamp(0.0, 1.0) }
+    }
+}
+
+fn blend(a: Color, b: Color, k: f32) -> Color {
+    Color::new(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, a.a)
+}
+
 pub fn fruit(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
-    let skin = look.paint(hue(kind.hue));
-    let (shade, shine) = (darker(skin, 0.72), look.paint(Color::new(1.0, 1.0, 0.94, 1.0)).with_alpha(0.55));
-    let leaf = look.paint(Color::new(0.24, 0.50, 0.18, 1.0));
+    aged(pen, at, r, kind, Age::default(), look);
+}
+
+/// Плод любой свежести. Цвет и форма узнаются всегда, кроме обугленного.
+pub fn aged(pen: &Pen, at: Vec2, r: f32, kind: Kind, age: Age, look: Look) {
+    let r = r * (1.0 - 0.28 * age.dry);
+    let tone = blend(hue(kind.hue), Color::new(0.34, 0.24, 0.12, 1.0), 0.50 * age.brown + 0.18 * age.dry);
+    let tone = blend(tone, Color::new(0.08, 0.07, 0.07, 1.0), age.burnt);
+    let skin = look.paint(tone);
+    let (shade, shine) = (
+        darker(skin, 0.72),
+        look.paint(Color::new(1.0, 1.0, 0.94, 1.0)).with_alpha(0.55 * (1.0 - 2.0 * age.brown.max(age.dry)).max(0.0)),
+    );
+    let leaf =
+        look.paint(blend(Color::new(0.24, 0.50, 0.18, 1.0), Color::new(0.42, 0.30, 0.14, 1.0), age.brown.max(age.dry)));
     let top = match kind.shape {
         Shape::Round => {
             pen.dot(at, r, shade);
@@ -62,8 +108,62 @@ pub fn fruit(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
             at + vec2(0.0, 0.78) * r
         }
     };
+    // Вялый лист повисает, с сухого осыпается.
+    let droop = 0.22 - 0.50 * age.brown;
     for side in [-1.0, 1.0] {
-        pen.limb(top, top + vec2(side * 0.42, 0.22) * r, r * 0.22, leaf);
+        if age.dry < 0.6 {
+            pen.limb(top, top + vec2(side * 0.42, droop) * r, r * 0.22, leaf);
+        }
+    }
+    let dark = look.paint(darker(tone, 0.55));
+    if age.brown > 0.2 && age.dry < 0.5 {
+        for (x, y, d) in [(-0.38, 0.12, 0.20), (0.30, -0.26, 0.24), (0.22, 0.34, 0.14)] {
+            pen.dot(at + vec2(x, y) * r, r * d, dark);
+        }
+    }
+    if age.dry > 0.3 {
+        for (x, y) in [(-0.40, 0.10), (0.02, -0.12), (0.40, 0.12)] {
+            pen.limb(at + vec2(x, y + 0.42) * r, at + vec2(x * 0.8, y - 0.42) * r, r * 0.15 * age.dry, dark);
+        }
+    }
+    if age.mould > 0.1 {
+        let fuzz = look.paint(Color::new(0.80, 0.86, 0.78, 1.0));
+        for (x, y, d) in [(-0.45, 0.38, 0.30), (-0.12, 0.56, 0.24), (0.42, 0.02, 0.27), (-0.22, -0.40, 0.20)] {
+            pen.dot(at + vec2(x, y) * r, r * d * age.mould, fuzz);
+        }
+    }
+}
+
+/// Палка с плодами у костра. Как их нарезали, видно сразу, а что выходит — по мере того, как сохнут.
+pub fn rack(pen: &Pen, at: Vec2, lean: f32, rack: &Rack, look: Look) {
+    let wood = look.paint(Color::new(0.45, 0.28, 0.17, 1.0));
+    let tip = at + vec2(lean * 0.20, 0.50);
+    pen.limb(at, tip, 0.035, wood);
+    let k = rack.done;
+    let spot = |t: f32| at + (tip - at) * t;
+    match rack.way {
+        // Ломти висят рядком и съёживаются.
+        0 => {
+            for n in 0..4 {
+                let age = Age { brown: 0.35 * k, dry: k, ..Age::default() };
+                aged(pen, spot(0.40 + 0.18 * n as f32), 0.048, rack.fruit.kind, age, look);
+            }
+        }
+        // Целый снаружи сохнет, а сам преет.
+        1 => {
+            let age = Age { brown: k, dry: 0.3 * k, mould: (2.0 * k - 1.0).max(0.0), burnt: 0.0 };
+            for n in 0..2 {
+                aged(pen, spot(0.50 + 0.36 * n as f32), 0.085, rack.fruit.kind, age, look);
+            }
+        }
+        // Каша сползает по палке в золу.
+        _ => {
+            let tone = blend(hue(rack.fruit.kind.hue), Color::new(0.12, 0.09, 0.08, 1.0), k);
+            for n in 0..4 {
+                let t = (0.85 - 0.15 * n as f32) * (1.0 - 0.7 * k);
+                pen.dot(spot(t), 0.055 - 0.02 * k, look.paint(tone));
+            }
+        }
     }
 }
 
@@ -240,7 +340,7 @@ pub fn foliage(breed: Breed) -> Color {
 }
 
 /// Ноша у груди: сколько плодов в руках, столько и видно.
-pub fn armful(pen: &Pen, f: Fruit, n: u32, look: Look) {
+pub fn armful(pen: &Pen, f: Fruit, n: u32, age: Age, look: Look) {
     let r = radius(f.size);
     let spots: &[(f32, f32)] = match f.size {
         Size::Big => &[(0.20, 0.80)],
@@ -257,7 +357,7 @@ pub fn armful(pen: &Pen, f: Fruit, n: u32, look: Look) {
         ],
     };
     for &(x, y) in spots.iter().take(n as usize) {
-        fruit(pen, vec2(x, y), r, f.kind, look);
+        aged(pen, vec2(x, y), r, f.kind, age, look);
     }
 }
 
@@ -693,6 +793,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
                 Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
+                Aspect::Slice | Aspect::Store => aged(pen, c, 0.055, PLUM, Age::of(State::Dried), look),
                 Aspect::Cover | Aspect::Smoke => soil::cube(pen, c, 0.06, TURF, look),
                 Aspect::Taper | Aspect::Char => wedge(pen, c, vec2(0.0, -1.0), 0.08, 0.0, look),
                 Aspect::Wick | Aspect::Bowl => lamp(pen, c - vec2(0.02, 0.0), 0.055, look),
@@ -813,7 +914,32 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             let end = at + vec2(right, 0.0);
             if wet { shards(pen, end, 0.06, look) } else { crock(pen, end - vec2(0.0, 0.06), 0.07, fired(1), look) }
         }
+        // Плод, огонь — и сморщенный плод.
+        Note::Truth(Truth::Dries | Truth::Burns(Fuel::Fruit)) => {
+            fruit(pen, at + vec2(left, 0.0), 0.055, PLUM, look);
+            blaze(pen, at, look);
+            aged(pen, at + vec2(right, 0.0), 0.06, PLUM, Age::of(State::Dried), look);
+        }
+        Note::Truth(Truth::Rots) => {
+            fruit(pen, at + vec2(left, 0.0), 0.055, PLUM, look);
+            aged(pen, at + vec2(right, 0.0), 0.06, PLUM, Age::of(State::Rotten), look);
+        }
+        Note::Truth(Truth::Compost) => {
+            aged(pen, at + vec2(left, 0.0), 0.055, PLUM, Age::of(State::Rotten), look);
+            soil::cube(pen, at + vec2(right, 0.0), 0.06, Cube { matter: Matter::Turf, grade: 2 }, look);
+        }
         Note::Truth(Truth::Burns(fuel)) => {
+            match fuel {
+                Fuel::Rot => aged(pen, at + vec2(left, 0.0), 0.055, PLUM, Age::of(State::Rotten), look),
+                Fuel::Dried => aged(pen, at + vec2(left, 0.0), 0.055, PLUM, Age::of(State::Dried), look),
+                Fuel::Stew => bowl(pen, at + vec2(left, 0.01), 0.075, PLUM, look),
+                Fuel::Oil => oil(pen, at + vec2(left, -0.04), 0.07, look),
+                Fuel::Char => char_lumps(pen, at + vec2(left, -0.03), 0.035, 3, look),
+                Fuel::Brick => {
+                    soil::cube(pen, at + vec2(left, 0.0), 0.06, Cube { matter: Matter::Brick, ..CLAY }, look)
+                }
+                _ => {}
+            }
             if *fuel == Fuel::Clay {
                 // Ком, огонь — и кирпич.
                 soil::cube(pen, at + vec2(left, 0.0), 0.06, CLAY, look);
@@ -838,6 +964,9 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
         }
     }
 }
+
+/// Плод вообще, когда речь не о каком-то одном.
+const PLUM: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
 
 /// Печь величиной со знак.
 fn small_kiln(pen: &Pen, at: Vec2, look: Look) {

@@ -5,6 +5,7 @@
 //! судит по себе: несёт то, что любит сам, и поэтому промахивается.
 
 use crate::act::TABLE_TICKS;
+use crate::fruit::State;
 use crate::fruit::{HUES, Hue, SHAPES, Shape, Size};
 use crate::settler::Trait;
 use crate::society::{Deed, IN_SIGHT, Value};
@@ -207,7 +208,9 @@ impl World {
         let s = &self.settlers[i];
         let other = |o: &Settler| {
             Item::foods().any(|item| match item {
-                Item::Fruit(f) if f.kind != kind && self.stock(item) >= f.size.per_pot() => {
+                Item::Fruit(f)
+                    if f.kind != kind && f.state != State::Rotten && self.stock(item) >= f.size.per_pot() =>
+                {
                     let food = crate::Food { kind: f.kind, stewed: true };
                     self.esteem(s, food) > 0.0 && s.recalls(o.id, f.kind).is_none_or(|w| w >= 0.0)
                 }
@@ -229,7 +232,7 @@ impl World {
     /// Чем угостить: вспоминая чужой вкус, а если он неизвестен — по себе.
     pub(crate) fn treat_for(&self, s: &Settler, o: &Settler, picky: bool) -> Option<Item> {
         let hope = |item: Item| {
-            let food = item.food()?;
+            let food = item.food().filter(|_| item.state() != State::Rotten)?;
             let wish = s.recalls(o.id, food.kind);
             if picky && wish.is_some_and(|w| w < 0.0) {
                 return None;
@@ -238,7 +241,7 @@ impl World {
             let merit = self.esteem(s, food) - s.fancy(food.kind);
             // Арбузом не угощают: это на всех.
             let big = matches!(item, Item::Fruit(f) if f.size == Size::Big);
-            (merit > 0.0 && !(picky && big)).then_some((item, merit + wish))
+            (merit > 0.0 && !(picky && big)).then_some((item, merit + wish + Self::thrift(item).min(0.0)))
         };
         if let Some((item, _)) = s.carry.filter(|c| c.0.food().is_some()) {
             return hope(item).map(|h| h.0);

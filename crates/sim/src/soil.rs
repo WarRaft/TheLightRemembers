@@ -285,6 +285,8 @@ impl World {
         match s.goal {
             _ if !knows => Pick::Most,
             Goal::Lay(hex) if !self.enriching(hex) => Pick::Light,
+            // Дым любая земля держит одинаково.
+            Goal::Char(_) => Pick::Light,
             _ => Pick::Dark,
         }
     }
@@ -536,7 +538,7 @@ impl World {
                     self.store_cubes(&bricks);
                 }
             }
-            Into::Pot => return false,
+            Into::Pot | Into::Rack | Into::Soil(_) => return false,
         }
         true
     }

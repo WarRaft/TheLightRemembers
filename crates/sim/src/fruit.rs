@@ -128,10 +128,29 @@ impl Size {
     }
 }
 
+/// В каком плод виде. Видно это сразу, и кроме вида ничего о нём не скрыто.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    Fresh,
+    Wilted,
+    Rotten,
+    Dried,
+}
+
+impl State {
+    pub const ALL: [State; 4] = [State::Fresh, State::Wilted, State::Rotten, State::Dried];
+
+    /// Какую долю сытности сохраняет.
+    pub(crate) fn worth(self) -> f32 {
+        [1.0, 0.75, 0.2, 0.6][self as usize]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fruit {
     pub kind: Kind,
     pub size: Size,
+    pub state: State,
 }
 
 /// Где растёт.
@@ -318,7 +337,7 @@ impl Crop {
     }
 
     pub fn fruits(self) -> impl Iterator<Item = (Fruit, u32)> {
-        let some = move |size: Size| (Fruit { kind: self.kind, size }, self.left[size as usize]);
+        let some = move |size: Size| (Fruit { kind: self.kind, size, state: State::Fresh }, self.left[size as usize]);
         Size::ALL.into_iter().map(some).filter(|f| f.1 > 0)
     }
 
@@ -403,6 +422,7 @@ impl World {
 
     pub(crate) fn would_eat(&self, s: &Settler, item: Item) -> bool {
         item.food().is_some_and(|food| match s.belief(food) {
+            _ if item.state() == State::Rotten && s.hunger <= STARVING => false,
             // Жевать это бесполезно, хоть умирай.
             Some(b) if !b.savour.edible && b.told_by.is_none() => false,
             _ => s.hunger > STARVING || self.esteem(s, food) > 0.0,
@@ -444,11 +464,12 @@ impl World {
     /// Сколько порций в запасе этот человек согласен есть.
     pub(crate) fn meals_for(&self, s: &Settler) -> f32 {
         let portion = |item: Item| match item {
-            Item::Fruit(f) => f.size.portion(),
+            Item::Fruit(f) => f.size.portion() * f.state.worth(),
             _ => 1.0,
         };
+        // Гнилое за еду не считают, хотя с голоду съедят и его.
         Item::foods()
-            .filter(|&i| self.stock(i) > 0 && self.would_eat(s, i))
+            .filter(|&i| self.stock(i) > 0 && i.state() != State::Rotten && self.would_eat(s, i))
             .map(|i| self.stock(i) as f32 * portion(i))
             .sum()
     }
@@ -466,7 +487,9 @@ impl World {
     /// Сколько порций выйдет из того, что сырым не съесть, когда есть в чём варить.
     pub(crate) fn potfuls(&self, s: &Settler) -> f32 {
         let raw = Item::foods().filter_map(|item| match item {
-            Item::Fruit(f) if self.too_tough(s, f.kind) && self.worth_carrying(s, f.kind) > 0.0 => {
+            Item::Fruit(f)
+                if f.state != State::Rotten && self.too_tough(s, f.kind) && self.worth_carrying(s, f.kind) > 0.0 =>
+            {
                 Some(self.stock(item) as f32 * f.size.portion())
             }
             _ => None,
@@ -482,20 +505,37 @@ impl World {
     /// Что этот человек бросил бы в котёл и сколько.
     pub(crate) fn pot_choice(&self, s: &Settler) -> Option<(Item, u32)> {
         let ready = Item::foods().filter_map(|item| match item {
-            Item::Fruit(f) if self.stock(item) >= f.size.per_pot() => {
+            Item::Fruit(f) if f.state != State::Rotten && self.stock(item) >= f.size.per_pot() => {
                 let hope = self.esteem(s, Food { kind: f.kind, stewed: true });
                 let wish = hope + self.for_others(s, f.kind);
-                (hope > 0.0).then_some((item, f.size.per_pot(), wish + 0.02 * self.stock(item) as f32))
+                (hope > 0.0).then_some((
+                    item,
+                    f.size.per_pot(),
+                    wish + Self::thrift(item) + 0.02 * self.stock(item) as f32,
+                ))
             }
             _ => None,
         });
         ready.max_by(|a, b| a.2.total_cmp(&b.2)).map(|(item, n, _)| (item, n))
     }
 
+    /// С голоду съедят и гнилое, но радости в этом мало.
+    fn swallow_rot(&mut self, i: usize, item: Item) {
+        let (sated, until) = (30.0 * State::Rotten.worth() * self.power(item), self.tick + FEELING_TICKS);
+        let s = &mut self.settlers[i];
+        s.hunger = (s.hunger - sated).max(0.0);
+        s.health = s.health.min((s.health - 12.0).max(20.0));
+        s.feel(("гнилая еда", -8.0), until);
+        s.speech = Some(("Лучше уж это, чем ничего…", self.tick + 40));
+    }
+
     /// Порция проглочена: закон действует, а съевший узнаёт его на себе.
     pub(crate) fn ingest(&mut self, i: usize, item: Item) {
         let Some(food) = item.food() else { return };
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
+        if item.state() == State::Rotten {
+            return self.swallow_rot(i, item);
+        }
         let savour = *self.savour(food);
         let tried = &mut self.laws[food.kind.index()].tried[food.stewed as usize];
         let unheard = !std::mem::replace(tried, true);
@@ -510,7 +550,11 @@ impl World {
         let dose = if sip { 0.3 } else { 1.0 } * power;
 
         let nudge = |need: &mut f32, by: f32| *need = (*need - by).clamp(0.0, 100.0);
-        nudge(&mut s.hunger, savour.satiety * dose);
+        nudge(&mut s.hunger, savour.satiety * dose * item.state().worth());
+        if item.state() == State::Dried {
+            // Вода ушла, и теперь её хочется.
+            nudge(&mut s.thirst, -18.0 * power);
+        }
         let force = savour.force * dose;
         match savour.gift {
             Gift::Vigor => nudge(&mut s.fatigue, 35.0 * force),

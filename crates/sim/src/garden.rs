@@ -3,6 +3,7 @@
 //! Где ели, там из огрызка иногда что-то вырастает само. Заметив росток, начинают сажать нарочно,
 //! а заметив, что на тёмной земле всё гуще, носят тёмную землю к дому.
 
+use crate::fruit::State;
 use crate::fruit::{Crop, Size};
 use crate::house::HOME_RADIUS;
 use crate::lore::{Thing, Tool, Truth};
@@ -95,6 +96,9 @@ impl World {
     pub(crate) fn seed_for(&self, s: &Settler) -> Option<Fruit> {
         let worth = |item: Item| {
             let Item::Fruit(f) = item else { return None };
+            if !matches!(f.state, State::Fresh | State::Wilted) {
+                return None;
+            }
             let nature = self.laws[f.kind.index()].nature;
             let crop = Crop { kind: f.kind, place: nature.place, left: [0; 3] };
             // Один большой плод с земли даёт один такой же: сажать его незачем.

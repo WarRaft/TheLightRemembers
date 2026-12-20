@@ -7,6 +7,7 @@
 use crate::act::ROPE_FIBER;
 use crate::clay::CLAY;
 use crate::craft::Craft;
+use crate::fruit::State;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
 use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World, noise};
@@ -32,6 +33,8 @@ impl Goal {
                 | Goal::Haft
                 | Goal::Press
                 | Goal::Lamp
+                | Goal::Dry
+                | Goal::TakeDown(_)
         )
     }
 }
@@ -95,13 +98,27 @@ impl World {
         let trying = self.others_after(i, |g| matches!(g, Goal::Burn(_))) > 0.0;
         let untried = |item: Item| Fuel::of(item).is_some_and(|f| !s.holds(Truth::Burns(f)));
         // Пальцы после такого плода блестят. А в огне?
-        let fat = |item: Item| matches!(item, Item::Fruit(f) if s.knows_fat(f.kind) && !s.holds(Truth::FatBurns));
-        let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
+        let fat = |item: Item| matches!(item, Item::Fruit(f) if f.state < State::Rotten && s.knows_fat(f.kind) && !s.holds(Truth::FatBurns));
+        // Суют в огонь всё подряд, но не последнее.
+        let spare = |item: Item| match item {
+            Item::Char | Item::Oil | Item::Cube(Matter::Brick) => self.stock(item) > 2,
+            _ => item.food().is_none() || item.state() == State::Rotten || self.meals() > self.settlers.len() as f32,
+        };
         // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
         let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
-        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Cane, Item::Pelt, CLAY, Item::Cube(Matter::Turf)]
-            .into_iter()
-            .chain(Item::foods());
+        let stuff = [
+            Item::Wood(Cut::Stick),
+            Item::Fiber,
+            Item::Cane,
+            Item::Pelt,
+            CLAY,
+            Item::Cube(Matter::Turf),
+            Item::Cube(Matter::Brick),
+            Item::Oil,
+            Item::Char,
+        ]
+        .into_iter()
+        .chain(Item::foods());
         let stuff = stuff.filter(|&k| self.stock(k) > 0 && (untried(k) || fat(k)) && (spare(k) || fading > 0.6));
         let stuff: Vec<Item> = stuff.collect();
         if !trying && s.carry.is_none() && !stuff.is_empty() {

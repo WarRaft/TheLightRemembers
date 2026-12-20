@@ -35,6 +35,7 @@ impl Action {
             Action::Unearth(_) | Action::Put(Item::Wood(Cut::Stick | Cut::Billet), _, Into::Mound(_)) => {
                 Craft::Charring
             }
+            Action::TakeDown(_) | Action::Put(Item::Fruit(_), _, Into::Rack) => Craft::Drying,
             _ => return None,
         })
     }

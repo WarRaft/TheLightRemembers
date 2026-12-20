@@ -5,6 +5,7 @@
 
 use macroquad::prelude::*;
 use tlr_sim::fruit::Place;
+use tlr_sim::fruit::State;
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::HEARTH;
@@ -111,7 +112,6 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
     if let Some(kiln) = world.kiln().filter(|k| k.pos == hex) {
         let state = match () {
             _ if !kiln.done => format!("Кирпичей {} из {KILN}", kiln.bricks.len()),
-            _ if world.white_hot() => "Раскалена добела горючей рудой".into(),
             _ if kiln.lit() && world.coaled() => "Гудит на древесном угле".into(),
             _ if kiln.lit() => "Топится".into(),
             _ => "Холодная: перед делом её топят".into(),
@@ -179,8 +179,10 @@ fn fire(world: &World) -> Lines {
         Blaze::High => ("Большой огонь", "Дров лишку: они сгорают вдвое быстрее"),
     };
     let mut lines: Lines = vec![name.into(), state.into()];
-    if world.coaled() && world.forge_place() == Hex::ORIGIN {
-        lines.push("В нём раскалённый древесный уголь".into());
+    match world.racks().iter().filter(|r| r.done >= 1.0).count() {
+        _ if world.racks().is_empty() => {}
+        0 => lines.push("На палках сохнут плоды".into()),
+        _ => lines.push("На палках плоды, их пора снимать".into()),
     }
     match world.hearth().len() {
         0 => {}
@@ -349,8 +351,8 @@ pub fn stocked(world: &World, item: Item) -> Lines {
         Item::Cube(Matter::Clay) => &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay],
         Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],
         Item::Cube(Matter::Brick) => &[Truth::BrickHolds],
-        Item::Oil => &[Truth::Press, Truth::Lamp],
-        Item::Char => &[Truth::Char, Truth::Blade],
+        Item::Oil => &[Truth::Press, Truth::Lamp, Truth::Burns(Fuel::Oil)],
+        Item::Char => &[Truth::Char, Truth::Burns(Fuel::Char), Truth::Blade],
         Item::Lamp => {
             lines.push("С ней ходят во тьму: светит тусклее факела, зато дольше".into());
             if !world.lamp_ready() {
@@ -376,13 +378,20 @@ pub fn stocked(world: &World, item: Item) -> Lines {
     lines
 }
 
-pub fn larder(world: &World, food: Food, n: u32) -> Lines {
+pub fn larder(world: &World, food: Food, state: State, n: u32) -> Lines {
     let name = if food.stewed {
         format!("Похлёбка: {} плод", food.kind.label())
     } else {
         capital(&food.kind.label()) + " плод"
     };
     let mut lines = vec![name, format!("В запасе: {n}")];
+    lines.extend(match state {
+        State::Fresh => None,
+        State::Wilted if knows(world, Truth::Rots) => Some("Вялый: не так сытен и скоро сгниёт".into()),
+        State::Wilted => Some("Вялый: уже не так сытен".into()),
+        State::Rotten => Some("Гнилой: такое едят только с голоду".into()),
+        State::Dried => Some("Сушёный: не гниёт, но менее сытен, и после него хочется пить".into()),
+    });
     lines.extend(taste(world, food));
     lines
 }

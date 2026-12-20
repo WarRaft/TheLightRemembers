@@ -34,10 +34,12 @@ pub enum Aspect {
     Char,
     Cover,
     Smoke,
+    Slice,
+    Store,
 }
 
 impl Aspect {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 17;
     pub const ALL: [Aspect; Self::COUNT] = [
         Aspect::Soak,
         Aspect::Knot,
@@ -54,6 +56,8 @@ impl Aspect {
         Aspect::Char,
         Aspect::Cover,
         Aspect::Smoke,
+        Aspect::Slice,
+        Aspect::Store,
     ];
 
     pub fn label(self) -> &'static str {
@@ -73,6 +77,8 @@ impl Aspect {
             Aspect::Char => "остриё",
             Aspect::Cover => "укрытие",
             Aspect::Smoke => "дым",
+            Aspect::Slice => "нарезка",
+            Aspect::Store => "хранение",
         }
     }
 
@@ -148,6 +154,16 @@ impl Aspect {
                 ("вскрывать под белым", "внутри сырые головни"),
                 ("разгребать горячим", "вспыхнуло и сгорело"),
             ],
+            Aspect::Slice => [
+                ("ломтями", "высохло насквозь"),
+                ("целиком", "снаружи корка, внутри гниль"),
+                ("в кашу", "стекло в золу"),
+            ],
+            Aspect::Store => [
+                ("подвешивать", "не гниёт"),
+                ("сваливать в кучу", "отсырело и сгнило"),
+                ("класть в траву", "заплесневело"),
+            ],
         }
     }
 
@@ -173,10 +189,11 @@ pub enum Craft {
     /// Острить клинья.
     Wedging,
     Charring,
+    Drying,
 }
 
 impl Craft {
-    pub const ALL: [Craft; 7] = [
+    pub const ALL: [Craft; 8] = [
         Craft::Binding,
         Craft::Pottery,
         Craft::Smithing,
@@ -184,6 +201,7 @@ impl Craft {
         Craft::Lampwork,
         Craft::Wedging,
         Craft::Charring,
+        Craft::Drying,
     ];
 
     pub fn label(self) -> &'static str {
@@ -195,6 +213,7 @@ impl Craft {
             Craft::Lampwork => "Делать лампы",
             Craft::Wedging => "Острить клинья",
             Craft::Charring => "Выжигать уголь",
+            Craft::Drying => "Сушить плоды",
         }
     }
 
@@ -207,6 +226,7 @@ impl Craft {
             Craft::Lampwork => &[Aspect::Wick, Aspect::Bowl],
             Craft::Wedging => &[Aspect::Taper, Aspect::Char],
             Craft::Charring => &[Aspect::Cover, Aspect::Smoke],
+            Craft::Drying => &[Aspect::Slice, Aspect::Store],
         }
     }
 }
@@ -283,20 +303,29 @@ impl World {
     /// Довести дело до конца получается, только если верна каждая тонкость.
     /// Чего человек не знает, то угадывает, а отвергнутое уже не повторяет.
     pub(crate) fn attempt(&mut self, i: usize, craft: Craft) -> bool {
+        let choices: Vec<u8> = craft.aspects().iter().map(|&a| self.hunch_at(i, a)).collect();
+        self.outcome(i, craft, &choices)
+    }
+
+    /// Как человек поступит: если знает, то верно, а иначе наугад, но не так, как уже не вышло.
+    pub(crate) fn hunch_at(&self, i: usize, aspect: Aspect) -> u8 {
+        let s = &self.settlers[i];
+        if s.knows_how(aspect) {
+            return 0;
+        }
+        let ruled_out = |c: u8| s.knacks.iter().any(|k| k.aspect == aspect && k.choice == c);
+        let open: Vec<u8> = (0..3).filter(|&c| !ruled_out(c)).collect();
+        let roll = noise::hash(self.seed ^ 283, s.id as i64, self.tick as i64, aspect as i64);
+        open.get((roll % open.len().max(1) as u64) as usize).copied().unwrap_or(0)
+    }
+
+    /// Что вышло, если делать так.
+    pub(crate) fn outcome(&mut self, i: usize, craft: Craft, choices: &[u8]) -> bool {
         let (now, pos, name) = (self.tick, self.settlers[i].pos, self.settlers[i].name);
         let near: Vec<usize> = (0..self.settlers.len())
             .filter(|&j| j != i && self.settlers[j].pos.distance(pos) <= SIGHT && !self.settlers[j].asleep())
             .collect();
-        for &aspect in craft.aspects() {
-            let s = &self.settlers[i];
-            let ruled_out = |c: u8| s.knacks.iter().any(|k| k.aspect == aspect && k.choice == c);
-            let choice = if s.knows_how(aspect) {
-                0
-            } else {
-                let open: Vec<u8> = (0..3).filter(|&c| !ruled_out(c)).collect();
-                let roll = noise::hash(self.seed ^ 283, s.id as i64, now as i64, aspect as i64);
-                open.get((roll % open.len().max(1) as u64) as usize).copied().unwrap_or(0)
-            };
+        for (&aspect, &choice) in craft.aspects().iter().zip(choices) {
             if choice == 0 {
                 continue;
             }
@@ -489,7 +518,7 @@ impl World {
         self.notice_brick(i);
         match self.ores.nature(ore) {
             Fate::Burns(_) => {
-                self.stoke(i);
+                self.stoke(i, self.forge_place());
                 self.settlers[i].speech = Some(("Камень горит!", self.tick + 40));
                 return false;
             }
@@ -500,7 +529,7 @@ impl World {
                 self.settlers[i].speech = Some(("Потекла, как вода!", self.tick + 40));
                 return false;
             }
-            Fate::Metal { heat, .. } if !self.coaled() || heat > self.coal_heat() => {
+            Fate::Metal { .. } if !self.coaled() || self.furnace().is_none() => {
                 self.assess(i, ore, false);
                 self.settlers[i].speech = Some(("Жару мало!", self.tick + 40));
                 return false;

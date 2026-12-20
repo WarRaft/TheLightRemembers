@@ -1,5 +1,6 @@
 //! Человек крупным планом: лицо, волосы, каждая вещь и поза по занятию.
 
+use crate::produce::Age;
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
 use tlr_sim::{Action, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
@@ -466,7 +467,14 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     match s.carry {
         Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, s, look),
-        Some((Item::Fruit(f), n)) => produce::armful(pen, f, n, look),
+        Some((Item::Fruit(f), n)) => {
+            // Сунутый в огонь плод меняется на глазах.
+            let trying = s.work > 0
+                && matches!(s.goal, tlr_sim::Goal::Burn(_))
+                && matches!(s.plan.front(), Some(Action::Put(..)));
+            let age = if trying { Age::in_fire(s.work as f32 / 30.0) } else { Age::of(f.state) };
+            produce::armful(pen, f, n, age, look)
+        }
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),

@@ -70,9 +70,8 @@ pub enum Fate {
     Burns(f32),
     /// Мягкая: плавится на простом костре, но инструмента из неё не выйдет.
     Soft,
-    /// Металл: во сколько раз он износостойче среднего и сколько жара просит.
-    /// Чем жарче нужен огонь, тем медленнее металл стирается, хотя бывают и исключения.
-    Metal { wear: f32, heat: f32 },
+    /// Металл: во сколько раз он износостойче среднего.
+    Metal { wear: f32 },
 }
 
 impl Fate {
@@ -127,9 +126,7 @@ impl Ores {
                 } else if lot < soft {
                     Fate::Soft
                 } else {
-                    let stray = noise::normal(seed, k, again, 8);
-                    let wear = (1.0 + 0.3 * bell).clamp(0.3, 1.8);
-                    Fate::Metal { wear, heat: (wear + 0.12 * stray).clamp(0.3, 1.9) }
+                    Fate::Metal { wear: (1.0 + 0.3 * bell).clamp(0.3, 1.8) }
                 }
             };
             (0..count as i64).map(nature).collect()
@@ -156,7 +153,7 @@ impl Ores {
     }
 
     pub(crate) fn nature(&self, ore: Ore) -> Fate {
-        self.kinds.iter().find(|k| k.0 == ore).map_or(Fate::Metal { wear: 1.0, heat: 1.0 }, |k| k.1)
+        self.kinds.iter().find(|k| k.0 == ore).map_or(Fate::Metal { wear: 1.0 }, |k| k.1)
     }
 
     #[cfg(test)]
@@ -213,10 +210,11 @@ impl World {
         self.tick < self.swelter_until && self.lamps[0].fuel > 0.0
     }
 
-    /// Хватит ли огня на эту руду, насколько человек знает. Дровам металл не поддаётся вовсе.
+    /// Хватит ли огня на эту руду, насколько человек знает. Костёр варит и сушит, а твёрдому металлу
+    /// нужна печь на древесном угле.
     pub(crate) fn hot_enough(&self, s: &Settler, ore: Ore) -> bool {
         s.assay(ore).is_none_or(|a| match a.nature {
-            Fate::Metal { heat, .. } => self.has_char() && heat <= self.coal_heat(),
+            Fate::Metal { .. } => self.furnace().is_some() && self.has_char(),
             _ => true,
         })
     }
@@ -268,19 +266,14 @@ impl World {
         }
     }
 
-    /// Бросить горючую руду в костёр.
-    pub(crate) fn stoke(&mut self, i: usize) -> bool {
+    /// Бросить горючую руду в костёр или, если на ней пробовали ковать, в печь.
+    pub(crate) fn stoke(&mut self, i: usize, place: Hex) -> bool {
         let Some(ore) = self.settlers[i].ore else { return false };
         let Fate::Burns(fire) = self.ores.nature(ore) else { return false };
-        let place = self.stoke_place(&self.settlers[i]);
         self.settlers[i].ore = None;
         self.stats.smouldered += 1;
-        // Чем жарче руда, тем дольше огонь раскалён, а свод держит жар ещё дольше.
         match self.kiln.as_mut().filter(|k| k.done && k.pos == place) {
-            Some(kiln) => {
-                kiln.feed(fire);
-                kiln.white_until = self.tick + (fire * 120.0) as u64;
-            }
+            Some(kiln) => kiln.feed(fire),
             None => {
                 self.lamps[0].feed(fire);
                 self.swelter_until = self.tick + (fire * 60.0) as u64;

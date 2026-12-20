@@ -5,6 +5,7 @@
 
 use crate::clay::CLAY;
 use crate::craft::Craft;
+use crate::fruit::State;
 use crate::fruit::{Food, Kind};
 use crate::lore::{Thing, Tool, Truth};
 use crate::{Fruit, Goal, Hex, Item, Settler, World, noise};
@@ -38,7 +39,13 @@ impl World {
             return None;
         }
         let fruits = Item::foods().filter_map(|item| match item {
-            Item::Fruit(f) if s.knows_fat(f.kind) && self.stock(item) >= f.size.per_pot() => Some(f),
+            Item::Fruit(f)
+                if matches!(f.state, State::Fresh | State::Wilted)
+                    && s.knows_fat(f.kind)
+                    && self.stock(item) >= f.size.per_pot() =>
+            {
+                Some(f)
+            }
             _ => None,
         });
         fruits.max_by_key(|&f| self.stock(Item::Fruit(f))).map(|f| (f, f.size.per_pot()))

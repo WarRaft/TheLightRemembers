@@ -1,5 +1,5 @@
-//! Печь. Костёр отдаёт жар всем сторонам сразу, а кирпичный свод его копит, поэтому печь берёт
-//! и те металлы, которым угля в костре мало. Света она почти не даёт: он заперт внутри вместе с жаром.
+//! Печь. Костёр отдаёт жар всем сторонам сразу, а кирпичный свод его копит, поэтому только печь,
+//! и только на древесном угле, берёт твёрдые металлы. На костре варят, сушат и обжигают. Света она почти не даёт: он заперт внутри вместе с жаром.
 //!
 //! Додумываются до неё у костра, обложенного кирпичом: кирпич раскаляется и не остывает.
 //! Сложить свод — ремесло со своими секретами, неудачный оседает.
@@ -19,11 +19,6 @@ const RUBBLE: usize = 3;
 const FIREBOX: f32 = 8.0;
 /// Меньше этого на одно дело не хватит.
 const ENOUGH: f32 = 3.0;
-const BURN: f32 = 1.0 / 110.0;
-/// Жар печи на угле и сколько к нему добавляют тёмный кирпич и горючая руда.
-const COAL_HEAT: f32 = 1.35;
-const DENSE_HEAT: f32 = 0.10;
-const ORE_HEAT: f32 = 0.40;
 
 #[derive(Clone, Debug)]
 pub struct Kiln {
@@ -33,8 +28,6 @@ pub struct Kiln {
     pub done: bool,
     /// Огонь в топке.
     pub fuel: f32,
-    /// До какого тика она раскалена добела горючей рудой.
-    pub(crate) white_until: u64,
 }
 
 impl Kiln {
@@ -51,9 +44,10 @@ impl Kiln {
         self.fuel = (self.fuel + fire).min(FIREBOX);
     }
 
-    pub(crate) fn heat(&self, now: u64) -> f32 {
+    /// Тёмный кирпич плотнее, и дров на тот же жар уходит меньше.
+    fn appetite(&self) -> f32 {
         let dense = self.bricks.iter().map(|b| b.grade as f32).sum::<f32>() / self.bricks.len().max(1) as f32;
-        COAL_HEAT + DENSE_HEAT * dense + if self.lit() && now < self.white_until { ORE_HEAT } else { 0.0 }
+        1.0 / (90.0 + 25.0 * dense)
     }
 }
 
@@ -71,16 +65,6 @@ impl World {
     /// Где куют и обжигают.
     pub fn forge_place(&self) -> Hex {
         self.furnace().map_or(Hex::ORIGIN, |k| k.pos)
-    }
-
-    /// Раскалено ли добела там, где куют.
-    pub fn white_hot(&self) -> bool {
-        self.furnace().map_or_else(|| self.sweltering(), |k| k.lit() && self.tick < k.white_until)
-    }
-
-    /// Куда этот человек понёс бы горючую руду: ради металла в печь, а иначе в костёр.
-    pub(crate) fn stoke_place(&self, s: &Settler) -> Hex {
-        if s.goal == Goal::Forge || self.lacks_heat(s) { self.forge_place() } else { Hex::ORIGIN }
     }
 
     /// Не пройти: здесь стол, печь или куча дров.
@@ -154,7 +138,7 @@ impl World {
         if let Some(tile) = self.tiles.get_mut(&hex) {
             (tile.growth, tile.crop, tile.logs) = (0, None, 0);
         }
-        let fresh = || Kiln { pos: hex, bricks: Vec::new(), done: false, fuel: 0.0, white_until: 0 };
+        let fresh = || Kiln { pos: hex, bricks: Vec::new(), done: false, fuel: 0.0 };
         let kiln = self.kiln.get_or_insert_with(fresh);
         kiln.bricks.extend(bricks);
         if kiln.bricks.len() < KILN {
@@ -175,6 +159,12 @@ impl World {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn give_kiln(&mut self, pos: Hex) {
+        let bricks = vec![Cube { matter: Matter::Brick, grade: 0 }; KILN];
+        self.kiln = Some(Kiln { pos, bricks, done: true, fuel: FIREBOX });
+    }
+
     /// Работая у обложенного костра, замечают, что кирпич раскаляется и держит жар.
     pub(crate) fn notice_brick(&mut self, i: usize) {
         if self.hearth.len() == HEARTH && !self.settlers[i].holds(Truth::BrickHolds) {
@@ -185,7 +175,7 @@ impl World {
 
     pub(crate) fn burn_kiln(&mut self) {
         if let Some(kiln) = &mut self.kiln {
-            kiln.fuel = (kiln.fuel - BURN).max(0.0);
+            kiln.fuel = (kiln.fuel - kiln.appetite()).max(0.0);
         }
     }
 }

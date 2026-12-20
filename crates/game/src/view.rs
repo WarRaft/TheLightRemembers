@@ -1,10 +1,11 @@
 //! Всё, что видно. Мир меняется рывками по тикам, а здесь он сглаживается.
 
+use crate::produce::Age;
 use std::collections::HashMap;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use tlr_sim::fruit::{Crop, Place as Grows};
+use tlr_sim::fruit::{Crop, Place as Grows, State};
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
@@ -505,15 +506,15 @@ impl View {
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
                     let level = lamp.fuel / lamp.capacity();
-                    let coaled = world.coaled() && world.forge_place() == Hex::ORIGIN;
-                    self.draw_fire(
-                        p,
-                        camera.zoom,
-                        (world.blaze(), level),
-                        (world.sweltering(), coaled),
-                        world.hearth(),
-                    );
+                    self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
+                    // Палки стоят вокруг огня и склоняются к нему.
+                    let pen = Pen { at: p, scale: camera.zoom, flip: 1.0, turn: 0.0 };
+                    for rack in world.racks() {
+                        let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];
+                        let y = if rack.slot < 2 { 0.02 } else { -0.50 };
+                        produce::rack(&pen, vec2(x, y), -x.signum(), rack, self.look(Hex::ORIGIN));
+                    }
                 }
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
                 Thing::Kiln(kiln) => self.draw_kiln(world, p, camera.zoom, kiln),
@@ -708,14 +709,7 @@ impl View {
         }
     }
 
-    fn draw_fire(
-        &self,
-        p: Vec2,
-        z: f32,
-        (blaze, level): (Blaze, f32),
-        (sweltering, coaled): (bool, bool),
-        hearth: &[Cube],
-    ) {
+    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
@@ -772,16 +766,6 @@ impl View {
                 _ => 0.72 + 0.20 * level.min(1.0),
             };
             self.flame(p, size, 0.0);
-            if coaled {
-                // Уголь горит без языков: под пламенем лежит жёлтый слепящий жар.
-                for k in 0..7 {
-                    let own = |salt: i64| noise::hash01(739, k, salt, 0);
-                    let at = vec2((own(0) - 0.5) * 0.66, (own(1) - 0.5) * 0.28 - 0.04);
-                    let beat = 0.5 + 0.5 * (self.time * (2.0 + own(2)) + 6.0 * own(3)).sin();
-                    pen.oval(at, vec2(0.12, 0.09), Color::new(0.12, 0.10, 0.11, 1.0));
-                    pen.oval(at + vec2(0.0, 0.02), vec2(0.075, 0.045), Color::new(1.0, 0.46 + 0.24 * beat, 0.16, 1.0));
-                }
-            }
             if blaze == Blaze::High {
                 // Перестарались: языки рвутся в стороны.
                 for side in [-1.0, 1.0] {
@@ -864,9 +848,8 @@ impl View {
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
         shadow(p, z * 0.75);
         let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
-        let glow = kiln.lit().then(|| match world.white_hot() {
-            true => Color::new(0.90 + 0.10 * beat, 0.95, 1.0, 1.0),
-            false if world.coaled() => Color::new(1.0, 0.76 + 0.12 * beat, 0.36, 1.0),
+        let glow = kiln.lit().then(|| match world.coaled() {
+            true => Color::new(1.0, 0.84 + 0.12 * beat, 0.50, 1.0),
             false => Color::new(1.0, 0.42 + 0.14 * beat, 0.10, 1.0),
         });
         produce::kiln(&pen, &kiln.bricks, kiln.done, glow, self.look(kiln.pos));
@@ -1112,9 +1095,9 @@ impl View {
         let pebble = paint(0.72, 0.72, 0.76);
         pen.oval(vec2(0.0, 0.57), vec2(0.13, 0.05), paint(0.40, 0.26, 0.16));
         // В миске то, что и вправду есть в запасе.
-        if let Some(food) = world.larder().find(|f| !f.stewed) {
+        if let Some((food, state, _)) = world.provisions().into_iter().find(|f| !f.0.stewed && f.1 != State::Rotten) {
             for k in 0..3 {
-                produce::fruit(&pen, vec2(-0.07 + 0.07 * k as f32, 0.61), 0.045, food.kind, look);
+                produce::aged(&pen, vec2(-0.07 + 0.07 * k as f32, 0.61), 0.045, food.kind, Age::of(state), look);
             }
         }
         for s in world.settlers().iter().filter(|s| s.pos.distance(table) == 1 && world.sitting(s)) {

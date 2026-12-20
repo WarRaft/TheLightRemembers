@@ -37,6 +37,10 @@ pub enum Into {
     Kiln(Hex),
     /// Дрова в кучу или земля поверх них.
     Mound(Hex),
+    /// На палку у костра.
+    Rack,
+    /// Гнилое в землю.
+    Soil(Hex),
 }
 
 /// Тот, к кому подходят: он сам ходит, поэтому это не точка.
@@ -71,6 +75,8 @@ pub enum Action {
     Whittle,
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
+    /// Снять с палки высохшее.
+    TakeDown(u8),
     /// Раскопать кучу, которая дотлела.
     Unearth(Hex),
     /// Ковать руду.
@@ -374,8 +380,11 @@ impl Action {
             Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
-                let place =
-                    if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) = into { hex } else { Hex::ORIGIN };
+                let place = if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) | Into::Soil(hex) = into {
+                    hex
+                } else {
+                    Hex::ORIGIN
+                };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(Tool::Wedge, thing, hex) => {
@@ -386,6 +395,7 @@ impl Action {
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
+            Action::TakeDown(_) => vec![Fact::HandsFree, BY_FIRE],
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -451,6 +461,7 @@ impl Action {
             | Action::Bind
             | Action::Whittle
             | Action::Unearth(_)
+            | Action::TakeDown(_)
             | Action::Mould
             | Action::Lay(..)
             | Action::Sow(..)
@@ -513,6 +524,7 @@ impl Action {
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
             Action::Unearth(_) => "раскапывать",
+            Action::TakeDown(_) => "снимать",
             Action::Inquire(_) => "спрашивать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
@@ -589,6 +601,8 @@ impl Action {
                     Into::Lamp(_) => "лампу",
                     Into::Kiln(_) => "печь",
                     Into::Mound(_) => "кучу",
+                    Into::Rack => "палку у костра",
+                    Into::Soil(_) => "землю",
                     Into::Hearth => "кладку у костра",
                 };
                 format!("{} в {place}", item.label())
@@ -603,6 +617,7 @@ impl Action {
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
             Action::Unearth(_) => "остывшую кучу".into(),
+            Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Inquire(_) => "кто умеет".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
@@ -805,6 +820,15 @@ impl World {
                 let (item, n) = self.mound_load(s)?;
                 vec![Fact::Done(Action::Put(item, n, Into::Mound(hex)))]
             }
+            Goal::Dry => {
+                let (item, n) = self.fruit_to_dry(s)?;
+                vec![Fact::Done(Action::Put(item, n, Into::Rack))]
+            }
+            Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
+            Goal::Dump(hex) => {
+                let (item, n) = self.rot_to_dump(s)?;
+                vec![Fact::Done(Action::Put(item, n, Into::Soil(hex)))]
+            }
             Goal::Press => {
                 let (fruit, n) = self.fat_fruit(s)?;
                 vec![Fact::Done(Action::Press(fruit, n))]
@@ -910,10 +934,10 @@ impl World {
                     return self.satisfy(fire, sketch);
                 }
                 self.satisfy(fire, sketch)?;
-                Fact::Coaled(self.forge_place())
+                Fact::Coaled(self.furnace()?.pos)
             }
             Fact::ByForge => Fact::Near(self.forge_place(), 1),
-            Fact::ByStoke => Fact::Near(self.stoke_place(sketch.who), 1),
+            Fact::ByStoke => Fact::Near(Hex::ORIGIN, 1),
             other => other,
         };
         let already = match fact {
@@ -1011,7 +1035,6 @@ impl World {
                 let (cut, n) = self.fuel_for(sketch.who, FIREBOX_LOAD)?;
                 Action::Put(Item::Wood(cut), n, Into::Kiln(hex))
             }
-            Fact::Coaled(Hex::ORIGIN) => Action::Put(Item::Char, 1, Into::Lamp(Hex::ORIGIN)),
             Fact::Coaled(hex) => Action::Put(Item::Char, 1, Into::Kiln(hex)),
             Fact::Fired | Fact::ByForge | Fact::ByStoke => return None,
             Fact::Sewn(wear) => Action::Sew(wear),
@@ -1066,7 +1089,7 @@ impl World {
                 let food = item.food()?;
                 let filling = s.belief(food).map_or(45.0, |b| b.savour.satiety);
                 let waste = (filling * self.power(item) - s.hunger).max(0.0) / 100.0;
-                Some((item, self.esteem(s, food) - waste - self.reluctance(s, item)))
+                Some((item, self.esteem(s, food) + Self::thrift(item) - waste - self.reluctance(s, item)))
             };
             let stocked = Item::foods().filter(|&i| self.stock(i) > 0 && self.would_eat(s, i));
             stocked.filter_map(liking).max_by(|a, b| a.1.total_cmp(&b.1)).map(|best| best.0)
