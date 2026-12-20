@@ -6,6 +6,7 @@ use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
 use crate::soil::{LAYER, Matter, Pile};
+use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit};
@@ -305,6 +306,8 @@ pub enum Goal {
     Comfort(u32),
     /// Отнести еду тому, кто совсем плох.
     Feed(u32),
+    /// Угостить просто так.
+    Treat(u32),
     Break(Outburst),
     /// Факела нет, вокруг тьма.
     Flee,
@@ -457,6 +460,7 @@ impl Goal {
             Goal::Mediate(..) => "помирить других",
             Goal::Comfort(_) => "побыть рядом",
             Goal::Feed(_) => "накормить",
+            Goal::Treat(_) => "угостить",
             Goal::Break(kind) => kind.label(),
             Goal::Flee => "бежать к свету",
         }
@@ -547,6 +551,14 @@ pub struct Settler {
     /// Срыв и тик, в который он кончится.
     pub outburst: Option<(Outburst, u64)>,
     pub grudges: Vec<Grudge>,
+    /// Что известно о чужих вкусах.
+    pub palates: Vec<Palate>,
+    /// Что сейчас написано на лице о еде.
+    pub relish: Option<Relish>,
+    /// Когда в последний раз ел.
+    pub(crate) ate_at: Option<u64>,
+    /// Когда в последний раз угощали.
+    pub(crate) treated_at: Option<u64>,
     /// Чего и ради кого обещано больше не делать.
     pub(crate) promises: Vec<(u32, Deed)>,
     pub(crate) comforted_at: Option<u64>,
@@ -625,6 +637,10 @@ impl Settler {
             strain: 10.0 + 10.0 * roll(4),
             outburst: None,
             grudges: Vec::new(),
+            palates: Vec::new(),
+            relish: None,
+            ate_at: None,
+            treated_at: None,
             promises: Vec::new(),
             comforted_at: None,
             visited_at: None,

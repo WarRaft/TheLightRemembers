@@ -69,7 +69,7 @@ impl Pursuit {
             | Goal::Haft
             | Goal::Refit(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
-            Goal::Talk(..) | Goal::Gathering => Pursuit::Company,
+            Goal::Talk(..) | Goal::Gathering | Goal::Treat(_) => Pursuit::Company,
             Goal::Pastime(_) => Pursuit::Leisure,
             Goal::Explore(..) => Pursuit::Roaming,
             _ => return None,

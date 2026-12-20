@@ -107,7 +107,7 @@ impl World {
         let learnt = Truth::VITAL.into_iter().filter(|t| !Truth::INBORN.contains(t) && s.holds(*t));
         let ways = Aspect::ALL.into_iter().filter(|&a| s.knows_how(a)).map(Note::Way);
         learnt.map(Note::Truth).chain(ways).find(fresh).or_else(|| {
-            let strong = s.lore.iter().filter(|b| b.savour.force.abs() > NOTEWORTHY);
+            let strong = s.lore.iter().filter(|b| b.savour.force.abs() > NOTEWORTHY || !b.savour.edible);
             let strong = strong.filter(|b| fresh(&Note::Food(b.food, b.savour)));
             let best = strong.max_by(|a, b| a.savour.force.abs().total_cmp(&b.savour.force.abs()))?;
             Some(Note::Food(best.food, best.savour))

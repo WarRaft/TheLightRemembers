@@ -322,6 +322,18 @@ impl Hud {
                 let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
                 self.bubble(line, head, (paper, ink), &mut placed);
             }
+            if let Some(relish) = s.relish {
+                // Еда и сердечко или крест: понятно и без слов.
+                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
+                let mut r = Rect::new(head.x - 25.0, head.y - 38.0, 50.0, 28.0);
+                while placed.iter().any(|p| p.overlaps(&r)) {
+                    r.y -= 32.0;
+                }
+                placed.push(r);
+                rounded(r, 12.0, paper);
+                food_icon(Food { kind: relish.kind, stewed: false }, vec2(r.x + 15.0, r.y + 14.0), 12.0);
+                verdict_mark(vec2(r.x + 35.0, r.y + 14.0), relish.likes);
+            }
         }
         // Голос из тьмы сам тёмный.
         let (paper, ink) = (Color::new(0.16, 0.13, 0.24, 1.0), Color::new(0.80, 0.76, 0.95, 1.0));
@@ -448,9 +460,16 @@ impl Hud {
                     + Craft::ALL.iter().map(|c| 33.0 + 36.0 * c.aspects().len() as f32).sum::<f32>()
             }
             Tab::Food => {
-                let (guesses, known) = (guesses(world, s).len(), s.lore.len().min(LORE_LINES));
+                let (guesses, known) = (guesses(world, s).len(), lore_lines(world, s));
                 let empty = if guesses + known == 0 { 33.0 } else { 0.0 };
-                142.0 + part(guesses, 37.0) + part(known, 37.0) + empty
+                let palates = palates(world, s).len();
+                142.0
+                    + 22.0 * own_tastes(s).len() as f32
+                    + 11.0
+                    + part(palates, 18.0)
+                    + part(guesses, 37.0)
+                    + part(known, 37.0)
+                    + empty
             }
         };
         self.card(Rect::new(left, top, PANEL, height), FLAME.with_alpha(0.35));
@@ -493,7 +512,7 @@ impl Hud {
             Tab::Soul => self.tab_soul(world, s, x, y, width),
             Tab::World => self.tab_world(world, s, x, y),
             Tab::Crafts => self.tab_crafts(world, s, x, y, width),
-            Tab::Food => self.tab_food(world, s, x, y),
+            Tab::Food => self.tab_food(world, s, x, y, width),
             Tab::Things => self.tab_things(world, s, x, y, width),
         }
     }
@@ -739,7 +758,23 @@ impl Hud {
     }
 
     /// Что он пробовал, что слышал и о чём догадывается.
-    fn tab_food(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
+    fn tab_food(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
+        let fit = |line: &str, size: f32| size * (width / self.width(line, size)).min(1.0);
+        for (line, color) in own_tastes(s) {
+            self.text(&line, x, y, fit(&line, 15.0), color);
+            y += 22.0;
+        }
+        y += 11.0;
+        let palates = palates(world, s);
+        if !palates.is_empty() {
+            self.text("Знает о чужих вкусах", x, y, 14.0, DIM);
+            y += 22.0;
+            for line in palates {
+                self.text(&line, x, y, fit(&line, 13.0), PALE);
+                y += 18.0;
+            }
+            y += 11.0;
+        }
         let guesses = guesses(world, s);
         if s.lore.is_empty() && guesses.is_empty() {
             self.text("Ещё ничего не попробовано", x, y, 15.0, DIM);
@@ -768,11 +803,15 @@ impl Hud {
             // Сперва то, что сейчас лежит в запасе, потом свежее.
             let mut known: Vec<&Belief> = s.lore.iter().rev().collect();
             known.sort_by_key(|b| !world.larder().any(|f| f == b.food));
-            for b in known.into_iter().take(LORE_LINES) {
+            for b in known.into_iter().take(lore_lines(world, s)) {
                 food_icon(b.food, vec2(x + 10.0, y + 3.0), 11.0);
                 let facts = b.savour.label();
                 let (first, rest) = facts.split_once(", ").unwrap_or((&facts, ""));
-                let color = if b.savour.force < -0.12 { BAD } else { PALE };
+                let color = match b.savour.edible {
+                    false => FAIR,
+                    _ if b.savour.force < -0.12 => BAD,
+                    _ => PALE,
+                };
                 self.text(&format!("{} = {first}", b.food.kind.label()), x + 28.0, y, 14.0, color);
                 let rest = if rest.is_empty() { String::new() } else { format!("{rest}; ") };
                 let rest = if b.food.stewed { format!("варёный, {rest}") } else { rest };
@@ -857,6 +896,60 @@ fn portrait(s: &Settler, center: Vec2, size: f32) {
     draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
     let pen = Pen { at: center + vec2(-1.0, size * 0.03), scale: size * 1.25, flip: 1.0, turn: 0.0 };
     figure::draw_head(pen, s, BRIGHT, get_time() as f32 + s.id as f32 * 1.7);
+}
+
+/// Сердечко или крест.
+fn verdict_mark(at: Vec2, likes: bool) {
+    if likes {
+        for x in [-3.2, 3.2] {
+            draw_circle(at.x + x, at.y - 2.0, 3.9, BAD);
+        }
+        draw_triangle(at + vec2(-6.8, -0.2), at + vec2(6.8, -0.2), at + vec2(0.0, 7.5), BAD);
+    } else {
+        let ink = Color::new(0.16, 0.12, 0.12, 1.0);
+        for x in [-5.0, 5.0] {
+            draw_line(at.x - x, at.y - 5.0, at.x + x, at.y + 5.0, 2.6, ink);
+        }
+    }
+}
+
+/// Сколько знаний о еде поместится на экране под вкусами и догадками.
+fn lore_lines(world: &World, s: &Settler) -> usize {
+    let above = 240.0
+        + 22.0 * own_tastes(s).len() as f32
+        + 18.0 * palates(world, s).len() as f32
+        + 37.0 * guesses(world, s).len() as f32;
+    let room = ((screen_height() - 2.0 * MARGIN - above) / 37.0).max(1.0) as usize;
+    s.lore.len().min(LORE_LINES).min(room)
+}
+
+/// Что человек любит и чего не любит сам.
+fn own_tastes(s: &Settler) -> Vec<(String, Color)> {
+    let list = |wanted| {
+        let some: Vec<_> = s.tastes().into_iter().filter(|t| t.1 == wanted).map(|t| t.0.label()).collect();
+        some.join(", ")
+    };
+    let lines = [("Любит", list(true), GOOD), ("Не любит", list(false), BAD)];
+    let lines: Vec<_> = lines.into_iter().filter(|l| !l.1.is_empty()).collect();
+    if lines.is_empty() {
+        return vec![("Ест всё, без разбора".into(), PALE)];
+    }
+    lines.into_iter().map(|(verb, what, color)| (format!("{verb}: {what}"), color)).collect()
+}
+
+/// Что он узнал о вкусах живых, по строке на человека.
+fn palates(world: &World, s: &Settler) -> Vec<String> {
+    let about = |o: &Settler| {
+        let list = |likes| {
+            let some = s.palates.iter().filter(|p| p.of == o.id && p.likes == likes);
+            some.map(|p| p.feature.label()).collect::<Vec<_>>().join(", ")
+        };
+        let parts = [("любит ", list(true)), ("не любит ", list(false))];
+        let parts: Vec<_> =
+            parts.into_iter().filter(|p| !p.1.is_empty()).map(|(verb, what)| format!("{verb}{what}")).collect();
+        (!parts.is_empty()).then(|| format!("{}: {}", o.name, parts.join("; ")))
+    };
+    world.settlers().iter().filter_map(about).collect()
 }
 
 fn food_icon(food: Food, at: Vec2, size: f32) {

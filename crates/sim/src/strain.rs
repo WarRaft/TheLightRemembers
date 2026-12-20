@@ -138,7 +138,11 @@ impl World {
                 options.push((Goal::Comfort(o.id), 0.5 + warmth + if o.outburst.is_some() { 0.2 } else { 0.0 }));
             }
             let weak = o.hunger > 70.0 && (o.health < 70.0 || o.outburst.is_some() || o.strain > TROUBLED);
-            if weak && s.hunger < 60.0 && self.food_for(s).is_some() && !taken(Goal::Feed(o.id)) && o.goal != Goal::Eat
+            if weak
+                && s.hunger < 60.0
+                && self.treat_for(s, o, false).is_some()
+                && !taken(Goal::Feed(o.id))
+                && o.goal != Goal::Eat
             {
                 // В беде кормят и тех, кого не любят.
                 options.push((Goal::Feed(o.id), 0.7 + kind));

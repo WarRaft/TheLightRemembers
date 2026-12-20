@@ -56,6 +56,14 @@ pub enum Deed {
     Table,
     Vigil,
     Name,
+    /// Угостить тем, что человек любит.
+    Treat,
+    /// Отказаться от угощения.
+    Spurn,
+    /// Доесть чужое любимое, зная об этом.
+    Snatch,
+    /// Сварить то, чего другой не любит, хотя было из чего выбрать.
+    OwnTaste,
 }
 
 /// Как судят поступок. Новый поступок — вариант в `Deed` и запись здесь.
@@ -120,6 +128,22 @@ impl Deed {
             Deed::Comfort => j("плечо рядом", "", &[(Quiet, 4.0), (Joy, 4.0)], (1.2, 1.0, 0.2)),
             Deed::Table => j("стол для всех", "", &[(Duty, 4.0), (Joy, 3.0)], (0.6, 0.3, 1.2)),
             Deed::Vigil => j("честный дозор", "", &[(Duty, 4.0), (Safety, 4.0)], (0.2, 1.2, 0.8)),
+            Deed::Treat => j("угощение по вкусу", "", &[(Joy, 4.0), (Fairness, 4.0)], (1.4, 0.8, 0.4)),
+            Deed::Spurn => {
+                j("воротит нос от угощения", "Я же от души!", &[(Fairness, -3.0), (Duty, -3.0)], (1.0, 0.1, 0.3))
+            }
+            Deed::Snatch => j(
+                "съедает чужое любимое",
+                "Ты же знаешь, как я это люблю!",
+                &[(Fairness, -6.0), (Joy, -3.0)],
+                (1.1, 0.6, 0.4),
+            ),
+            Deed::OwnTaste => j(
+                "варит только на свой вкус",
+                "Я же говорю: не ем я такое!",
+                &[(Fairness, -5.0), (Joy, -4.0)],
+                (1.0, 0.3, 0.8),
+            ),
             Deed::Name => j("имя на столбике", "", &[(Duty, 4.0), (Fairness, 4.0)], (0.6, 0.6, 1.0)),
         }
     }
@@ -162,7 +186,7 @@ const PRAISE: f32 = 3.0;
 const FORGOTTEN: f32 = 2.0;
 const COOL_TICKS: u64 = 2_400;
 const FEELING_TICKS: u64 = 1_500;
-const IN_SIGHT: u32 = 8;
+pub(crate) const IN_SIGHT: u32 = 8;
 
 impl Settler {
     /// Насколько это для человека важно, 0..2.
@@ -245,7 +269,8 @@ impl World {
         let (actor, pos) = (self.settlers[i].id, self.settlers[i].pos);
         // Сказанное одному остальных не касается.
         let private = touched.is_some()
-            && matches!(deed, Deed::Tease | Deed::Brushoff | Deed::Shout | Deed::Seat | Deed::Comfort);
+            && matches!(deed, Deed::Tease | Deed::Brushoff | Deed::Shout | Deed::Seat | Deed::Comfort)
+            || matches!(deed, Deed::Treat | Deed::Spurn | Deed::Snatch | Deed::OwnTaste) && touched.is_some();
         for w in 0..self.settlers.len() {
             let s = &self.settlers[w];
             let own = touched == Some(s.id);

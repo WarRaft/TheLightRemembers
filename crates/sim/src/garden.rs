@@ -101,7 +101,7 @@ impl World {
             let gain = crop.perennial() || nature.size != Size::Big;
             let esteem = self.worth_carrying(s, f.kind);
             let smaller = 0.05 * (2 - f.size as i32) as f32;
-            (gain && esteem > 0.3).then_some((f, esteem + smaller))
+            (gain && esteem > 0.3).then_some((f, esteem + smaller + self.for_others(s, f.kind)))
         };
         if let Some((item, _)) = s.carry {
             return worth(item).map(|w| w.0);

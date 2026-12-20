@@ -37,6 +37,8 @@ pub(crate) const ROPE_FIBER: u32 = 3;
 /// Нет палки — факелом служит головня, и костру это дороже.
 const EMBER_FUEL: f32 = 1.0;
 const EAT_TICKS: u32 = 12;
+const MEAL_TICKS: u32 = 45;
+const OFFER_TICKS: u32 = 24;
 const SEW_TICKS: u32 = 90;
 const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
@@ -51,7 +53,7 @@ const APOLOGY_TICKS: u32 = 50;
 const PERSUADE_TICKS: u32 = 60;
 const COMFORT_TICKS: u32 = 70;
 /// Как надолго зовут к столу и как часто.
-const TABLE_TICKS: u64 = 420;
+pub(crate) const TABLE_TICKS: u64 = 420;
 const TABLE_PAUSE: u64 = 1_500;
 const KNOCK_TICKS: u32 = 16;
 const ROUSE_TICKS: u32 = 8;
@@ -101,12 +103,13 @@ impl World {
         let mut work = s.work;
         let progress = self.perform(i, action, &mut work);
         let seated = self.sitting(&self.settlers[i]);
+        let shared = self.mealtime() && self.is_safe(self.settlers[i].pos);
         let s = &mut self.settlers[i];
         s.work = work;
         match progress {
             Going => {
                 // Осталось лишь дожевать — незачем стоять, займёмся чем-то ещё.
-                if s.plan.len() == 1 && s.side.is_none() && action.portable() && !seated {
+                if s.plan.len() == 1 && s.side.is_none() && action.portable() && !seated && !shared {
                     s.side = Some(Side { goal: s.goal, action, work });
                     self.rethink(i);
                 }
@@ -187,6 +190,10 @@ impl World {
                     *self.stock_mut(item) -= n;
                 }
                 self.settlers[i].carry = Some((item, n));
+                if self.settlers[i].goal == Goal::Eat {
+                    self.invite(i);
+                    self.snatch(i, item);
+                }
                 if item.food().is_some() && matches!(self.settlers[i].goal, Goal::Eat | Goal::Feed(_)) {
                     self.last_portion(i);
                 }
@@ -362,7 +369,10 @@ impl World {
                     s.carry = (have > 1).then_some((item, have - 1));
                     self.mind_the_seat(i);
                 }
-                if !labour(work, EAT_TICKS) {
+                // За общей едой не торопятся.
+                let s = &self.settlers[i];
+                let slow = self.sitting(s) || (self.mealtime() && s.pos.distance(Hex::ORIGIN) <= 2);
+                if !labour(work, if slow { MEAL_TICKS } else { EAT_TICKS }) {
                     return Going;
                 }
                 let seat = self.furniture_at(self.settlers[i].pos).is_some_and(|f| f.piece == Piece::Bench && f.fine);
@@ -374,7 +384,7 @@ impl World {
                     s.feel(("горячая еда", 7.0), self.tick + FEELING_TICKS);
                 }
                 self.ingest(i, item);
-                self.relish(i);
+                self.dine(i, item);
                 if let Item::Fruit(f) = item {
                     self.drop_core(i, f.kind);
                 }
@@ -405,6 +415,7 @@ impl World {
                 self.pot = None;
                 *self.stock_mut(Item::Stew(kind)) += STEW_PER_POT;
                 self.stats.stews += 1;
+                self.served(i, kind);
                 self.wear_crock();
                 if !self.is_high() && self.tick > self.table_until + TABLE_PAUSE {
                     self.table_until = self.tick + TABLE_TICKS;
@@ -707,10 +718,15 @@ impl World {
                     return Failed;
                 }
                 if *work == 0 {
-                    self.settlers[i].speech = Some(("Поешь", self.tick + 20));
+                    let line = item.food().map_or("Поешь", |f| self.offer_line(i, id, f.kind));
+                    self.settlers[i].speech = Some((line, self.tick + OFFER_TICKS as u64));
+                    self.settlers[j].listening = Some((self.settlers[i].id, self.tick + OFFER_TICKS as u64 + 2));
                 }
-                if !labour(work, EAT_TICKS) {
+                if !labour(work, OFFER_TICKS) {
                     return Going;
+                }
+                if !self.offered(i, j, item) {
+                    return Done;
                 }
                 self.settlers[i].carry = (n > 1).then_some((item, n - 1));
                 let until = self.tick + FEELING_TICKS;
@@ -885,23 +901,6 @@ impl World {
             let s = &mut self.settlers[i];
             s.speech = Some(("Это моё место!", now + 25));
             s.feel(("занятое место", -4.0), now + FEELING_TICKS);
-        }
-    }
-
-    /// За столом еда вкуснее, а в компании тем более.
-    fn relish(&mut self, i: usize) {
-        if !self.sitting(&self.settlers[i]) {
-            return;
-        }
-        let me = self.settlers[i].id;
-        let company = self.settlers.iter().any(|o| o.id != me && self.sitting(o));
-        let until = self.tick + FEELING_TICKS;
-        let s = &mut self.settlers[i];
-        if company {
-            s.loneliness = (s.loneliness - 15.0).max(0.0);
-            s.feel(("застолье", 8.0), until);
-        } else {
-            s.feel(("еда за столом", 4.0), until);
         }
     }
 

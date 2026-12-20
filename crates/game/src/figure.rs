@@ -208,6 +208,9 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     pen.oval(vec2(0.0, 0.0), vec2(0.205, 0.225), skin);
     pen.dot(vec2(-0.195, -0.02), 0.045, darker(skin, 0.9));
 
+    // Еда не по вкусу кривит лицо, любимая его освещает.
+    let sour = s.relish.map(|r| !r.likes);
+
     // Глаза смотрят туда же, куда и лицо.
     let blink = (t * 0.9).fract() > 0.96;
     let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
@@ -222,7 +225,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             pen.dot(eye + vec2(0.008, -0.002), 0.022, look.paint(face.eyes));
             pen.dot(eye + vec2(0.011, -0.002), 0.011, ink);
         }
-        let frown = if mood < 40.0 { 0.022 } else { -0.006 };
+        let frown = if sour == Some(true) || (sour.is_none() && mood < 40.0) { 0.026 } else { -0.006 };
         let inner = if x < 0.05 { 1.0 } else { -1.0 };
         pen.limb(eye + vec2(-0.035 * inner, 0.068), eye + vec2(0.035 * inner, 0.068 - frown), 0.018, darker(hair, 0.8));
     }
@@ -235,11 +238,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let mouth = vec2(0.06, -0.115);
     if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
         pen.oval(mouth, vec2(0.045, 0.055), ink);
-    } else if talking || chewing {
+    } else if (talking || chewing) && sour != Some(true) {
         let open = (t * 11.0).sin().abs() * 0.03;
         pen.oval(mouth, vec2(0.042, 0.010 + open), ink);
     } else {
-        let smile = (mood - 50.0) / 50.0 * 0.035;
+        let smile = if sour == Some(true) { -0.05 } else { (mood - 50.0) / 50.0 * 0.035 };
         let ends = [vec2(-0.05, smile * 0.7), vec2(0.0, -smile * 0.5), vec2(0.05, smile * 0.7)];
         pen.limb(mouth + ends[0], mouth + ends[1], 0.018, ink);
         pen.limb(mouth + ends[1], mouth + ends[2], 0.018, ink);
@@ -383,6 +386,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let shake = (t * 13.0).sin() * 0.07;
             (vec2(-0.38, 1.12 + shake), vec2(0.38, 1.12 - shake))
         }
+        // Еду протягивают на вытянутых руках.
+        Some(Action::Give(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
         Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),
         Some(Action::Apologize(_)) if working => (vec2(0.06, 0.66), vec2(0.12, 0.64)),
         Some(action @ (Action::Talk(..) | Action::Pastime(_) | Action::Confront(_) | Action::Persuade(..)))

@@ -450,7 +450,9 @@ impl Settler {
         // Из одинаково похожих вспоминается та, от которой было хуже.
         let faith = |b: &Belief| likeness(food, b.food) * if b.sure { 1.0 } else { HEARSAY };
         let key = |b: &Belief| (faith(b), -b.savour.force);
-        let alike = *self.lore.iter().max_by(|a, b| {
+        // То, что сырым не съесть, о варёном ничего не говорит, и наоборот.
+        let telling = self.lore.iter().filter(|b| b.savour.edible || !food.stewed);
+        let alike = *telling.max_by(|a, b| {
             let (a, b) = (key(a), key(b));
             a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
         })?;
@@ -484,9 +486,9 @@ impl World {
                 (b.savour, if b.sure { trust } else { trust * HEARSAY })
             }
             (None, Some(g)) => (g.alike.savour, g.faith),
-            (None, None) => return unknown,
+            (None, None) => return unknown + s.fancy(food.kind),
         };
-        faith * worth(s, &savour) + (1.0 - faith) * unknown
+        faith * worth(s, &savour) + (1.0 - faith) * unknown + s.fancy(food.kind)
     }
 
     /// О какой еде первый мог бы рассказать второму. Начинают с самого важного,
@@ -577,6 +579,9 @@ impl World {
 
 /// Чего стоит такая еда этому человеку сейчас.
 fn worth(s: &Settler, savour: &Savour) -> f32 {
+    if !savour.edible {
+        return -0.6;
+    }
     let weight = match savour.gift {
         Gift::Vigor => (s.fatigue - 30.0) / 70.0,
         Gift::Warmth => 0.1 + s.chill / 100.0,

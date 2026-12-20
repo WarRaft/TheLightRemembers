@@ -454,7 +454,11 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 fruit(pen, at + vec2(left, 0.0), 0.055, food.kind, look);
             }
             let c = at + vec2(right, 0.0);
-            if savour.force < 0.0 {
+            if !savour.edible {
+                // Сырым не съесть: плоду место в горшке.
+                let clay = Cube { matter: Matter::Clay, grade: 1 };
+                crock(pen, c - vec2(0.0, 0.07), 0.07, soil::color(clay), look);
+            } else if savour.force < 0.0 {
                 let red = paint(0.72, 0.12, 0.10);
                 pen.limb(c + vec2(-0.05, -0.05), c + vec2(0.05, 0.05), 0.026, red);
                 pen.limb(c + vec2(-0.05, 0.05), c + vec2(0.05, -0.05), 0.026, red);

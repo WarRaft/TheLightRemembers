@@ -465,7 +465,7 @@ impl Action {
             Action::Apologize(_) => "просить",
             Action::Persuade(..) => "уговаривать",
             Action::Comfort(_) => "обнять",
-            Action::Give(_) => "отдать",
+            Action::Give(_) => "предложить",
             Action::Break(Outburst::Cry) => "плакать",
             Action::Break(Outburst::Rage) => "кричать",
             Action::Break(_) => "молчать",
@@ -543,7 +543,7 @@ impl Action {
             Action::Confront(id) => format!("обиду: {}", name(id)),
             Action::Apologize(_) => "прощения".into(),
             Action::Persuade(id, _) | Action::Comfort(id) => name(id),
-            Action::Give(_) => "еду".into(),
+            Action::Give(id) => format!("еду: {}", name(id)),
             Action::Break(Outburst::Cry) => "навзрыд".into(),
             Action::Break(Outburst::Rage) => "на всех".into(),
             Action::Break(_) => "в одиночку".into(),
@@ -704,8 +704,8 @@ impl World {
             Goal::Amend(id) => vec![Fact::Done(Action::Apologize(id))],
             Goal::Mediate(id, other) => vec![Fact::Done(Action::Persuade(id, other))],
             Goal::Comfort(id) => vec![Fact::Done(Action::Comfort(id))],
-            Goal::Feed(id) => {
-                vec![Fact::Holding(self.food_for(s)?, 1), Fact::Done(Action::Give(id))]
+            Goal::Feed(id) | Goal::Treat(id) => {
+                vec![Fact::Holding(self.treat_of(s, id, goal)?, 1), Fact::Done(Action::Give(id))]
             }
             Goal::Break(kind) => {
                 let alone = (kind == Outburst::Leave).then(|| self.lonely_spot(s)).flatten();
@@ -866,7 +866,7 @@ impl World {
                 let food = item.food()?;
                 let filling = s.belief(food).map_or(45.0, |b| b.savour.satiety);
                 let waste = (filling * self.power(item) - s.hunger).max(0.0) / 100.0;
-                Some((item, self.esteem(s, food) - waste))
+                Some((item, self.esteem(s, food) - waste - self.reluctance(s, item)))
             };
             let stocked = Item::foods().filter(|&i| self.stock(i) > 0 && self.would_eat(s, i));
             stocked.filter_map(liking).max_by(|a, b| a.1.total_cmp(&b.1)).map(|best| best.0)

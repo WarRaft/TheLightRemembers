@@ -26,6 +26,8 @@ const EXPLORE_DISTANCE: f32 = 38.0;
 /// Слабее этого желание не стоит того, чтобы отвлекаться на ходу.
 const WORTH_ASIDE: f32 = 0.12;
 const HEARING: u32 = 25;
+/// Насколько тянет поесть, когда едят все.
+const TOGETHER: f32 = 0.35;
 const CALL_TICKS: u64 = 80;
 
 impl World {
@@ -164,9 +166,13 @@ impl World {
         let hunger = s.hunger / 100.0;
         let fatigue = s.fatigue / 100.0;
         let chill = s.chill / 100.0;
-        if hunger > 0.35 && s.side.is_none() && self.food_for(s).is_some() {
+        let peckish = if self.mealtime() && safe { 0.28 } else { 0.35 };
+        if hunger > peckish && s.side.is_none() && self.food_for(s).is_some() {
             let appetite = if s.is(Trait::Hungry) { 2.1 } else { 1.6 };
-            options.push((Goal::Eat, hunger.powf(1.5) * appetite));
+            // Едят охотнее вместе: пока никто не звал, терпимый голод подождёт остальных.
+            let patience = if self.mealtime() { 1.0 } else { self.solitude(s) };
+            let shared = if self.mealtime() { TOGETHER } else { 0.0 };
+            options.push((Goal::Eat, hunger.powf(1.5) * appetite * patience + shared));
         }
 
         // Хватит ли факела на дорогу домой, с запасом на обходы.
@@ -271,6 +277,7 @@ impl World {
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
+            self.weigh_treat(i, &mut options);
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> = (0..PASTIMES.len())
                 .filter(|&p| seat || PASTIMES[p].place != Place::Seat)
@@ -559,7 +566,8 @@ impl World {
         let meals = self.meals_for(s);
         let others =
             self.others_after(i, |g| matches!(g, Goal::Gather(Item::Fruit(_), _) | Goal::Explore(Quest::Food, _)));
-        let mut need = (1.0 - meals / want).max(0.0) / (1.0 + 0.4 * others);
+        let stored = meals + self.potfuls(s);
+        let mut need = (1.0 - stored / want).max(0.0) / (1.0 + 0.4 * others);
         if meals == 0.0 {
             need = need.max(s.hunger / 100.0 * 1.5);
         }
@@ -707,7 +715,9 @@ impl World {
             let want = self.settlers.len() as f32 * 1.5;
             let stews = Item::foods().filter(|i| matches!(i, Item::Stew(_)) && self.would_eat(s, *i));
             let lack = 1.0 - stews.map(|i| self.stock(i)).sum::<u32>() as f32 / want;
-            options.push((Goal::Cook, 0.5 * lack.max(0.0)));
+            // Когда сырым есть нечего, котёл важнее прочих дел.
+            let pinch = if self.meals_for(s) == 0.0 { s.hunger / 100.0 } else { 0.0 };
+            options.push((Goal::Cook, 0.5 * lack.max(0.0) + pinch));
         }
     }
 

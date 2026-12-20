@@ -132,6 +132,14 @@ pub struct Stats {
     pub outbursts: u32,
     pub comforted: u32,
     pub shared: u32,
+    /// Узнанные чужие вкусы, отказы от угощения и обиды из-за еды.
+    pub palates: u32,
+    /// Сколько раз поели и сколько из них в компании.
+    pub eaten: u32,
+    pub dined: u32,
+    pub refused: u32,
+    pub snatched: u32,
+    pub slighted: u32,
     /// Открытые вкусы и ноши, которые вынесли вдвоём.
     pub tasted: u32,
     /// Знания, переданные в разговоре, и догадки, которые не сбылись.
@@ -310,8 +318,7 @@ impl World {
             world.woodpile[Cut::Stick as usize][Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
         }
         // С собой принесли то, чего вокруг больше всего. Что это, никто не помнит.
-        let abundance = |k: &Kind| fruit::abundance(seed, *k);
-        let staple = Kind::all().max_by(|a, b| abundance(a).total_cmp(&abundance(b))).expect("виды есть всегда");
+        let staple = fruit::staple(seed, |_| true).expect("виды есть всегда");
         let nature = world.laws[staple.index()].nature;
         let mut rolls = (0..).map(|k| noise::hash01(seed ^ 229, k, 0, 0));
         let count = [22.0, 11.0, 5.0][nature.size as usize] * (0.8 + 0.4 * rolls.next().unwrap_or(0.5));
@@ -628,6 +635,7 @@ impl World {
         s.garments.retain(|g| g.state > 0.0);
         s.moodlets.retain(|m| m.until > now);
         s.speech = s.speech.filter(|&(_, until)| until > now);
+        s.relish = s.relish.filter(|r| r.until > now);
         s.listening = s.listening.filter(|&(_, until)| until > now && safe);
 
         if dawning {
@@ -1173,7 +1181,7 @@ mod tests {
 
     fn rule(world: &mut World, place: Place) -> Item {
         world.laws[RED_ROUND.index()].nature = Nature { size: Size::Plain, place, deviance: 0.0, step: 1.0 };
-        let savour = Savour { satiety: 60.0, taste: 0.8, gift: Gift::Health, force: 0.5 };
+        let savour = Savour { edible: true, satiety: 60.0, taste: 0.8, gift: Gift::Health, force: 0.5 };
         for s in &mut world.settlers {
             let food = Food { kind: RED_ROUND, stewed: false };
             s.lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
@@ -1669,7 +1677,7 @@ mod tests {
         *world.stock_mut(fruit) = 3;
         let truth = *world.savour(food);
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
-        let wrong = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        let wrong = Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
         let round = Food { kind: RED_ROUND, stewed: false };
         world.settlers[0].lore = vec![Belief { food: round, savour: wrong, told_by: None, sure: true, carved: false }];
         let pass = |w: &mut World, from: usize, to: usize| {
@@ -1734,7 +1742,7 @@ mod tests {
         let food = Food { kind: RED_ROUND, stewed: false };
         let truth = *world.savour(food);
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
-        let savour = Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        let savour = Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
         for s in &mut world.settlers {
             s.truths.clear();
             s.knacks.clear();
@@ -2150,7 +2158,7 @@ mod tests {
     #[test]
     fn likeness_makes_a_hypothesis_and_it_may_be_wrong() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
-        let savour = |force| Savour { satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
+        let savour = |force| Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force };
         let food = |hue, shape| Food { kind: Kind { hue, shape }, stewed: false };
         let red_sharp = food(Hue::Red, Shape::Sharp);
         let blank = world.esteem(&world.settlers[0], red_sharp);
@@ -2401,5 +2409,158 @@ mod tests {
         );
         let home = world.settlers.iter().filter(|s| world.lacks_at_home(s.id) != Some(Piece::Bed)).count();
         (world.settlers.len(), world.stats, report, home >= 4)
+    }
+
+    const BLUE_LONG: Kind = Kind { hue: Hue::Blue, shape: Shape::Long };
+
+    /// Лицо, которому такие плоды по вкусу именно настолько.
+    fn palate(fits: impl Fn(&Settler) -> bool) -> u64 {
+        let mut s = Settler::new(1, 0, Hex::ORIGIN);
+        (0..100_000)
+            .find(|&face| {
+                s.face = face;
+                fits(&s)
+            })
+            .expect("такой человек найдётся")
+    }
+
+    /// Двое за сытым запасом: первый любит красное круглое, второй его терпеть не может.
+    fn hosts() -> World {
+        let mut world = pair_of([Trait::Kind, Trait::Cheerful], [Trait::Kind, Trait::Cheerful]);
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        let savour = Savour { edible: true, satiety: 60.0, taste: 0.0, gift: Gift::Health, force: 0.0 };
+        for s in &mut world.settlers {
+            for kind in [RED_ROUND, BLUE_LONG] {
+                for stewed in [false, true] {
+                    s.lore.push(Belief {
+                        food: Food { kind, stewed },
+                        savour,
+                        told_by: None,
+                        sure: true,
+                        carved: false,
+                    });
+                }
+            }
+        }
+        world.settlers[0].face = palate(|s| s.savours(RED_ROUND) > 0.6 && s.savours(BLUE_LONG).abs() < 0.1);
+        world.settlers[1].face =
+            palate(|s| s.savours(RED_ROUND) < -0.6 && s.savours(BLUE_LONG) > 0.6 && s.cares(Value::Fairness) > 1.2);
+        world.settlers[1].hunger = 50.0;
+        world
+    }
+
+    fn plain(kind: Kind) -> Item {
+        Item::Fruit(Fruit { kind, size: Size::Plain })
+    }
+
+    #[test]
+    fn tastes_are_learned_by_offering_food() {
+        let mut world = hosts();
+        assert!(world.settlers.iter().all(|s| s.palates.is_empty()), "поначалу о чужих вкусах не знает никто");
+        for kind in [RED_ROUND, BLUE_LONG] {
+            *world.stock_mut(plain(kind)) = 6;
+        }
+        let treat = |w: &World| w.treat_for(&w.settlers[0], &w.settlers[1], true);
+        assert_eq!(treat(&world), Some(plain(RED_ROUND)), "не зная чужого вкуса, судят по себе");
+        assert!(!world.offered(0, 1, plain(RED_ROUND)), "нелюбимое не берут");
+        let known = world.settlers[0].palates.clone();
+        assert!(known.len() == 1 && !known[0].likes && known[0].of == world.settlers[1].id);
+        assert!(world.settlers[1].palates.is_empty(), "узнаёт только тот, кто предлагал");
+        assert_eq!(treat(&world), Some(plain(BLUE_LONG)), "второй раз так не ошибутся");
+        assert!(world.offered(0, 1, plain(BLUE_LONG)));
+        assert!(world.regard(world.settlers[1].id, world.settlers[0].id).liking > 0.0);
+        // Голодному не до капризов.
+        world.settlers[1].hunger = 80.0;
+        assert!(world.offered(0, 1, plain(RED_ROUND)));
+    }
+
+    #[test]
+    fn a_treat_happens_by_itself() {
+        let mut world = hosts();
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        *world.stock_mut(plain(RED_ROUND)) = 20;
+        *world.stock_mut(plain(BLUE_LONG)) = 20;
+        until(&mut world, 12_000, "кто-то угостил", |w| w.stats.palates > 0);
+    }
+
+    #[test]
+    fn taste_offends_only_those_who_were_known() {
+        let mut world = hosts();
+        *world.stock_mut(plain(BLUE_LONG)) = 6;
+        let sore = |w: &World, deed| w.settlers[1].grudges.iter().any(|g| g.deed == deed);
+        world.served(0, RED_ROUND);
+        assert!(!sore(&world, Deed::OwnTaste), "повар не знал");
+        world.offered(0, 1, plain(RED_ROUND));
+        world.served(0, RED_ROUND);
+        assert!(sore(&world, Deed::OwnTaste));
+        // Чужое любимое: сначала по незнанию, потом нет.
+        *world.stock_mut(plain(BLUE_LONG)) = 0;
+        world.snatch(0, plain(BLUE_LONG));
+        assert!(!sore(&world, Deed::Snatch));
+        world.offered(0, 1, plain(BLUE_LONG));
+        world.snatch(0, plain(BLUE_LONG));
+        assert!(sore(&world, Deed::Snatch));
+    }
+
+    #[test]
+    fn promised_cook_minds_the_others() {
+        let mut world = hosts();
+        for kind in [RED_ROUND, BLUE_LONG] {
+            *world.stock_mut(plain(kind)) = 6;
+        }
+        let pot = |w: &World| w.pot_choice(&w.settlers[0]).and_then(|p| p.0.food()).map(|f| f.kind);
+        assert_eq!(pot(&world), Some(RED_ROUND));
+        world.offered(0, 1, plain(RED_ROUND));
+        let id = world.settlers[1].id;
+        world.settlers[0].promises.push((id, Deed::OwnTaste));
+        world.offered(0, 1, plain(BLUE_LONG));
+        assert_eq!(pot(&world), Some(BLUE_LONG));
+    }
+
+    #[test]
+    fn some_fruit_is_only_for_the_pot() {
+        for seed in 0..40 {
+            let world = World::new(seed);
+            let tough = Kind::all().filter(|&kind| !world.savour(Food { kind, stewed: false }).edible).count();
+            assert!(tough < 15, "{tough}");
+            let light = |k: &Kind| world.laws[k.index()].nature.size != Size::Big;
+            for kind in [fruit::staple(world.seed, |_| true), fruit::staple(world.seed, light)].into_iter().flatten() {
+                assert!(world.savour(Food { kind, stewed: false }).edible, "до горшка ещё нужно дожить");
+            }
+            let fed = Item::foods().filter(|&i| world.stock(i) > 0).all(|i| world.savour(i.food().unwrap()).edible);
+            assert!(fed, "с собой несли то, что можно съесть сразу");
+        }
+        let mut world = wise(1);
+        let seed = (0..).find(|&s| !World::new(s).savour(Food { kind: RED_ROUND, stewed: false }).edible).unwrap();
+        world.laws = World::new(seed).laws;
+        *world.stock_mut(plain(RED_ROUND)) = 8;
+        world.settlers[0].hunger = 95.0;
+        world.ingest(0, plain(RED_ROUND));
+        let s = &world.settlers[0];
+        assert_eq!(s.hunger, 95.0, "не насытило");
+        assert!(!world.would_eat(s, plain(RED_ROUND)), "второй раз жевать не станет даже голодный");
+        assert!(world.worth_carrying(s, RED_ROUND) > 0.0 && world.potfuls(s) > 0.0, "но в горшок годится");
+        world.ware = Ware::default();
+        assert!(world.worth_carrying(&world.settlers[0], RED_ROUND) <= 0.0, "без горшка незачем и нести");
+    }
+
+    #[test]
+    fn tastes_show_at_the_common_meal() {
+        let mut world = hosts();
+        *world.stock_mut(plain(BLUE_LONG)) = 10;
+        world.settlers[0].hunger = 40.0;
+        world.invite(0);
+        assert!(world.mealtime(), "голодного соседа зовут с собой");
+        world.settlers[0].ate_at = Some(world.tick);
+        world.dine(1, plain(BLUE_LONG));
+        assert!(world.settlers[0].palates.iter().any(|p| p.likes), "сосед по еде видит, что понравилось");
+        assert!(world.settlers[1].moodlets.iter().any(|m| m.label == "поели вместе"));
+        // Кто не ел рядом, тот ничего и не узнал.
+        let mut world = hosts();
+        world.dine(1, plain(BLUE_LONG));
+        assert!(world.settlers[0].palates.is_empty());
     }
 }

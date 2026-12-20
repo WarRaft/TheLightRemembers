@@ -9,6 +9,7 @@ use crate::settler::Trait;
 use crate::world::GROWTH_MAX;
 use crate::{Item, Settler, Terrain, World, noise};
 
+const INEDIBLE: &str = "сырым не съесть";
 const FEELING_TICKS: u64 = 1_500;
 /// С такого голода едят и то, от чего было плохо.
 const STARVING: f32 = 85.0;
@@ -69,8 +70,8 @@ impl Kind {
     }
 }
 
-const HUES: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Blue, Hue::Violet, Hue::White];
-const SHAPES: [Shape; 3] = [Shape::Round, Shape::Long, Shape::Sharp];
+pub(crate) const HUES: [Hue; 6] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Blue, Hue::Violet, Hue::White];
+pub(crate) const SHAPES: [Shape; 3] = [Shape::Round, Shape::Long, Shape::Sharp];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
@@ -170,6 +171,8 @@ pub enum Gift {
 /// То, что узнаёшь, только попробовав.
 #[derive(Clone, Copy, Debug)]
 pub struct Savour {
+    /// Бывает, что в таком виде плод не разжевать. Варёное съедобно всегда.
+    pub edible: bool,
     /// Насколько утоляет голод плод обычного размера.
     pub satiety: f32,
     /// От -1, горечи, до 1, сладости.
@@ -181,6 +184,9 @@ pub struct Savour {
 
 impl Savour {
     pub fn label(&self) -> String {
+        if !self.edible {
+            return INEDIBLE.into();
+        }
         let taste = match self.taste {
             t if t > 0.35 => Some("сладкий"),
             t if t < -0.35 => Some("горький"),
@@ -201,6 +207,9 @@ impl Savour {
 
     /// Заметное действие, если оно есть.
     pub fn effect(&self) -> Option<&'static str> {
+        if !self.edible {
+            return Some(INEDIBLE);
+        }
         Some(match (self.gift, self.force) {
             (_, f) if f.abs() < 0.12 => return None,
             (Gift::Vigor, f) if f > 0.0 => "бодрит",
@@ -243,10 +252,13 @@ pub(crate) struct Law {
 
 impl Law {
     pub(crate) fn all(seed: u64) -> [Law; Kind::COUNT] {
+        // До первого горшка живут тем, чего больше всего и что уносят в одной руке: иначе никто бы не дожил.
+        let handy = |k: &Kind| size_of(seed, k.index()) != Size::Big;
+        let staples = [staple(seed, |_| true), staple(seed, handy)];
         std::array::from_fn(|i| {
             let roll = |salt: u64, k| noise::hash01(seed ^ salt, i as i64, k, 0);
             let nature = Nature {
-                size: Size::ALL[(roll(211, 0) * 3.0) as usize],
+                size: size_of(seed, i),
                 place: [Place::Bush, Place::Tree, Place::Ground, Place::Under][(roll(211, 1) * 4.0) as usize],
                 deviance: 0.02 + 0.10 * roll(211, 2),
                 step: 1.5 + roll(211, 3),
@@ -255,6 +267,7 @@ impl Law {
                 let swing = 2.0 * roll(salt, 3) - 1.0;
                 let gifts = [Gift::Vigor, Gift::Warmth, Gift::Health, Gift::Calm, Gift::Juice];
                 Savour {
+                    edible: true,
                     satiety: low + (high - low) * roll(salt, 0),
                     taste: 2.0 * roll(salt, 1) - 1.0,
                     gift: gifts[(roll(salt, 2) * 5.0) as usize],
@@ -262,7 +275,13 @@ impl Law {
                     force: swing * swing.abs(),
                 }
             };
-            Law { nature, raw: savour(227, 20.0, 70.0), stewed: savour(223, 45.0, 85.0), tried: [false; 2] }
+            // В одном мире сырым не съесть каждый седьмой вид, в другом почти каждый второй.
+            let tough = 0.15 + 0.25 * noise::hash01(seed ^ 331, 0, 0, 0);
+            let raw = match staples.iter().all(|s| s.is_none_or(|s| s.index() != i)) && roll(337, 0) < tough {
+                true => Savour { edible: false, satiety: 0.0, taste: 0.0, gift: Gift::Vigor, force: 0.0 },
+                false => savour(227, 20.0, 70.0),
+            };
+            Law { nature, raw, stewed: savour(223, 45.0, 85.0), tried: [false; 2] }
         })
     }
 }
@@ -325,6 +344,16 @@ pub(crate) fn abundance(seed: u64, kind: Kind) -> f32 {
     noise::hash01(seed ^ 199, kind.index() as i64, 0, 0).powi(4)
 }
 
+fn size_of(seed: u64, kind: usize) -> Size {
+    Size::ALL[(noise::hash01(seed ^ 211, kind as i64, 0, 0) * 3.0) as usize]
+}
+
+/// Чего вокруг больше всего среди таких.
+pub(crate) fn staple(seed: u64, fits: impl Fn(&Kind) -> bool) -> Option<Kind> {
+    let often = |k: &Kind| abundance(seed, *k);
+    Kind::all().filter(fits).max_by(|a, b| often(a).total_cmp(&often(b)))
+}
+
 /// Что выросло там, где тьма расщедрилась.
 pub(crate) fn pick_kind(seed: u64, roll: f32) -> Kind {
     let total: f32 = Kind::all().map(|k| abundance(seed, k)).sum();
@@ -356,12 +385,20 @@ impl World {
     }
 
     pub(crate) fn would_eat(&self, s: &Settler, item: Item) -> bool {
-        item.food().is_some_and(|food| s.hunger > STARVING || self.esteem(s, food) > 0.0)
+        item.food().is_some_and(|food| match s.belief(food) {
+            // Жевать это бесполезно, хоть умирай.
+            Some(b) if !b.savour.edible && b.told_by.is_none() => false,
+            _ => s.hunger > STARVING || self.esteem(s, food) > 0.0,
+        })
     }
 
     /// Стоит ли нести домой: если сырым противно, может, хоть сварить.
     pub(crate) fn worth_carrying(&self, s: &Settler, kind: Kind) -> f32 {
         let stewed = |stewed| self.esteem(s, Food { kind, stewed });
+        // Варить не в чем, а сырым не съесть: такое и нести незачем.
+        if self.crock().is_none() && self.too_tough(s, kind) {
+            return 0.0;
+        }
         stewed(false).max(stewed(true))
     }
 
@@ -393,6 +430,22 @@ impl World {
             .sum()
     }
 
+    /// Знает ли человек, что сырым это не съесть.
+    fn too_tough(&self, s: &Settler, kind: Kind) -> bool {
+        s.belief(Food { kind, stewed: false }).is_some_and(|b| !b.savour.edible)
+    }
+
+    /// Сколько порций выйдет из того, что сырым не съесть, когда есть в чём варить.
+    pub(crate) fn potfuls(&self, s: &Settler) -> f32 {
+        let raw = Item::foods().filter_map(|item| match item {
+            Item::Fruit(f) if self.too_tough(s, f.kind) && self.worth_carrying(s, f.kind) > 0.0 => {
+                Some(self.stock(item) as f32 * f.size.portion())
+            }
+            _ => None,
+        });
+        raw.sum()
+    }
+
     /// Сколько порций в запасе годится хоть кому-то.
     pub(crate) fn meals(&self) -> f32 {
         self.settlers.iter().map(|s| self.meals_for(s)).fold(0.0, f32::max)
@@ -403,7 +456,8 @@ impl World {
         let ready = Item::foods().filter_map(|item| match item {
             Item::Fruit(f) if self.stock(item) >= f.size.per_pot() => {
                 let hope = self.esteem(s, Food { kind: f.kind, stewed: true });
-                (hope > 0.0).then_some((item, f.size.per_pot(), hope + 0.02 * self.stock(item) as f32))
+                let wish = hope + self.for_others(s, f.kind);
+                (hope > 0.0).then_some((item, f.size.per_pot(), wish + 0.02 * self.stock(item) as f32))
             }
             _ => None,
         });
@@ -445,6 +499,7 @@ impl World {
             Gift::Juice if force > 0.1 => Some(("свежесть", 5.0)),
             _ => None,
         };
+        let pang = if savour.edible { pang } else { Some(("зубы обломать можно", -4.0)) };
         let flavour = match savour.taste {
             t if t > 0.35 => Some(("сладкая еда", 7.0)),
             t if t < -0.35 => Some(("горечь во рту", -4.0)),
@@ -463,6 +518,7 @@ impl World {
         let line = match (savour.effect().unwrap_or(""), savour.taste) {
             _ if wrong && told.is_some() => "А говорили совсем другое!",
             _ if wrong => "Вот тебе и похож!",
+            (INEDIBLE, _) => "Тьфу, не разжевать!",
             ("крутит живот", _) => "Ох… живот…",
             ("бодрит", _) => "Сна ни в одном глазу!",
             ("клонит в сон", _) => "Что-то глаза слипаются…",
