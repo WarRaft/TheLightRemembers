@@ -101,6 +101,11 @@ impl World {
         }
     }
 
+    /// Пережил ли горшок из тёмной глины срок, за который светлый раскололся бы.
+    pub(crate) fn outlasted(&self) -> bool {
+        self.ware.crock.is_some_and(|(uses, grade)| grade == 2 && uses > self.earth.strength(0))
+    }
+
     #[cfg(test)]
     pub(crate) fn give_crock(&mut self) {
         self.ware.crock = Some((0, 1));

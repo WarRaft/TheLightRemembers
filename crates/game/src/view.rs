@@ -446,6 +446,13 @@ impl View {
         // Воспоминание неподвижно: ветер есть только на свету.
         let sway = (self.time * 1.3 + roll(3) * 6.0).sin() * 0.05 * z * look.warmth;
         match tile.terrain {
+            _ if tile.young => {
+                let growth = tile.growth as f32 / world::GROWTH_MAX as f32;
+                let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+                if let Some(crop) = tile.crop {
+                    produce::sprout(&pen, Vec2::ZERO, growth, sway / z, (crop.place, crop.kind.hue), look);
+                }
+            }
             Terrain::Tree => {
                 let size = z * (1.35 + 0.5 * roll(4));
                 // Дерево, заслонившее человека, просвечивает.
@@ -942,6 +949,7 @@ impl View {
             | Action::Drink(h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
+            | Action::Sow(_, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {

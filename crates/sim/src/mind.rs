@@ -268,6 +268,7 @@ impl World {
             self.weigh_crafts(i, &mut options);
             self.weigh_clay(i, &mut options);
             self.weigh_soil(i, &mut options);
+            self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
@@ -364,7 +365,12 @@ impl World {
             push(Item::Fiber, around[Thing::Grass as usize], false);
         }
         if s.holds(Truth::Yields(Tool::Hand, Thing::Clay)) {
-            push(CLAY, around[Thing::Clay as usize], false);
+            // Кто знает, какая глина крепче, берёт потемнее, если это не слишком далеко.
+            let near = around[Thing::Clay as usize];
+            let picky = s.holds(Truth::DenseClay) && need(CLAY) > 0.0;
+            let best = if picky { self.darker_soil(i, Thing::Clay, None) } else { None };
+            let best = best.filter(|b| near.is_none_or(|n| b.0 <= n.0 + 8));
+            push(CLAY, best.or(near), false);
         }
         if s.holds(Truth::Yields(Tool::Hand, Thing::Turf)) {
             push(Item::Cube(Matter::Turf), around[Thing::Turf as usize], false);
@@ -915,7 +921,7 @@ impl World {
         })
     }
 
-    fn claimed(&self, i: usize, hex: Hex) -> bool {
+    pub(crate) fn claimed(&self, i: usize, hex: Hex) -> bool {
         self.settlers.iter().enumerate().any(|(j, o)| j != i && o.goal.target() == Some(hex))
     }
 

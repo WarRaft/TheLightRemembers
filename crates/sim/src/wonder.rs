@@ -199,6 +199,9 @@ impl World {
 
     /// Дело сделано, а по пути вышло ещё что-то.
     pub(crate) fn surprise(&mut self, i: usize, action: Action) {
+        if let Some((truth, line)) = self.telling_sort(i, action) {
+            self.chance(i, truth, line, 0.05, 0.25);
+        }
         let s = &self.settlers[i];
         let (truth, line) = match action {
             Action::Extract(Tool::Hand, Thing::Tree, _) if s.has_stick => {
@@ -236,6 +239,8 @@ impl World {
         let key = match truth {
             Truth::Yields(tool, thing) => tool as i64 * 16 + thing as i64,
             Truth::Burns(fuel) => 200 + fuel as i64,
+            Truth::RichSoil => 301,
+            Truth::DenseClay => 302,
             _ => 300,
         };
         let odds = min + (max - min) * noise::hash01(self.seed ^ 277, key, 0, 0);

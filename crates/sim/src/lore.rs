@@ -264,13 +264,19 @@ pub enum Truth {
     DryHardens,
     /// Что выходит, если бросить в огонь.
     Burns(Fuel),
+    /// Из плода в земле вырастает такой же.
+    Sprouts,
+    /// На тёмной земле растёт быстрее.
+    RichSoil,
+    /// Тёмная глина крепче.
+    DenseClay,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 24] = [
+    pub const VITAL: [Truth; 27] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -290,7 +296,10 @@ impl Truth {
         Truth::WetCracks,
         Truth::DryHardens,
         Truth::Yields(Tool::Hand, Thing::Turf),
+        Truth::Sprouts,
+        Truth::RichSoil,
         Truth::Burns(Fuel::Clay),
+        Truth::DenseClay,
         Truth::Yields(Tool::Stone, Thing::Vein),
         Truth::Blade,
         Truth::Adze,
@@ -310,7 +319,13 @@ impl Truth {
     pub fn of_craft(self) -> bool {
         matches!(
             self,
-            Truth::Axe | Truth::Blade | Truth::Adze | Truth::WetCracks | Truth::DryHardens | Truth::Burns(Fuel::Clay)
+            Truth::Axe
+                | Truth::Blade
+                | Truth::Adze
+                | Truth::WetCracks
+                | Truth::DryHardens
+                | Truth::DenseClay
+                | Truth::Burns(Fuel::Clay)
         )
     }
 
@@ -327,6 +342,9 @@ impl Truth {
             Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
             Truth::Yields(Tool::Hand, Thing::Clay) => ("глина", "мнётся в руках"),
             Truth::Yields(Tool::Hand, Thing::Turf) => ("земля", "копается руками"),
+            Truth::Sprouts => ("плод в земле", "росток"),
+            Truth::RichSoil => ("тёмная земля", "растёт быстрее"),
+            Truth::DenseClay => ("тёмная глина", "крепче"),
             Truth::WetCracks => ("сырая глина в огне", "трескается"),
             Truth::DryHardens => ("сухая глина в огне", "горшок"),
             Truth::Yields(Tool::Hand, Thing::Grass) => ("трава", "даёт волокно"),

@@ -44,6 +44,10 @@ pub struct Tile {
     /// Мех, оставшийся от рассеянных теней.
     pub pelts: u32,
     pub crop: Option<Crop>,
+    /// Росток: ещё ни разу не плодоносил.
+    pub young: bool,
+    /// Выросло из брошенного или посаженного.
+    pub(crate) sown: bool,
     /// Порода дерева, которое здесь растёт или могло бы вырасти.
     pub breed: Breed,
     /// Сколько палок ещё можно наломать; кончатся — останется голый ствол.
@@ -148,6 +152,9 @@ pub struct Stats {
     /// Уложенные слои почвы и обожжённые кирпичи.
     pub paved: u32,
     pub bricks: u32,
+    /// Посажено руками и собрано урожаев с посаженного.
+    pub sown: u32,
+    pub reaped: u32,
     /// Неудачи в ремёслах и утраченные секреты.
     pub flops: u32,
     pub forgotten: u32,
@@ -247,6 +254,8 @@ impl World {
                 dark_since: None,
                 pelts: 0,
                 crop: None,
+                young: false,
+                sown: false,
                 breed: Breed::all()[0],
                 sticks: 0,
                 logs: 0,
@@ -495,6 +504,8 @@ impl World {
                     dark_since: None,
                     pelts,
                     crop,
+                    young: false,
+                    sown: false,
                     breed,
                     sticks,
                     logs,
@@ -538,10 +549,7 @@ impl World {
             let vigour = self.earth.vigour(tile);
             let thrives = |pause: u64| ((roll % (1_000 * pause)) as f32) < 1_000.0 * vigour;
             match tile.terrain {
-                Terrain::Grass if tile.growth < GROWTH_MAX => {
-                    tile.growth += thrives(20) as u8;
-                }
-                Terrain::Bush | Terrain::Tree if tile.growth < GROWTH_MAX && tile.crop.is_some() => {
+                Terrain::Grass | Terrain::Bush | Terrain::Tree if tile.growth < GROWTH_MAX && tile.crop.is_some() => {
                     tile.growth += thrives(60) as u8;
                     // Дозрело: новый урожай, и размеры бросаются заново.
                     if tile.growth == GROWTH_MAX
@@ -549,7 +557,11 @@ impl World {
                         && crop.count() == 0
                     {
                         crop.fill(self.laws[crop.kind.index()].nature, roll);
+                        tile.young = false;
                     }
+                }
+                Terrain::Grass if tile.growth < GROWTH_MAX => {
+                    tile.growth += thrives(20) as u8;
                 }
                 // Лес под светом почти не возвращается: за ним ходят во тьму.
                 Terrain::Grass if roll.is_multiple_of(500_000) && tile.crop.is_none() && tile.logs == 0 => {
@@ -1145,6 +1157,113 @@ mod tests {
         run(&mut world, 1_000);
         let [poor, rich, bare] = hexes.map(|h| world.tiles[&h].growth);
         assert!(rich > poor && poor > 0 && bare == 0, "{poor} {rich} {bare}");
+    }
+
+    /// Тихий день у негаснущего костра; весь двор из такой земли, и ничего на нём не растёт.
+    fn calm_yard(soil: Cube) -> World {
+        let mut world = wise(1);
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        let yard: Vec<Hex> = world.safe.iter().copied().filter(|h| *h != Hex::ORIGIN).collect();
+        for hex in yard {
+            plot(&mut world, hex, &[soil]);
+        }
+        world
+    }
+
+    fn rule(world: &mut World, place: Place) -> Item {
+        world.laws[RED_ROUND.index()].nature = Nature { size: Size::Plain, place, deviance: 0.0, step: 1.0 };
+        let savour = Savour { satiety: 60.0, taste: 0.8, gift: Gift::Health, force: 0.5 };
+        for s in &mut world.settlers {
+            let food = Food { kind: RED_ROUND, stewed: false };
+            s.lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
+        }
+        Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain })
+    }
+
+    #[test]
+    fn a_dropped_core_teaches_to_plant() {
+        let mut world = calm_yard(turf(1));
+        rule(&mut world, Place::Bush);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        s.truths.retain(|t| t.0 != Truth::Sprouts);
+        s.pos = Hex::new(3, 0);
+        let young = |w: &World| w.tiles.iter().find(|(_, t)| t.young).map(|(h, _)| *h);
+        let mut eaten = 0;
+        while young(&world).is_none() {
+            world.tick += 1;
+            world.drop_core(0, RED_ROUND);
+            eaten += 1;
+        }
+        assert!((2..400).contains(&eaten), "{eaten}");
+        let hex = young(&world).unwrap();
+        // Пока не проросло, смотреть не на что.
+        let look = |w: &mut World| {
+            for _ in 0..200 {
+                w.tick += 1;
+                w.notice_sprout(0);
+            }
+            w.settlers[0].holds(Truth::Sprouts)
+        };
+        assert!(!look(&mut world));
+        world.tiles.get_mut(&hex).unwrap().growth = 20;
+        assert!(look(&mut world));
+    }
+
+    #[test]
+    fn what_is_sown_ripens() {
+        for place in [Place::Bush, Place::Tree, Place::Ground, Place::Under] {
+            let mut world = calm_yard(turf(2));
+            let item = rule(&mut world, place);
+            *world.stock_mut(item) = 1;
+            let hex = Hex::new(3, 0);
+            let steps = chain(&world, Goal::Sow(hex));
+            assert!(steps.last().unwrap().starts_with("сажать"), "{steps:?}");
+            world.settlers[0].carry = Some((item, 1));
+            let Item::Fruit(fruit) = item else { unreachable!() };
+            assert!(world.sow(0, fruit, hex) && !world.sow(0, fruit, hex));
+            world.settlers.clear();
+            assert!(world.tiles[&hex].young && world.tiles[&hex].harvest().is_none());
+            run(&mut world, 8_000);
+            let crop = world.tiles[&hex].harvest().unwrap();
+            assert!(crop.count() >= 2 && crop.place == place && !world.tiles[&hex].young, "{crop:?}");
+        }
+    }
+
+    #[test]
+    fn those_who_know_bring_dark_soil_home() {
+        let mut world = calm_yard(turf(0));
+        let item = rule(&mut world, Place::Bush);
+        *world.stock_mut(item) = 60;
+        let far = world.safe.iter().copied().find(|h| h.distance(Hex::ORIGIN) == 6).unwrap();
+        plot(&mut world, far, &[turf(2)]);
+        let sown = |w: &World| w.tiles.values().filter(|t| t.sown).map(|t| t.top().unwrap().grade).collect::<Vec<_>>();
+        until(&mut world, 8_000, "посажено", |w| !sown(w).is_empty());
+        assert_eq!(sown(&world), [2]);
+        assert_eq!(world.tiles[&far].top(), None);
+
+        // Кто не знает, сажает в какую придётся.
+        let mut world = calm_yard(turf(0));
+        let item = rule(&mut world, Place::Bush);
+        *world.stock_mut(item) = 60;
+        plot(&mut world, far, &[turf(2)]);
+        for s in &mut world.settlers {
+            s.truths.retain(|t| t.0 != Truth::RichSoil);
+        }
+        until(&mut world, 8_000, "посажено", |w| !sown(w).is_empty());
+        assert_eq!(sown(&world), [0]);
+    }
+
+    #[test]
+    fn rich_soil_shows_only_beside_the_poor() {
+        let mut world = calm_yard(turf(2));
+        let (hex, beside) = (Hex::new(3, 0), Hex::new(4, 0));
+        assert!(!world.contrast(hex));
+        plot(&mut world, beside, &[turf(0)]);
+        assert!(world.contrast(hex) && !world.contrast(beside));
+        world.tiles.get_mut(&beside).unwrap().growth = 90;
+        assert!(!world.contrast(hex));
     }
 
     fn chain(world: &World, goal: Goal) -> Vec<String> {

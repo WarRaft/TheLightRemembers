@@ -253,6 +253,8 @@ pub enum Goal {
     Refit(Piece, Hex),
     /// Уложить кубики почвы на гекс.
     Lay(Hex),
+    /// Посадить плод.
+    Sow(Hex),
     /// Обложить костёр кирпичом.
     Line,
     /// Слепить горшок.
@@ -320,6 +322,7 @@ impl Goal {
             | Goal::Furnish(_, h)
             | Goal::Inscribe(h)
             | Goal::Lay(h)
+            | Goal::Sow(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -338,7 +341,7 @@ impl Goal {
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
-            (Goal::Lay(_), Goal::Lay(_)) => true,
+            (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
             (Goal::Drive(_), Goal::Drive(_)) => true,
             _ => self == other,
@@ -366,6 +369,7 @@ impl Goal {
                 | Goal::Bind
                 | Goal::Mould
                 | Goal::Lay(_)
+                | Goal::Sow(_)
                 | Goal::Line
                 | Goal::Forge
                 | Goal::Stoke
@@ -397,6 +401,7 @@ impl Goal {
             Goal::Bind => "связать палку и скол",
             Goal::Mould => "слепить горшок",
             Goal::Lay(_) => "замостить землю",
+            Goal::Sow(_) => "посадить плод",
             Goal::Line => "обложить костёр",
             Goal::Forge => "испытать руду огнём",
             Goal::Stoke => "подбросить горючей руды",

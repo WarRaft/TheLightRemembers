@@ -69,6 +69,8 @@ pub enum Action {
     Refit(Piece, Hex),
     /// Укладывать кубики почвы на гекс.
     Lay(Matter, u32, Hex),
+    /// Закопать плод в землю.
+    Sow(Fruit, Hex),
     /// Обжигать глину, что в руках.
     Bake(u32),
     /// Лепить горшок.
@@ -257,6 +259,7 @@ impl Sketch<'_> {
             }
             Action::Mould => self.spend(POT_CLAY),
             Action::Lay(_, n, _) => self.spend(n),
+            Action::Sow(..) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
@@ -321,6 +324,7 @@ impl Action {
             }
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
+            Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
             Action::Bake(n) => vec![Fact::Holding(CLAY, n), BY_FIRE],
             Action::Harden => vec![Fact::HandsFree, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
@@ -369,6 +373,7 @@ impl Action {
             | Action::Bind
             | Action::Mould
             | Action::Lay(..)
+            | Action::Sow(..)
             | Action::Bake(_)
             | Action::Forge
             | Action::Stoke
@@ -422,6 +427,7 @@ impl Action {
             Action::Bind => "вязать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
+            Action::Sow(..) => "сажать",
             Action::Bake(_) => "обжигать",
             Action::Forge => "ковать",
             Action::Stoke => "подбросить",
@@ -490,6 +496,7 @@ impl Action {
             Action::Extract(Tool::Hand, thing, _) => thing.object().into(),
             Action::Extract(tool, thing, _) => format!("{} {}", thing.object(), tool.label()),
             Action::Lay(matter, n, _) => format!("{} ×{n}", matter.label()),
+            Action::Sow(fruit, _) => Item::Fruit(fruit).label(),
             Action::Bake(_) => "глину".into(),
             Action::Hew(_) => "доски теслом".into(),
             Action::Twist => "верёвку".into(),
@@ -642,6 +649,7 @@ impl World {
                 let (matter, n) = self.cubes_for(s, hex)?;
                 vec![Fact::Done(Action::Lay(matter, n, hex))]
             }
+            Goal::Sow(hex) => vec![Fact::Done(Action::Sow(self.seed_for(s)?, hex))],
             Goal::Line => {
                 vec![Fact::Done(Action::Put(Item::Cube(Matter::Brick), self.bricks_for(s), Into::Hearth))]
             }

@@ -63,10 +63,23 @@ fn amount(pile: &Pile, matter: Matter) -> u32 {
     Cube::of(matter).iter().map(|c| pile[c.index()]).sum()
 }
 
-/// Вынуть столько кубиков, начиная с тех, которых больше.
-fn draw(pile: &mut Pile, matter: Matter, n: u32) -> Vec<Cube> {
+/// Какие кубики берут первыми.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// Каких больше.
+    Most,
+    Dark,
+    Light,
+}
+
+/// Вынуть столько кубиков.
+fn draw(pile: &mut Pile, matter: Matter, n: u32, pick: Pick) -> Vec<Cube> {
     let mut order = Cube::of(matter);
-    order.sort_by_key(|c| std::cmp::Reverse(pile[c.index()]));
+    order.sort_by_key(|c| match pick {
+        Pick::Most => -(pile[c.index()] as i64),
+        Pick::Dark => -(c.grade as i64),
+        Pick::Light => c.grade as i64,
+    });
     let mut taken = Vec::new();
     for cube in order {
         while (taken.len() as u32) < n && pile[cube.index()] > 0 {
@@ -173,7 +186,7 @@ impl Tile {
             None if self.wet => Terrain::Water,
             None => Terrain::Floor,
         };
-        (self.growth, self.crop) = (0, None);
+        (self.growth, self.crop, self.young, self.sown) = (0, None, false, false);
     }
 
     /// Открытая земля: ничего не растёт и не лежит, кроме травы.
@@ -262,9 +275,23 @@ impl World {
         }
     }
 
+    /// Кто знает толк в сортах, пускает тёмное в дело, а мостит светлым. Остальным всё равно.
+    fn picks(&self, s: &Settler, matter: Matter) -> Pick {
+        let knows = match matter {
+            Matter::Turf => s.holds(Truth::RichSoil),
+            _ => s.holds(Truth::DenseClay),
+        };
+        match s.goal {
+            _ if !knows => Pick::Most,
+            Goal::Lay(hex) if !self.enriching(hex) => Pick::Light,
+            _ => Pick::Dark,
+        }
+    }
+
     pub(crate) fn take_cubes(&mut self, i: usize, matter: Matter, n: u32) {
+        let pick = self.picks(&self.settlers[i], matter);
         self.settlers[i].cubes = Pile::default();
-        for cube in draw(&mut self.cubes, matter, n) {
+        for cube in draw(&mut self.cubes, matter, n, pick) {
             self.settlers[i].cubes[cube.index()] += 1;
         }
     }
@@ -272,7 +299,7 @@ impl World {
     /// Вынуть кубики из рук вместе с ношей.
     pub(crate) fn spend_cubes(&mut self, i: usize, matter: Matter, n: u32) -> Vec<Cube> {
         let s = &mut self.settlers[i];
-        let spent = draw(&mut s.cubes, matter, n);
+        let spent = draw(&mut s.cubes, matter, n, Pick::Most);
         let left = amount(&s.cubes, matter);
         s.carry = (left > 0).then_some((Item::Cube(matter), left));
         spent
@@ -401,6 +428,10 @@ impl World {
         if let Some((item, n)) = s.carry {
             let Item::Cube(matter) = item else { return None };
             return (matter != Matter::Brick).then_some((matter, n.min(space)));
+        }
+        if self.enriching(hex) {
+            let have = self.cubes_in_stock(Matter::Turf);
+            return (have >= space).then_some((Matter::Turf, space));
         }
         let asked = self.chores.contains(&(hex, Chore::Fill));
         let have = |m| if asked { self.cubes_in_stock(m) } else { self.spare(m) };

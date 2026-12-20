@@ -2,7 +2,7 @@
 //! одинаково, поэтому вид, размер и порода должны читаться с одного взгляда.
 
 use macroquad::prelude::*;
-use tlr_sim::fruit::{Hue, Shape, Size};
+use tlr_sim::fruit::{Hue, Place, Shape, Size};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{Aspect, Breed, Cube, Cut, Fruit, Fuel, Kind, Matter, Note, Settler, Thing, Tool, Truth};
@@ -558,6 +558,27 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pen.limb(c + vec2(-0.05, -0.05), c + vec2(0.05, 0.05), 0.026, red);
             pen.limb(c + vec2(-0.05, 0.05), c + vec2(0.05, -0.05), 0.026, red);
         }
+        // Плод, земля — и росток.
+        Note::Truth(Truth::Sprouts) => {
+            fruit(pen, at + vec2(left, 0.0), 0.05, Kind { hue: Hue::Red, shape: Shape::Round }, look);
+            soil::cube(pen, at, 0.055, TURF, look);
+            shoot(pen, at + vec2(right, -0.07), 0.15, 0.0, look);
+        }
+        // Светлая земля с низким ростком и тёмная с высоким.
+        Note::Truth(Truth::RichSoil) => {
+            for (x, grade, height) in [(left, 0, 0.05), (right, 2, 0.13)] {
+                shoot(pen, at + vec2(x, -0.005), height, 0.0, look);
+                soil::cube(pen, at + vec2(x, -0.035), 0.055, Cube { grade, ..TURF }, look);
+            }
+        }
+        // Светлая трескается, тёмная цела.
+        Note::Truth(Truth::DenseClay) => {
+            for (x, grade) in [(left - 0.03, 0), (0.04, 2)] {
+                soil::cube(pen, at + vec2(x, 0.0), 0.05, Cube { grade, ..CLAY }, look);
+            }
+            shards(pen, at + vec2(left + 0.065, -0.01), 0.035, look);
+            crock(pen, at + vec2(right, -0.06), 0.07, fired(2), look);
+        }
         Note::Truth(Truth::WetCracks | Truth::DryHardens) => {
             let wet = matches!(note, Note::Truth(Truth::WetCracks));
             let skin = raw_clay(if wet { 0.0 } else { 1.0 }, 1);
@@ -588,6 +609,47 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             ghost(vec2(right, 0.02), vec2(right, -0.03));
             ghost(vec2(right, -0.03), vec2(right - 0.035, -0.08));
             ghost(vec2(right, -0.03), vec2(right + 0.035, -0.08));
+        }
+    }
+}
+
+/// Стебель с листьями: чем выше, тем их больше.
+fn shoot(pen: &Pen, at: Vec2, height: f32, sway: f32, look: Look) {
+    let green = |k: f32| look.paint(Color::new(0.36 * k, 0.62 * k, 0.20 * k, 1.0));
+    let top = at + vec2(sway, height);
+    pen.limb(at, top, 0.016 + 0.05 * height, green(0.75));
+    let pairs = 1 + (height * 8.0) as usize;
+    for k in 1..=pairs {
+        let part = k as f32 / pairs as f32;
+        let (root, r) = (at.lerp(top, part), (0.05 + 0.22 * height) * (1.25 - 0.5 * part));
+        for side in [-1.0, 1.0] {
+            let tip = root + vec2(side * r, 0.45 * r);
+            pen.shape(&[root, root + vec2(side * 0.40 * r, 0.50 * r), tip, root + vec2(side * 0.55 * r, 0.02 * r)], {
+                green(if side < 0.0 { 1.12 } else { 0.92 })
+            });
+        }
+    }
+}
+
+/// Посаженное, пока не зацвело: холмик и росток. Куст и дерево вытягиваются выше, а бутоны под
+/// конец показывают, какого цвета будут плоды.
+pub fn sprout(pen: &Pen, at: Vec2, growth: f32, sway: f32, (place, bud): (Place, Hue), look: Look) {
+    pen.oval(at, vec2(0.30, 0.13), look.paint(Color::new(0.30, 0.20, 0.13, 1.0)));
+    pen.oval(at + vec2(-0.02, 0.03), vec2(0.23, 0.08), look.paint(Color::new(0.42, 0.29, 0.19, 1.0)));
+    let tall = match place {
+        Place::Tree => 1.10,
+        Place::Bush => 0.55,
+        Place::Ground | Place::Under => 0.32,
+    };
+    // Только что закопано: виден один холмик.
+    if growth < 0.05 {
+        return;
+    }
+    let height = 0.06 + tall * growth;
+    shoot(pen, at + vec2(0.0, 0.03), height, sway * growth, look);
+    if growth > 0.6 {
+        for (x, y) in [(-0.07, 0.72), (0.08, 0.86), (0.0, 1.04)] {
+            pen.dot(at + vec2(x + sway * growth * y, 0.03 + height * y), 0.035, look.paint(hue(bud)));
         }
     }
 }

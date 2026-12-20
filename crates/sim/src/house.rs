@@ -215,7 +215,7 @@ impl World {
 
     /// Стол непроходим, поэтому он не должен ничего перегородить,
     /// а вокруг него нужно место для лавок.
-    fn table_spot(&self) -> Option<Hex> {
+    pub(crate) fn table_spot(&self) -> Option<Hex> {
         let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable());
         let home = self.around_fire(HOME_RADIUS);
         ring(3)

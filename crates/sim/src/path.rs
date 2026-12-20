@@ -56,9 +56,10 @@ impl World {
                 if !self.walkable(next, bold) {
                     continue;
                 }
-                // По постелям и лавкам не топчутся, если можно обойти.
+                // По постелям, лавкам и росткам не топчутся, если можно обойти.
                 let step = match self.tiles.contains_key(&next) {
                     true if self.furniture_at(next).is_some() || self.hallowed(next) => 3 * KNOWN,
+                    true if self.tiles[&next].young => 3 * KNOWN,
                     true => KNOWN,
                     false => UNSEEN,
                 };

@@ -29,6 +29,7 @@ const FORGE_TICKS: u32 = 160;
 const STOKE_TICKS: u32 = 15;
 const HARDEN_TICKS: u32 = 120;
 const BAKE_TICKS: u32 = 140;
+const SOW_TICKS: u32 = 45;
 /// На один кубик.
 const LAY_TICKS: u32 = 12;
 /// Столько волокна уходит на верёвку.
@@ -290,6 +291,12 @@ impl World {
                 }
                 if self.lay(i, matter, n, hex) { Done } else { Failed }
             }
+            Action::Sow(fruit, hex) => {
+                if !labour(work, SOW_TICKS) {
+                    return Going;
+                }
+                if self.sow(i, fruit, hex) { Done } else { Failed }
+            }
             Action::Bake(_) => {
                 if self.settlers[i].carried(CLAY) == 0 || self.lamps[0].fuel <= 2.0 {
                     return Failed;
@@ -368,6 +375,9 @@ impl World {
                 }
                 self.ingest(i, item);
                 self.relish(i);
+                if let Item::Fruit(f) = item {
+                    self.drop_core(i, f.kind);
+                }
                 Done
             }
             Action::Sleep => {
@@ -1187,9 +1197,10 @@ impl World {
         let n = room.min(*left);
         *left -= n;
         if crop.count() == 0 {
+            self.stats.reaped += (tile.sown && self.safe.contains(&hex)) as u32;
             tile.growth = 0;
             if !crop.perennial() {
-                tile.crop = None;
+                (tile.crop, tile.sown) = (None, false);
             }
         }
         s.carry = Some((item, s.carried(item) + n));
@@ -1229,10 +1240,12 @@ impl World {
                 self.settlers[i].pos = next;
                 if let Some(tile) = self.tiles.get_mut(&next)
                     && tile.terrain == Terrain::Grass
+                    && !tile.young
                 {
                     tile.growth = tile.growth.saturating_sub(6);
                 }
                 self.stumble(i);
+                self.notice_sprout(i);
             } else {
                 path.clear();
             }
