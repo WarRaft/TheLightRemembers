@@ -13,7 +13,7 @@ const INEDIBLE: &str = "сырым не съесть";
 const FEELING_TICKS: u64 = 1_500;
 /// Доля жирных видов.
 const OILY: f32 = 0.2;
-/// С такого голода едят и то, от чего было плохо.
+/// С такого голода еда важнее всего остального, и едят даже то, от чего было плохо.
 const STARVING: f32 = 85.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -420,7 +420,9 @@ impl World {
         if self.crock().is_none() && self.too_tough(s, kind) {
             return 0.0;
         }
-        stewed(false).max(stewed(true))
+        let good = stewed(false).max(stewed(true));
+        // Раз голодный такое съест, то и сорвёт, если нет ничего лучше.
+        if s.hunger > STARVING && !self.too_tough(s, kind) { good.max(0.2) } else { good }
     }
 
     /// Что человек думает о том, что растёт на гексе. Под цветком плода не видно:
@@ -449,6 +451,11 @@ impl World {
             .filter(|&i| self.stock(i) > 0 && self.would_eat(s, i))
             .map(|i| self.stock(i) as f32 * portion(i))
             .sum()
+    }
+
+    /// Голодает, а в запасе нет ничего, что стал бы есть: дома ждать нечего.
+    pub(crate) fn starving(&self, s: &Settler) -> bool {
+        s.hunger > STARVING && self.meals_for(s) <= 0.0
     }
 
     /// Знает ли человек, что сырым это не съесть.

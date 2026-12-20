@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use crate::act::ROPE_FIBER;
+use crate::act::{PICK_TICKS, ROPE_FIBER};
 use crate::clay::CLAY;
 use crate::craft::Craft;
 use crate::fruit::{Place as Grows, Size};
@@ -29,6 +29,11 @@ const HEARING: u32 = 25;
 /// Насколько тянет поесть, когда едят все.
 const TOGETHER: f32 = 0.35;
 const CALL_TICKS: u64 = 80;
+
+/// Сколько огня нужно, чтобы дойти отсюда до костра с запасом на обходы.
+fn way_back(from: Hex) -> u32 {
+    from.distance(Hex::ORIGIN) * STEP_TICKS as u32 * 8 / 5 + 80
+}
 
 impl World {
     pub(crate) fn decide(&mut self, i: usize) {
@@ -172,6 +177,12 @@ impl World {
         {
             return vec![(s.goal, 10.0)];
         }
+        // Костёр погас, и дома теперь такая же тьма. Пока есть чем, его разжигают снова.
+        let out = self.lamps[0].fuel <= 0.0 && !s.heedless();
+        if out && let Some(goal) = self.save_fire(s) {
+            options.push((goal, 11.0));
+            return options;
+        }
         if !safe && s.torch == 0 && !s.heedless() {
             // С чужим светом рядом можно нести и обеими руками.
             // До света не добежать — остаётся раздуть тлеющий факел.
@@ -206,7 +217,7 @@ impl World {
         }
 
         // Хватит ли факела на дорогу домой, с запасом на обходы.
-        let way_home = s.pos.distance(Hex::ORIGIN) * STEP_TICKS as u32;
+        let way_home = way_back(s.pos);
         if let Some(shade) = threat {
             let allies = self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 4).count() as f32;
             let health = s.health / 100.0;
@@ -215,20 +226,26 @@ impl World {
             if let Some(eager) = self.hunts(s, shade) {
                 options.push((Goal::Catch(shade.id), eager * s.courage() * health));
             }
-            if health > 0.35 && (safe || s.torch > way_home * 8 / 5) {
+            // Еда под рукой: сорвать её быстрее, чем потом вернуться.
+            if self.starving(s) && matches!(s.goal, Goal::Gather(Item::Fruit(_), hex) if hex == s.pos) {
+                options.push((s.goal, 4.0));
+            }
+            if health > 0.35 && (safe || s.torch > way_home) {
                 options.push((Goal::Fight(shade.id), 1.5 * s.courage() * health + 0.4 * allies));
             }
             return options;
         }
 
         // Пока руки заняты у другого, его свет — это ты.
-        if let Some(o) = self.settlers.iter().find(|o| self.relies_on(o, s)) {
+        if !out && let Some(o) = self.settlers.iter().find(|o| self.relies_on(o, s)) {
             options.push((Goal::Escort(o.id), 6.0));
             return options;
         }
 
-        let burning_out = s.torch < way_home * 8 / 5 + 80 && !s.heedless();
-        if !safe && (burning_out || s.health < 40.0 || chill > 0.8) {
+        let burning_out = s.torch < way_home && !s.heedless();
+        // Слабость от голода дома не пройдёт, если там пусто.
+        let frail = s.health < 40.0 && !self.starving(s);
+        if !safe && !out && (burning_out || frail || chill > 0.8) {
             options.push((Goal::Return, 5.0));
             return options;
         }
@@ -322,6 +339,7 @@ impl World {
             let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
+        self.put_food_first(i, &mut options);
         options
     }
 
@@ -641,6 +659,53 @@ impl World {
         }
     }
 
+    /// Что делать, когда костёр погас: нести в него дрова, а у кого нет огня, держаться того, у кого он есть.
+    /// Человек с факелом дальше решает сам, но возвращаться ему уже некуда.
+    fn save_fire(&self, s: &Settler) -> Option<Goal> {
+        let wood = |(item, _): (Item, u32)| matches!(item, Item::Wood(_));
+        if s.holds(Truth::Burns(Fuel::Wood)) && (s.carry.is_some_and(wood) || self.firewood() > 0.0) {
+            return Some(Goal::Refuel(Hex::ORIGIN));
+        }
+        if s.torch > 0 || s.smoulder.is_some_and(|m| m.1 > self.tick) {
+            return None;
+        }
+        let bearer = self.settlers.iter().filter(|o| o.id != s.id && o.torch > 0 && o.pos.distance(s.pos) <= 3);
+        if let Some(o) = bearer.min_by_key(|o| o.pos.distance(s.pos)) {
+            return Some(Goal::Escort(o.id));
+        }
+        // Огня нет ни у кого: остаётся на ощупь добежать до ближнего дерева и назад.
+        let left = FEAR_MAX.saturating_sub(s.fear) / STEP_TICKS as u32;
+        let able = s.holds(Truth::Yields(Tool::Hand, Thing::Tree)) && s.holds(Truth::Burns(Fuel::Wood));
+        let trees = self.tiles.iter().filter(|(_, t)| able && t.terrain == Terrain::Tree && t.sticks > 0);
+        let (way, q, r) = trees.map(|(h, _)| (h.distance(s.pos) + h.distance(Hex::ORIGIN), h.q, h.r)).min()?;
+        (way + 6 < left || s.goal == Goal::Gather(Item::Wood(Cut::Stick), Hex::new(q, r)))
+            .then(|| Goal::Gather(Item::Wood(Cut::Stick), Hex::new(q, r)))
+    }
+
+    /// Хватит ли огня в руке дойти, сорвать и вернуться. Иначе развернёшься над самой находкой.
+    fn light_lasts(&self, s: &Settler, hex: Hex, steps: u32) -> bool {
+        let there = steps * STEP_TICKS as u32 + PICK_TICKS;
+        s.heedless() || self.is_safe(hex) || s.torch >= there + way_back(hex)
+    }
+
+    /// Голодному не до хвороста, болтовни и проб. Другое дело, если вот-вот погаснет костёр.
+    fn put_food_first(&self, i: usize, options: &mut [(Goal, f32)]) {
+        if !self.starving(&self.settlers[i]) || self.lamps[0].fuel < 8.0 {
+            return;
+        }
+        for (goal, score) in options {
+            let vital = match goal {
+                Goal::Gather(item, _) => matches!(item, Item::Fruit(_)),
+                Goal::Explore(quest, _) => *quest == Quest::Food,
+                Goal::Fell(_) | Goal::Refuel(_) | Goal::Talk(..) | Goal::Bury(..) | Goal::Sleep => false,
+                goal => !goal.experiment(),
+            };
+            if !vital {
+                *score *= 0.4;
+            }
+        }
+    }
+
     /// Собирать и искать плоды: каждый судит о них по тому, что пробовал сам.
     fn weigh_fruit(&self, i: usize, safe: bool, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
@@ -676,7 +741,7 @@ impl World {
                 continue;
             }
             let promise = self.promise(s, &crop);
-            if promise <= 0.0 {
+            if promise <= 0.0 || !self.light_lasts(s, hex, steps) {
                 continue;
             }
             for (fruit, n) in crop.fruits() {
@@ -700,7 +765,8 @@ impl World {
                 } else {
                     continue;
                 };
-                nearby = true;
+                // Находка, которую одному не унести, голодного не накормит.
+                nearby |= matches!(option.0, Goal::Gather(..)) || !self.starving(s);
                 let key = |(goal, score): &(Goal, f32)| (*score, goal.target().map(|h| (h.q, h.r)));
                 if option.1 > 0.0 && best.as_ref().is_none_or(|b| key(&option) > key(b)) {
                     best = Some(option);
@@ -724,7 +790,7 @@ impl World {
         options: &mut Vec<(Goal, f32)>,
     ) {
         let s = &self.settlers[i];
-        let desperate = desperate && s.fatigue < 90.0;
+        let desperate = desperate && (s.fatigue < 90.0 || self.starving(s));
         let rested = s.health > 60.0 && s.chill < 40.0 && s.hunger < 60.0 && s.fatigue < 65.0;
         // Кто не знает про тьму, уходит и без огня.
         let torch = s.torch > 0 || self.lamps[0].fuel > TORCH_MIN_FUEL;

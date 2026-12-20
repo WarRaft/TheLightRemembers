@@ -20,7 +20,7 @@ use crate::oil::OIL_FIRE;
 use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
-use crate::world::STEADY;
+use crate::world::{STEADY, TORCH_MIN_FUEL};
 use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Spell, World};
 
 /// Столько дров закладывают в печь за раз.
@@ -639,7 +639,9 @@ impl World {
             carry: s.carry,
             torch: s.torch > 0,
             // С огарком во тьму не выходят, но уже ушедшие идут с тем, что есть.
-            fresh_torch: s.torch > TORCH_TICKS / 2 || (s.torch > 0 && !self.is_safe(s.pos)),
+            // Новый факел берут от огня. Если он почти погас, идут с тем, что есть.
+            fresh_torch: s.torch > TORCH_TICKS / 2
+                || (s.torch > 0 && (!self.is_safe(s.pos) || self.lamps[0].fuel <= TORCH_MIN_FUEL)),
             pot: self.pot.is_some(),
             recipe: if goal == Goal::Cook { self.pot_choice(s) } else { None },
             stoked: false,

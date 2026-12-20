@@ -53,12 +53,19 @@ impl World {
         let burns = s.holds(Truth::Burns(Fuel::Wood));
         // Дров мало, а где их взять, неизвестно: тут уж пробуют всё подряд.
         let want = if burns { self.fuel_need() } else { 0.0 };
+        // Бежать искать лес незачем, пока не знаешь, что взять с первого же дерева.
+        let helpless = self.lamps[0].fuel < 20.0
+            && ![Thing::Tree, Thing::Log].iter().any(|&t| s.holds(Truth::Yields(Tool::Hand, t)));
         let mut best: Option<(Goal, f32)> = None;
         let mut ideas = Vec::new();
         for (goal, steps) in self.unknown(i, safe, around) {
             let Goal::Probe(tool, thing, _) = goal else { continue };
             let woody = if matches!(thing, Thing::Tree | Thing::Trunk | Thing::Log) { want } else { 0.0 };
-            let mut need = if safe { 0.6 * woody } else { 0.85 * woody };
+            let mut need = match safe {
+                _ if helpless => 1.8 * woody,
+                true => 0.6 * woody,
+                false => 0.85 * woody,
+            };
             if safe && matches!(tool, Tool::Axe | Tool::Adze) && s.wields(tool) {
                 // Новый инструмент в руках — сам по себе повод.
                 need = need.max(0.4);

@@ -1050,6 +1050,10 @@ mod tests {
         let mut world = wise(1);
         world.lamps[0].fuel = 0.0;
         world.woodpile = Default::default();
+        // И разжечь костёр нечем: ни палки вокруг.
+        for tile in world.tiles.values_mut() {
+            tile.sticks = 0;
+        }
         run(&mut world, FEAR_MAX as u64 + 5);
         assert!(world.settlers.is_empty());
     }
@@ -2772,7 +2776,9 @@ mod tests {
         let (mut max_tiles, mut low_fire, mut mood, mut strain) = (0, f32::MAX, 0.0, 0.0);
         for _ in 0..18_000 {
             world.tick();
-            tabled += world.table().is_some() as i32 as f32;
+            // С одной лавкой на всех за столом не посидишь.
+            let benches = world.furniture.iter().filter(|f| f.piece == Piece::Bench && f.done).count();
+            tabled += (world.table().is_some() && benches > 1) as i32 as f32;
             max_tiles = max_tiles.max(world.known_count());
             low_fire = low_fire.min(world.lamps[0].fuel);
             if settled.is_none() && world.settlers.iter().all(|s| world.lacks_at_home(s.id).is_none()) {
@@ -3082,5 +3088,95 @@ mod tests {
         // У костра потухшую ставят к запасам.
         world.shelve_lamps();
         assert_eq!((world.settlers[0].lamp, world.stock(Item::Lamp)), (None, 1));
+    }
+
+    #[test]
+    fn the_starving_go_for_food_and_do_not_dither() {
+        let mut world = wise(1);
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        world.shades.clear();
+        // Плод во тьме, дорога к нему прямая, а сил почти не осталось.
+        let find = Hex::new(14, 0);
+        for q in 1..=14 {
+            world.remember(Hex::new(q, 0));
+            let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
+            (tile.terrain, tile.crop, tile.logs) = (Terrain::Clay, None, 0);
+        }
+        world.settlers.truncate(2);
+        let s = &mut world.settlers[0];
+        (s.pos, s.torch, s.hunger, s.health, s.fatigue) = (Hex::new(12, 0), 500, 100.0, 30.0, 93.0);
+        world.relight();
+        for tile in world.tiles.values_mut() {
+            tile.crop = None;
+        }
+        world.tiles.get_mut(&find).unwrap().crop =
+            Some(Crop { kind: RED_ROUND, place: Place::Ground, left: [0, 2, 0] });
+        assert!(!world.is_safe(world.settlers[0].pos) && world.starving(&world.settlers[0]));
+        let goal = |world: &World| {
+            let options = world.weigh(0);
+            options.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
+        };
+        let plum = Goal::Gather(Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain }), find);
+        assert_eq!(goal(&world), plum, "{:?}", world.weigh(0));
+        // Но если на обратный путь огня не хватит, туда и незачем.
+        world.settlers[0].torch = 190;
+        assert_ne!(goal(&world), plum);
+        // А когда дома есть что поесть, слабый возвращается.
+        world.settlers[0].torch = 500;
+        *world.stock_mut(Item::Stew(RED_ROUND)) = 3;
+        assert_eq!(goal(&world), Goal::Return);
+    }
+
+    #[test]
+    fn a_dead_fire_is_lit_again() {
+        // С факелом в руке, на ощупь и когда дрова лежат тут же.
+        for (torch, logs) in [(300, 0), (0, 0), (0, 2)] {
+            let mut world = wise(1);
+            world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+            let site = Hex::new(6, 0);
+            for q in 1..=6 {
+                world.remember(Hex::new(q, 0));
+                let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
+                (tile.terrain, tile.crop, tile.logs) = (Terrain::Grass, None, 0);
+            }
+            let tree = world.tiles.get_mut(&site).unwrap();
+            tree.sticks = 8;
+            tile_tree(tree);
+            world.woodpile = Default::default();
+            world.woodpile[Cut::Billet as usize][0] = logs;
+            world.lamps[0].fuel = 0.0;
+            for (s, at) in world.settlers.iter_mut().zip(Hex::ORIGIN.neighbors()) {
+                (s.pos, s.carry, s.fatigue, s.hunger) = (at, None, 20.0, 20.0);
+            }
+            world.settlers[0].torch = torch;
+            let people = world.settlers.len();
+            world.relight();
+            until(&mut world, 250, "костёр горит снова", |w| w.lamps[0].fuel > 0.0);
+            assert_eq!(world.settlers.len(), people, "факел {torch}, поленьев {logs}");
+        }
+    }
+
+    #[test]
+    fn who_needs_wood_tries_the_tree_at_hand() {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.settlers[0].truths.retain(|t| !matches!(t.0, Truth::Yields(_, Thing::Tree | Thing::Log | Thing::Trunk)));
+        world.woodpile = Default::default();
+        world.lamps[0].fuel = 14.0;
+        let s = &mut world.settlers[0];
+        (s.pos, s.hunger, s.fatigue, s.carry) = (Hex::new(1, 0), 10.0, 20.0, None);
+        let tile = world.tiles.get_mut(&Hex::new(3, 0)).unwrap();
+        (tile.crop, tile.sticks, tile.logs) = (None, 8, 0);
+        tile_tree(tile);
+        let best = world.weigh(0).into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+        assert!(matches!(best, Goal::Probe(_, Thing::Tree | Thing::Log, _)), "{best:?}");
+    }
+
+    fn tile_tree(tile: &mut Tile) {
+        tile.terrain = Terrain::Tree;
     }
 }

@@ -15,7 +15,7 @@ use crate::society::{Deed, Value};
 use crate::world::{Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
-const PICK_TICKS: u32 = 25;
+pub(crate) const PICK_TICKS: u32 = 25;
 /// Копать дольше, чем срывать.
 const DIG_TICKS: u32 = 45;
 /// Сколько ждут подмоги и когда зовут снова, если никто не пришёл.
@@ -104,7 +104,7 @@ impl World {
         };
         // Вежливый человек дослушает, прежде чем уйти.
         let s = &self.settlers[i];
-        if s.listening.is_some() && s.goal.leisurely() && action.slots() == Slots::LEGS {
+        if s.listening.is_some() && s.goal.leisurely() && action.slots() == Slots::LEGS && !self.starving(s) {
             return;
         }
         let mut work = s.work;
