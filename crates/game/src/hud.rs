@@ -977,6 +977,7 @@ impl Hud {
             (s.has_flake, "скол"),
             (s.has_stone, "камень"),
             (s.has_stick, "палка"),
+            (s.lamp.is_some() && s.torch == 0, "погасшая лампа"),
         ];
         let worn: Vec<&str> = things.into_iter().filter(|t| t.0).map(|t| t.1).collect();
         let belt = if worn.is_empty() { String::new() } else { format!("За поясом: {}", worn.join(", ")) };

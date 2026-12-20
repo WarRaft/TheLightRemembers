@@ -293,10 +293,13 @@ impl World {
         }
         self.shades[k].recoil(0, 60);
         let s = &mut self.settlers[i];
-        (s.smoulder, s.torch, s.has_stick) = (Some((s.torch * 4 / 5, until)), 0, true);
-        s.speech = Some(("Факел!", self.tick + 20));
+        // Палка прогорает и тлея, а масло в лампе цело.
+        let lamp = s.lamp.is_some();
+        s.smoulder = Some((if lamp { s.torch } else { s.torch * 4 / 5 }, until));
+        s.put_out();
+        s.speech = Some((if lamp { "Лампа!" } else { "Факел!" }, self.tick + 20));
         s.feel(("погасший факел", -8.0), until);
-        let line = format!("{}: тень погасила факел", s.name);
+        let line = format!("{}: тень погасила {}", s.name, if lamp { "лампу" } else { "факел" });
         self.stats.doused += 1;
         self.log(line);
         self.rethink(i);
@@ -428,8 +431,7 @@ impl World {
         (self.shades[k].held, self.shades[k].calls) = (Some(me), None);
         let s = &mut self.settlers[i];
         // Держат обеими руками, и факелу места нет.
-        s.has_stick |= s.torch > 0;
-        s.torch = 0;
+        s.put_out();
         s.speech = Some(("Попалась! На свет её!", self.tick + 30));
         self.stats.caught += 1;
         self.log(format!("{name} ловит тень"));

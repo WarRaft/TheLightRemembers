@@ -67,7 +67,7 @@ const ROUSE_TICKS: u32 = 8;
 const GIVE_UP_TICKS: u64 = 60;
 const FEELING_TICKS: u64 = 1_500;
 
-enum Progress {
+pub(crate) enum Progress {
     Going,
     Done,
     /// Мир оказался не таким, как думалось: план придётся строить заново.
@@ -171,7 +171,7 @@ impl World {
         s.options.clear();
     }
 
-    fn perform(&mut self, i: usize, action: Action, work: &mut u32) -> Progress {
+    pub(crate) fn perform(&mut self, i: usize, action: Action, work: &mut u32) -> Progress {
         match action {
             Action::Go { to, reach } => self.go(i, to, reach),
             Action::Approach(who) => {
@@ -483,6 +483,11 @@ impl World {
                 if self.lamps[0].fuel <= TORCH_MIN_FUEL {
                     return Failed;
                 }
+                self.stow_lamp(i);
+                if self.lamp_ready() {
+                    self.take_lamp(i);
+                    return Done;
+                }
                 if !self.torch_stick(i) {
                     self.lamps[0].fuel -= EMBER_FUEL;
                 }
@@ -490,6 +495,10 @@ impl World {
                 Done
             }
             Action::DouseTorch => {
+                if self.settlers[i].lamp.is_some() {
+                    self.stow_lamp(i);
+                    return Done;
+                }
                 // Недогоревшую палку затыкают за пояс: ещё пригодится.
                 let s = &mut self.settlers[i];
                 s.has_stick |= s.torch > TORCH_TICKS / 3;
@@ -659,7 +668,11 @@ impl World {
                 }
                 let until = self.tick + 25;
                 let s = &mut self.settlers[i];
-                (s.torch, s.has_stick, s.smoulder) = (left, false, None);
+                (s.torch, s.smoulder) = (left, None);
+                match &mut s.lamp {
+                    Some(oil) => *oil = 0,
+                    None => s.has_stick = false,
+                }
                 s.speech = Some(("Гори, гори…", until));
                 self.stats.rekindled += 1;
                 Done
@@ -883,13 +896,13 @@ impl World {
                     self.is_safe(hex) && self.lamps.iter().all(|l| l.pos != hex) && self.furniture_at(hex).is_none();
                 let lamp = item == Item::Lamp;
                 let Some(left) = self.settlers[i].carried(item).checked_sub(1) else { return Failed };
-                if !free || !(asked || lamp) {
+                if !free || !(asked || lamp) || (lamp && !self.lamp_to_place(&self.settlers[i])) {
                     return Failed;
                 }
                 if !labour(work, STAKE_TICKS) {
                     return Going;
                 }
-                let fuel = if lamp { OIL_FIRE } else { self.kindle(i, Cut::Stick, 1, f32::MAX).1 };
+                let fuel = if lamp { self.fill_lamp() } else { self.kindle(i, Cut::Stick, 1, f32::MAX).1 };
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 self.sites.retain(|&h| h != hex);
                 self.lamps.push(Lamp { pos: hex, fuel, oil: lamp });
@@ -1320,9 +1333,12 @@ impl World {
         let item = Item::Fruit(fruit);
         let friend = !self.is_safe(hex) && self.lit_by_friend(&self.settlers[i]);
         let s = &mut self.settlers[i];
-        // Когда рядом светят, свой факел можно бросить и взяться обеими руками.
+        // Когда рядом светят, свой факел можно бросить, а лампу повесить на пояс, и взяться обеими руками.
         if friend && s.room(item) == 0 {
-            s.torch = 0;
+            match s.lamp {
+                Some(_) => s.put_out(),
+                None => s.torch = 0,
+            }
         }
         let room = s.room(item);
         let Some(tile) = self.tiles.get_mut(&hex).filter(|_| room > 0) else {

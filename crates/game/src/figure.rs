@@ -534,14 +534,27 @@ fn trinket(pen: &Pen, pursuit: Pursuit, look: Look, hand: Vec2, t: f32) {
     }
 }
 
+/// Где держат горящую лампу: рука с огнём всегда поднята.
+pub const HAND_LAMP: Vec2 = vec2(0.37, 1.01);
+
 /// Инструмент по делу: его видно в ближней руке.
 fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
     let flint = look.paint(Color::new(0.58, 0.58, 0.64, 1.0));
-    if s.torch > 0 {
-        pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood);
+    let fanning = matches!(s.plan.front(), Some(Action::Fan));
+    match s.lamp {
+        Some(_) if s.torch > 0 => produce::lamp(pen, HAND_LAMP, 0.11, look),
+        Some(_) if fanning => {
+            produce::lamp(pen, hand + vec2(0.0, 0.07), 0.11, look);
+            let tip = hand + vec2(0.0, 0.07) + produce::wick() * 0.11;
+            pen.dot(tip, 0.025 + 0.010 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
+        }
+        // Погасшая висит на поясе.
+        Some(_) => produce::lamp(pen, vec2(-0.16, 0.42), 0.08, look),
+        None if s.torch > 0 => pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood),
+        None => {}
     }
-    if matches!(s.plan.front(), Some(Action::Fan)) {
+    if fanning && s.lamp.is_none() {
         // Огонёк на конце то ярче, то тише.
         let tip = hand + vec2(0.07, 0.24);
         pen.limb(hand - vec2(0.02, 0.08), tip, 0.05, wood);

@@ -588,7 +588,9 @@ impl Action {
             Action::Eat(item) => item.label(),
             Action::Sleep => "себя".into(),
             Action::Cook => "похлёбку".into(),
-            Action::LightTorch | Action::DouseTorch | Action::Fan => "факел".into(),
+            Action::LightTorch if world.lamp_ready() => "лампу".into(),
+            Action::LightTorch => "факел".into(),
+            Action::DouseTorch | Action::Fan => "огонь".into(),
             Action::Search(Quest::Wood, _) => "лес".into(),
             Action::Search(..) => "еду".into(),
             Action::Build(Item::Lamp, _) | Action::Lamp => "лампу".into(),
@@ -822,8 +824,7 @@ impl World {
                 vec![Fact::Done(Action::Put(Item::Wood(cut), n, Into::Lamp(hex)))]
             }
             Goal::Build(hex) => {
-                let lamp = self.stock(Item::Lamp) + s.carried(Item::Lamp) > 0;
-                let item = if lamp { Item::Lamp } else { Item::Wood(Cut::Stick) };
+                let item = if self.lamp_to_place(s) { Item::Lamp } else { Item::Wood(Cut::Stick) };
                 vec![Fact::Done(Action::Build(item, hex))]
             }
             Goal::Furnish(Piece::Bed, hex) => vec![Fact::Done(Action::Stuff(hex))],

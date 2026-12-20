@@ -340,7 +340,9 @@ impl View {
             }
         }
         for s in world.settlers().iter().filter(|s| s.torch > 0) {
-            halo(self.body(s), 3.5 * self.flicker(s.id as f32 + 0.5), 0.30);
+            // Фитиль горит ровнее палки, и света от него меньше.
+            let sway = if s.lamp.is_some() { 1.0 } else { self.flicker(s.id as f32 + 0.5) };
+            halo(self.body(s), (s.glow() as f32 - 0.5) * sway, 0.30);
         }
     }
 
@@ -1114,7 +1116,10 @@ impl View {
             pen.dot(at, 0.055 * (1.0 - rise), Color::new(0.62, 0.58, 0.78, 0.85 * (1.0 - rise)));
         }
         if s.torch > 0 && !s.asleep() {
-            self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32);
+            match s.lamp {
+                Some(_) => self.flame(pen.to_screen(figure::HAND_LAMP + produce::wick() * 0.11), z * 0.14, s.id as f32),
+                None => self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32),
+            }
         }
         if s.asleep() {
             for k in 0..3 {

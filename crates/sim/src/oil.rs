@@ -11,10 +11,14 @@ use crate::{Fruit, Goal, Hex, Item, Settler, World, noise};
 
 /// Сколько огня в одной мере масла.
 pub(crate) const OIL_FIRE: f32 = 2.5;
+/// Лампа расходует масло одинаково, стоит она или её несут.
+pub(crate) const OIL_BURN: f32 = 1.0 / 900.0;
 /// Столько мер выходит из одной давки.
 const YIELD: u32 = 2;
 /// Про запас держат столько.
 const RESERVE: u32 = 4;
+/// Одну лампу держат у костра для вылазок.
+const HAND_LAMPS: usize = 1;
 /// Сколько ламп люди ставят сами. Остальные — по просьбе.
 const OWN_LAMPS: usize = 2;
 /// Не ближе друг к другу и к костру: два огня рядом ни к чему.
@@ -42,8 +46,77 @@ impl World {
 
     /// Нужна ли поселению ещё одна лампа.
     pub(crate) fn wants_lamp(&self) -> bool {
-        self.stock(Item::Lamp) == 0
-            && (!self.sites.is_empty() || self.lamps.iter().filter(|l| l.oil).count() < OWN_LAMPS)
+        let standing = self.lamps.iter().filter(|l| l.oil).count();
+        let borne = self.settlers.iter().filter(|s| s.lamp.is_some() || s.carried(Item::Lamp) > 0).count();
+        let stored = self.stock(Item::Lamp) as usize;
+        (stored == 0 && !self.sites.is_empty()) || stored + borne + standing < HAND_LAMPS + OWN_LAMPS
+    }
+
+    /// Хватит ли масла, чтобы лампу стоило зажигать.
+    fn has_oil(&self) -> bool {
+        self.stock(Item::Oil) > 0 || self.dregs > OIL_FIRE / 2.0
+    }
+
+    /// Можно ли взять лампу вместо палки.
+    pub fn lamp_ready(&self) -> bool {
+        self.stock(Item::Lamp) > 0 && self.has_oil()
+    }
+
+    /// Можно ли поставить лампу: она в руках или в запасе, и есть что в неё налить.
+    pub(crate) fn lamp_to_place(&self, s: &Settler) -> bool {
+        self.stock(Item::Lamp) + s.carried(Item::Lamp) > 0 && self.has_oil()
+    }
+
+    /// Можно ли поставить её по своей воле, не забрав последнюю у тех, кто ходит во тьму.
+    pub(crate) fn lamp_to_spare(&self, s: &Settler) -> bool {
+        let borne = self.settlers.iter().filter(|o| o.lamp.is_some()).count();
+        let stored = self.stock(Item::Lamp) as usize;
+        self.lamp_to_place(s) && (s.carried(Item::Lamp) > 0 || stored + borne > HAND_LAMPS)
+    }
+
+    /// Налить в лампу: сколько огня в неё вошло.
+    pub(crate) fn fill_lamp(&mut self) -> f32 {
+        if self.stock(Item::Oil) > 0 {
+            *self.stock_mut(Item::Oil) -= 1;
+            return OIL_FIRE;
+        }
+        std::mem::take(&mut self.dregs)
+    }
+
+    /// Слить несгоревшее обратно. Остатки копятся, пока не наберётся мера.
+    pub(crate) fn decant(&mut self, fire: f32) {
+        self.dregs += fire;
+        while self.dregs >= OIL_FIRE {
+            self.dregs -= OIL_FIRE;
+            *self.stock_mut(Item::Oil) += 1;
+        }
+    }
+
+    /// Взять лампу в руку и зажечь.
+    pub(crate) fn take_lamp(&mut self, i: usize) {
+        *self.stock_mut(Item::Lamp) -= 1;
+        let burn = self.fill_lamp() / OIL_BURN;
+        (self.settlers[i].torch, self.settlers[i].lamp) = (burn.round() as u32, Some(0));
+    }
+
+    /// Вернуть лампу к запасам вместе с маслом.
+    pub(crate) fn stow_lamp(&mut self, i: usize) {
+        self.settlers[i].put_out();
+        if let Some(oil) = self.settlers[i].lamp.take() {
+            self.settlers[i].smoulder = None;
+            *self.stock_mut(Item::Lamp) += 1;
+            self.decant(oil as f32 * OIL_BURN);
+        }
+    }
+
+    /// У костра потухшую лампу ставят к запасам.
+    pub(crate) fn shelve_lamps(&mut self) {
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            if s.lamp.is_some() && s.torch == 0 && s.pos.distance(Hex::ORIGIN) <= 1 {
+                self.stow_lamp(i);
+            }
+        }
     }
 
     /// Нужна ли глина на плошку.
@@ -64,7 +137,8 @@ impl World {
         let alone = |goal| self.others_after(i, |g| g == goal) == 0.0;
         let pressed = s.holds(Truth::Press);
         let hungry = self.lamps.iter().any(|l| l.oil && l.fuel < 0.8 * l.capacity());
-        let wanted = !pressed || self.wants_lamp() || hungry;
+        let dry = self.stock(Item::Lamp) > 0 && !self.has_oil();
+        let wanted = !pressed || self.wants_lamp() || hungry || dry;
         if wanted
             && alone(Goal::Press)
             && self.stock(Item::Oil) < RESERVE
@@ -104,6 +178,8 @@ impl World {
         if !self.attempt(i, Craft::Lampwork) {
             return false;
         }
+        // Вышло: масло можно слить, пока лампа не понадобится.
+        *self.stock_mut(Item::Oil) += 1;
         *self.stock_mut(Item::Lamp) += 1;
         self.stats.lamps += 1;
         let name = self.settlers[i].name;

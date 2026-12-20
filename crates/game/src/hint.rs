@@ -66,7 +66,7 @@ pub fn someone(world: &World, s: &Settler) -> Lines {
         (s.chill > 60.0, "Холод"),
         (s.health < 50.0, "Плохое здоровье"),
         (s.fear > 0 && !world.is_safe(s.pos), "Тает во тьме"),
-        (s.torch > 0 && s.torch < 150, "Факел догорает"),
+        (s.torch > 0 && s.torch < 150, if s.lamp.is_some() { "Масло на исходе" } else { "Факел догорает" }),
     ];
     lines.extend(woes.into_iter().filter(|w| w.0).map(|w| w.1.into()));
     lines
@@ -326,7 +326,13 @@ pub fn stocked(world: &World, item: Item) -> Lines {
         Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],
         Item::Cube(Matter::Brick) => &[Truth::BrickHolds],
         Item::Oil => &[Truth::Press, Truth::Lamp],
-        Item::Lamp => &[Truth::Lamp],
+        Item::Lamp => {
+            lines.push("С ней ходят во тьму: светит тусклее факела, зато дольше".into());
+            if !world.lamp_ready() {
+                lines.push("Сейчас в неё нечего налить".into());
+            }
+            &[Truth::Lamp]
+        }
         Item::Fruit(_) | Item::Stew(_) => &[],
     };
     lines.extend(facts(world, truths));

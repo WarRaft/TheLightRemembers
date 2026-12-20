@@ -781,8 +781,8 @@ impl World {
             }
         }
         let light = s.holds(Truth::FireParts) && s.holds(Truth::Burns(Fuel::Wood));
-        let lamp = has(Item::Lamp) && holds(|i| i == Item::Lamp);
-        if lamp && light && self.sites.is_empty() {
+        let lamp = self.lamp_to_place(s) && holds(|i| i == Item::Lamp);
+        if lamp && self.lamp_to_spare(s) && light && self.sites.is_empty() {
             let spot = if let Goal::Build(hex) = s.goal { Some(hex) } else { self.lamp_spot(s) };
             options.extend(spot.filter(|&h| !self.claimed(i, h)).map(|h| (Goal::Build(h), 0.45)));
         }

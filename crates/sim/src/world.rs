@@ -3,6 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use crate::clay::Ware;
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
+use crate::oil::OIL_BURN;
 use crate::ore::Ores;
 use crate::settler::{Garment, NAMES, TORCH_TICKS, Trait};
 use crate::soil::{self, Earth, Pile};
@@ -18,7 +19,6 @@ use crate::{
 pub const TICKS_PER_SECOND: u32 = 10;
 /// Сколько тиков тьма ещё помнит гекс, с которого ушёл свет.
 pub const MEMORY_TICKS: u64 = 20 * TICKS_PER_SECOND as u64;
-pub const TORCH_RADIUS: u32 = 4;
 pub const GROWTH_MAX: u8 = 100;
 /// Сколько порций похлёбки выходит из горшка.
 pub(crate) const STEW_PER_POT: u32 = 3;
@@ -129,7 +129,7 @@ impl Lamp {
         let blazing = if self.fuel > self.capacity() { 2.0 } else { 1.0 };
         match self.oil {
             _ if self.is_fire() => blazing / 130.0,
-            true => 1.0 / 900.0,
+            true => OIL_BURN,
             false => Cut::Stick.fire() / TORCH_TICKS as f32,
         }
     }
@@ -245,6 +245,8 @@ pub struct World {
     /// Откуда игрок лампу убрал: сами люди туда её больше не поставят.
     pub(crate) spurned: Vec<Lamp>,
     pub(crate) kiln: Option<Kiln>,
+    /// Остатки масла, которых не хватает на целую меру.
+    pub(crate) dregs: f32,
     pub(crate) settlers: Vec<Settler>,
     /// Запас у костра, по `Item as usize`.
     stock: [u32; Item::COUNT],
@@ -348,6 +350,7 @@ impl World {
             sites: Vec::new(),
             spurned: Vec::new(),
             kiln: None,
+            dregs: 0.0,
             settlers: Vec::new(),
             stock: [0; Item::COUNT],
             cubes: Pile::default(),
@@ -497,6 +500,7 @@ impl World {
         // От факела ничего не остаётся, а погасшую лампу можно заправить.
         self.lamps.retain(|l| l.is_fire() || l.oil || l.fuel > 0.0);
         self.burn_kiln();
+        self.shelve_lamps();
         match died {
             Some((true, _)) => self.log("Костёр погас".into()),
             Some((_, true)) => self.log("В лампе кончилось масло".into()),
@@ -518,8 +522,7 @@ impl World {
         self.safe = self.light.keys().copied().collect();
 
         // Землю под собой человек помнит и без факела.
-        let people: Vec<_> =
-            self.settlers.iter().map(|s| (s.pos, if s.torch > 0 { TORCH_RADIUS } else { 0 })).collect();
+        let people: Vec<_> = self.settlers.iter().map(|s| (s.pos, s.glow())).collect();
         for (pos, radius) in people {
             if radius > 0 || !self.safe.contains(&pos) {
                 self.flood(pos, radius);
@@ -801,6 +804,7 @@ impl World {
             let lamp = self.lamps.remove(k);
             if lamp.oil {
                 *self.stock_mut(Item::Lamp) += 1;
+                self.decant(lamp.fuel);
                 self.spurned.push(lamp);
             }
         }
@@ -1135,6 +1139,7 @@ mod tests {
         world.lamps.truncate(1);
         world.relight();
         *world.stock_mut(Item::Lamp) += 1;
+        *world.stock_mut(Item::Oil) += 4;
         world.toggle_site(site);
         let lit = world_lit(&mut world, site, 3_000);
         assert_eq!(lit, Some(true), "{:?}", world.log);
@@ -3006,7 +3011,7 @@ mod tests {
         assert!(world.press(0, fruit, 2) && world.stock(Item::Oil) == 2);
         give_clay(&mut world, [1, 0, 0]);
         world.settlers[0].has_rope = true;
-        assert!(world.make_lamp(0) && world.stock(Item::Lamp) == 1 && world.stock(Item::Oil) == 1);
+        assert!(world.make_lamp(0) && world.stock(Item::Lamp) == 1 && world.stock(Item::Oil) == 2);
         assert!(!world.settlers[0].has_rope && world.settlers[0].carry.is_none());
     }
 
@@ -3039,5 +3044,43 @@ mod tests {
         assert!(plan.iter().any(|a| matches!(a, Action::Put(_, _, crate::plan::Into::Kiln(_)))), "{plan:?}");
         world.kiln.as_mut().unwrap().fuel = 5.0;
         assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
+    }
+
+    #[test]
+    fn a_lamp_in_hand_outlasts_a_torch_and_wastes_no_oil() {
+        let mut world = wise(1);
+        let site = Hex::new(1, 0);
+        world.settlers.truncate(1);
+        world.settlers[0].pos = site;
+        let light = |world: &mut World, action| {
+            world.settlers[0].plan = [action].into();
+            let mut work = 0;
+            world.perform(0, action, &mut work);
+        };
+        // Без масла лампа ни к чему: берут палку.
+        *world.stock_mut(Item::Lamp) = 1;
+        light(&mut world, Action::LightTorch);
+        assert_eq!((world.settlers[0].torch, world.settlers[0].lamp), (TORCH_TICKS, None));
+        let torch = world.settlers[0].glow();
+        light(&mut world, Action::DouseTorch);
+        *world.stock_mut(Item::Oil) = 1;
+        light(&mut world, Action::LightTorch);
+        let s = &world.settlers[0];
+        assert!(s.torch > 3 * TORCH_TICKS && s.glow() < torch && s.free_hands() == 1);
+        assert_eq!((world.stock(Item::Lamp), world.stock(Item::Oil)), (0, 0));
+        // Что не сгорело, возвращается, а сгоревшее — нет.
+        world.settlers[0].torch -= 250;
+        light(&mut world, Action::DouseTorch);
+        let s = &world.settlers[0];
+        assert_eq!((s.torch, s.lamp, world.stock(Item::Lamp), world.stock(Item::Oil)), (0, None, 1, 0));
+        assert!(world.dregs > 2.0 && world.dregs < 2.5);
+        // Тень гасит и лампу, но масло остаётся, и её можно раздуть.
+        light(&mut world, Action::LightTorch);
+        let left = world.settlers[0].torch;
+        world.settlers[0].put_out();
+        assert_eq!((world.settlers[0].torch, world.settlers[0].lamp), (0, Some(left)));
+        // У костра потухшую ставят к запасам.
+        world.shelve_lamps();
+        assert_eq!((world.settlers[0].lamp, world.stock(Item::Lamp)), (None, 1));
     }
 }

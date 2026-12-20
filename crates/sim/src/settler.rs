@@ -13,6 +13,9 @@ use crate::{Assay, Knack, Ore, Pursuit};
 
 /// Палка горит быстро, и в руке, и воткнутая в землю.
 pub const TORCH_TICKS: u32 = 600;
+/// Факел яркий, а лампа с одной мерой масла светит как такая же на земле.
+const TORCH_RADIUS: u32 = 4;
+const LAMP_RADIUS: u32 = 3;
 /// Сколько тиков человек выдерживает в полной темноте.
 pub const FEAR_MAX: u32 = 150;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,7 +492,7 @@ impl Goal {
             Goal::Catch(_) => "поймать тень",
             Goal::Haul(_) => "вытащить тень на свет",
             Goal::Struggle => "вырваться",
-            Goal::Fan => "раздуть факел",
+            Goal::Fan => "раздуть огонь",
             Goal::Help(_) => "прийти на помощь",
             Goal::Shout => "позвать на помощь",
             Goal::Watch(_) => "стеречь кромку",
@@ -547,8 +550,10 @@ pub struct Settler {
     pub fear: u32,
     pub moodlets: Vec<Moodlet>,
     pub garments: Vec<Garment>,
-    /// Сколько тиков ещё горит факел; 0 — факела нет.
+    /// Сколько тиков ещё горит огонь в руке, факел или лампа; 0 — огня нет.
     pub torch: u32,
+    /// Лампа при себе и на сколько тиков в ней масла, пока она не горит. Горящая лежит в руке, и счёт ведёт `torch`.
+    pub lamp: Option<u32>,
     /// Сколько ещё прогорит погашенный тенью факел, если его раздуть, и до какого тика он тлеет.
     pub smoulder: Option<(u32, u64)>,
     pub carry: Option<(Item, u32)>,
@@ -657,6 +662,7 @@ impl Settler {
             moodlets: Vec::new(),
             garments: vec![garment(Wear::Shirt, 1), garment(extra, 2)],
             torch: 0,
+            lamp: None,
             smoulder: None,
             carry: None,
             lore: Vec::new(),
@@ -708,7 +714,25 @@ impl Settler {
         self.carry.filter(|c| c.0 == item).map_or(0, |c| c.1)
     }
 
-    /// Факел занимает руку.
+    /// Далеко ли светит огонь в руке. Лампа горит ровно, но тусклее палки.
+    pub fn glow(&self) -> u32 {
+        match self.lamp {
+            _ if self.torch == 0 => 0,
+            Some(_) => LAMP_RADIUS,
+            None => TORCH_RADIUS,
+        }
+    }
+
+    /// Убрать огонь из руки: палку за пояс, а лампу на пояс вместе с маслом.
+    pub(crate) fn put_out(&mut self) {
+        let left = std::mem::take(&mut self.torch);
+        match &mut self.lamp {
+            Some(oil) => *oil += left,
+            None => self.has_stick |= left > 0,
+        }
+    }
+
+    /// Факел занимает руку, и лампа тоже.
     pub fn free_hands(&self) -> u32 {
         if self.torch > 0 { 1 } else { 2 }
     }
