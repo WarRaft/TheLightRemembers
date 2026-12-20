@@ -8,7 +8,7 @@ use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::oil::OIL_FIRE;
 use crate::plan::{Into, Who};
-use crate::rhythm::BAR;
+use crate::rhythm::{BAR, Surface};
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
@@ -29,6 +29,7 @@ const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const WHITTLE_TICKS: u32 = 80;
+const STRETCH_TICKS: u32 = 110;
 const SLICE_TICKS: u32 = 50;
 const TAKE_DOWN_TICKS: u32 = 25;
 const BROACH_TICKS: u32 = 40;
@@ -424,6 +425,16 @@ impl World {
                 }
                 if self.whittle(i) { Done } else { Failed }
             }
+            Action::Stretch => {
+                let s = &self.settlers[i];
+                if !s.has_rope || s.carried(Item::Pelt) == 0 || self.second_crock().is_none() {
+                    return Failed;
+                }
+                if !labour(work, STRETCH_TICKS) {
+                    return Going;
+                }
+                if self.stretch(i) { Done } else { Failed }
+            }
             Action::Inquire(craft) => {
                 if *work == 0 {
                     if self.within_earshot(i).is_empty() {
@@ -445,19 +456,27 @@ impl World {
                 }
                 if self.broach(i, slot) { Done } else { Failed }
             }
-            Action::Drum(_) => {
+            Action::Drum(surface) => {
+                // Кожа могла лопнуть, а горшок понадобиться для еды.
+                if !self.sounds(surface) {
+                    return Failed;
+                }
                 if *work == 0 {
                     self.make_merry(i, true);
                     self.strike_up(i);
                 }
                 *work += 1;
                 if work.is_multiple_of(BAR) {
-                    self.turn_around(i);
+                    self.turn_around(i, surface);
                 }
                 if *work < BAR * self.bars(&self.settlers[i]) {
                     return Going;
                 }
                 self.pass_on(i);
+                self.settlers[i].tapped |= surface == Surface::Pot;
+                if surface == Surface::Drum {
+                    self.wear_drum();
+                }
                 self.settlers[i].feel(("настучались всласть", 5.0), self.tick + FEELING_TICKS);
                 Done
             }

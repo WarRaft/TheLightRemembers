@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::clay::Ware;
+use crate::drum::Drum;
 use crate::fruit::State;
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
@@ -217,6 +218,7 @@ pub struct Stats {
     pub drunk: u32,
     /// Сколько раз стучали, переняли ритм и сколько раз кто-то свалился с хмеля.
     pub jams: u32,
+    pub drums: u32,
     pub tunes: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
@@ -297,6 +299,7 @@ pub struct World {
     /// Палки с плодами у костра.
     pub(crate) racks: Vec<Rack>,
     pub(crate) vats: Vec<Vat>,
+    pub(crate) drum: Option<Drum>,
     /// До какого тика длится посиделка.
     pub(crate) feast_until: u64,
     /// Запас дров по породам.
@@ -396,6 +399,7 @@ impl World {
             mound: None,
             racks: Vec::new(),
             vats: Vec::new(),
+            drum: None,
             feast_until: 0,
             woodpile: Default::default(),
             wardrobe: Vec::new(),
@@ -3660,6 +3664,53 @@ mod tests {
             world.carouse();
         }
         assert!(world.settlers[0].goal == Goal::Sleep && world.stats.floored == 1);
+    }
+
+    #[test]
+    fn a_drum_needs_a_second_pot_and_two_secrets() {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.give_crock();
+        world.give_spare();
+        world.lamps[0].fuel = 25.0;
+        *world.stock_mut(Item::Pelt) = 9;
+        *world.stock_mut(Item::Fiber) = 60;
+        let s = &mut world.settlers[0];
+        (s.pos, s.carry, s.has_rope, s.hunger) = (Hex::new(1, 0), None, false, 10.0);
+        s.truths.retain(|t| t.0 != Truth::Drum);
+        s.realize(Truth::Beat, Source::Seen);
+        s.knacks.clear();
+        let wants = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_drum(0, &mut options);
+            options.iter().any(|o| o.0 == Goal::Stretch)
+        };
+        world.settlers[0].idea_at = 0;
+        assert!(!wants(&world), "кто не стучал по горшку, тому и мысль не придёт");
+        world.settlers[0].tapped = true;
+        assert!(wants(&world));
+        let plan = world.plan(&world.settlers[0], Goal::Stretch).unwrap();
+        assert!(plan.contains(&Action::Twist) && plan.back() == Some(&Action::Stretch), "{plan:?}");
+        for tries in 0.. {
+            assert!(tries < 5, "отвергнутое не повторяют");
+            let s = &mut world.settlers[0];
+            (s.has_rope, s.carry) = (true, Some((Item::Pelt, 1)));
+            world.tick += 7;
+            if world.stretch(0) {
+                break;
+            }
+            assert!(world.second_crock().is_some() && !world.settlers[0].has_rope);
+        }
+        assert!(world.drum().is_some() && world.second_crock().is_none() && world.crock().is_some());
+        assert!(world.settlers[0].holds(Truth::Drum) && world.settlers[0].carry.is_none());
+        assert_eq!(world.surface(&world.settlers[0]), crate::rhythm::Surface::Drum);
+        // Кожа не вечна, а горшок остаётся.
+        let mut played = 0;
+        while world.drum().is_some() {
+            world.wear_drum();
+            played += 1;
+        }
+        assert!((14..=28).contains(&played) && world.second_crock().is_some());
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod body;
 pub mod brew;
 mod clay;
 pub mod craft;
+mod drum;
 pub mod fruit;
 mod garden;
 pub mod hex;

@@ -326,6 +326,8 @@ pub enum Goal {
     Bind,
     /// Выстрогать клин и подсушить остриё.
     Whittle,
+    /// Натянуть мех на второй горшок.
+    Stretch,
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -444,6 +446,7 @@ impl Goal {
                 | Goal::Twist
                 | Goal::Bind
                 | Goal::Whittle
+                | Goal::Stretch
                 | Goal::Mould
                 | Goal::Lay(_)
                 | Goal::Sow(_)
@@ -488,6 +491,7 @@ impl Goal {
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
             Goal::Whittle => "выстрогать клин",
+            Goal::Stretch => "натянуть мех на горшок",
             Goal::Mould => "слепить горшок",
             Goal::Lay(_) => "замостить землю",
             Goal::Sow(_) => "посадить плод",
@@ -676,6 +680,8 @@ pub struct Settler {
     pub tune: Option<Tune>,
     pub(crate) worn: Vec<(Rhythm, f32)>,
     pub(crate) drummed_at: Option<u64>,
+    /// Слышал ли, как гудит горшок.
+    pub(crate) tapped: bool,
     pub grudges: Vec<Grudge>,
     /// Что известно о чужих вкусах.
     pub palates: Vec<Palate>,
@@ -775,6 +781,7 @@ impl Settler {
             tune: None,
             worn: Vec::new(),
             drummed_at: None,
+            tapped: false,
             grudges: Vec::new(),
             palates: Vec::new(),
             relish: None,

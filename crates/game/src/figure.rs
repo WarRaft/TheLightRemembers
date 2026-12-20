@@ -379,7 +379,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
         }
-        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Haft) if working => {
+        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Stretch | Action::Haft)
+            if working =>
+        {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
@@ -614,8 +616,8 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
                 let ends = (vec2(0.08, 0.30), vec2(0.56, 0.30));
                 produce::timber(pen, ends, 0.22, Cut::Log, Color::new(0.45, 0.30, 0.19, 1.0), look);
             }
-            // Горшок тот самый, от костра: его рисует мир.
-            Surface::Pot => {}
+            // Горшок и барабан те самые, от костра: их рисует мир.
+            Surface::Pot | Surface::Drum => {}
             Surface::Cane => {
                 for k in 0..3 {
                     let y = 0.25 + 0.06 * k as f32;

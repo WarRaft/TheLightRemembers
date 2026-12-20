@@ -336,6 +336,7 @@ impl World {
             self.weigh_spoil(i, &mut options);
             self.weigh_brew(i, &mut options);
             self.weigh_rhythm(i, &mut options);
+            self.weigh_drum(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
@@ -384,7 +385,8 @@ impl World {
         let fit = s.health > 70.0 && s.hunger < 65.0 && s.fatigue < 60.0 && s.torch == 0;
         let others = self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Catch(_) | Goal::Haul(_)));
         // Выходят за мехом, а не ради славы.
-        let wanted = self.stock(Item::Pelt) < 4 && self.settlers.iter().any(|o| o.wears(Wear::Cloak).is_none());
+        let cold = self.settlers.iter().any(|o| o.wears(Wear::Cloak).is_none());
+        let wanted = self.stock(Item::Pelt) < 4 && cold || self.wants_hide();
         if !fit || others || !wanted || s.heedless() || self.on_watch(s.id) {
             return;
         }
@@ -1133,6 +1135,7 @@ impl World {
             // Не видно глины — копают глубже: под травой она бывает почти всегда.
             Item::Cube(Matter::Turf) if self.stock(item) < 4 * LAYER => self.turf_need().max(0.7 * self.clay_need()),
             Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
+            Item::Pelt if self.wants_hide() => 0.4,
             _ => 0.0,
         }
     }

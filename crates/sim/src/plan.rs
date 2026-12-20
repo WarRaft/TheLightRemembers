@@ -75,6 +75,8 @@ pub enum Action {
     Bind,
     /// Выстрогать клин и подсушить остриё.
     Whittle,
+    /// Натянуть кожу на горшок.
+    Stretch,
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
     /// Снять с палки высохшее.
@@ -340,6 +342,10 @@ impl Sketch<'_> {
             Action::Sow(..) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Whittle => (self.wedge, self.stick) = (true, false),
+            Action::Stretch => {
+                self.spend(1);
+                self.rope = false;
+            }
             Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
             Action::LightTorch => (self.torch, self.fresh_torch) = (true, true),
@@ -409,6 +415,7 @@ impl Action {
                 vec![Fact::HandsFree, BY_FIRE]
             }
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), BY_FIRE],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Stoke => vec![Fact::Coal, Fact::ByStoke],
@@ -472,6 +479,7 @@ impl Action {
             | Action::Twist
             | Action::Bind
             | Action::Whittle
+            | Action::Stretch
             | Action::Unearth(_)
             | Action::TakeDown(_)
             | Action::Broach(_)
@@ -538,6 +546,7 @@ impl Action {
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
+            Action::Stretch => "натягивать",
             Action::Unearth(_) => "раскапывать",
             Action::TakeDown(_) => "снимать",
             Action::Broach(_) => "открывать",
@@ -635,6 +644,7 @@ impl Action {
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
+            Action::Stretch => "кожу".into(),
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
@@ -822,6 +832,7 @@ impl World {
             Goal::Shift(hex) => vec![Fact::Done(Action::Shift(hex))],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
+            Goal::Stretch => vec![Fact::Done(Action::Stretch)],
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

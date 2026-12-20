@@ -209,6 +209,17 @@ fn fire(world: &World) -> Lines {
         let brew = world.pot().map_or(String::new(), |k| format!(", внутри {} плод", k.label()));
         lines.push(format!("{pot}: {age}{brew}"));
     }
+    if world.second_crock().is_some() {
+        lines.push("Второй горшок стоит без дела".into());
+    }
+    if let Some((wear, ..)) = world.drum() {
+        let skin = match wear {
+            w if w < 0.35 => "кожа тугая",
+            w if w < 0.75 => "кожа вытерлась",
+            _ => "кожа вот-вот лопнет",
+        };
+        lines.push(format!("Барабан: {skin}"));
+    }
     if let Some(dry) = world.drying() {
         lines.push(
             if dry < 1.0 {
@@ -356,7 +367,7 @@ pub fn stocked(world: &World, item: Item) -> Lines {
         Item::Cane => &[hand(Thing::Cane), Truth::Burns(Fuel::Cane)],
         Item::Pelt => {
             lines.extend(worn(world, item).then(|| "Идёт на одежду".into()));
-            &[Truth::Burns(Fuel::Pelt)]
+            &[Truth::Burns(Fuel::Pelt), Truth::Drum]
         }
         Item::Cube(Matter::Clay) => &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay],
         Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],

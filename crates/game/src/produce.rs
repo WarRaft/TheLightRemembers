@@ -263,6 +263,29 @@ fn fired(grade: u8) -> Color {
     soil::color(Cube { matter: Matter::Brick, grade })
 }
 
+/// Барабан: кожа на горшке, стянутая верёвкой. Чем он старше, тем темнее вытерта середина.
+pub fn drum(pen: &Pen, at: Vec2, r: f32, (wear, grade, glazed): (f32, u8, bool), look: Look) {
+    old_crock(pen, at, r, (0.0, grade, glazed), None, look);
+    let (hide, cord) = (look.paint(Color::new(0.87, 0.76, 0.57, 1.0)), look.paint(darker(CORD, 0.8)));
+    // Край кожи свисает, и верёвка идёт по нему зигзагом.
+    pen.oval(at + vec2(0.0, 1.12) * r, vec2(0.90, 0.32) * r, darker(hide, 0.72));
+    for k in 0..6 {
+        let x = -0.75 + 0.25 * k as f32;
+        let (top, low) = (at + vec2(x, 0.98) * r, at + vec2(x + 0.125, 0.52) * r);
+        pen.limb(top, low, 0.07 * r, cord);
+        pen.limb(low, at + vec2(x + 0.25, 0.98) * r, 0.07 * r, cord);
+    }
+    pen.limb(at + vec2(-0.80, 0.98) * r, at + vec2(0.80, 0.98) * r, 0.09 * r, cord);
+    pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.86, 0.27) * r, hide);
+    pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.46, 0.14) * r, darker(hide, 0.95 - 0.40 * wear));
+    if wear >= 0.75 {
+        // Первые надрывы.
+        for x in [-0.5, 0.45] {
+            pen.limb(at + vec2(x, 1.34) * r, at + vec2(x * 0.5, 1.20) * r, 0.05 * r, darker(hide, 0.35));
+        }
+    }
+}
+
 /// Обожжённый горшок: чем он старше, тем больше копоти и трещин.
 pub fn old_crock(pen: &Pen, at: Vec2, r: f32, (wear, grade, glazed): (f32, u8, bool), brew: Option<Kind>, look: Look) {
     crock(pen, at, r, darker(fired(grade), 1.0 - 0.35 * wear), look);
@@ -845,6 +868,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
                 Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
                 Aspect::Leaven | Aspect::Warmth => cup(pen, c, 0.06, PLUM, look),
+                Aspect::Hide | Aspect::Tension => drum(pen, c - vec2(0.0, 0.06), 0.07, (0.0, 1, false), look),
                 Aspect::Slice | Aspect::Store => aged(pen, c, 0.055, PLUM, Age::of(State::Dried), look),
                 Aspect::Cover | Aspect::Smoke => soil::cube(pen, c, 0.06, TURF, look),
                 Aspect::Taper | Aspect::Char => wedge(pen, c, vec2(0.0, -1.0), 0.08, 0.0, look),
@@ -980,6 +1004,12 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 let (y, r) = if k % 2 == 0 { (-0.03, 0.042) } else { (0.03, 0.024) };
                 pen.dot(at + vec2(x, y), r, ink);
             }
+        }
+        Note::Truth(Truth::Drum) => {
+            crock(pen, at + vec2(left - 0.02, -0.06), 0.065, fired(1), look);
+            pen.oval(at + vec2(-0.04, 0.0), vec2(0.055, 0.035), look.paint(Color::new(0.34, 0.29, 0.46, 1.0)));
+            rope(pen, at + vec2(0.06, 0.0), 0.035, look);
+            drum(pen, at + vec2(right, -0.06), 0.07, (0.0, 1, false), look);
         }
         Note::Truth(Truth::Foams) => {
             bowl(pen, at + vec2(left, 0.01), 0.075, PLUM, look);

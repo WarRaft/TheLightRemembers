@@ -77,6 +77,7 @@ impl Pursuit {
             | Goal::Forge
             | Goal::Haft
             | Goal::Whittle
+            | Goal::Stretch
             | Goal::Shift(_)
             | Goal::Refit(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,

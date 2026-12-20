@@ -27,6 +27,7 @@ impl Goal {
                 | Goal::Burn(_)
                 | Goal::Bind
                 | Goal::Whittle
+                | Goal::Stretch
                 | Goal::Mould
                 | Goal::Harden
                 | Goal::Forge

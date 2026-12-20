@@ -14,13 +14,13 @@ const SHARD_TICKS: u64 = 1_800;
 
 /// Готовый горшок.
 #[derive(Clone, Copy, Debug)]
-struct Crock {
+pub(crate) struct Crock {
     /// Сколько раз в нём варили.
     uses: u32,
     /// Из какой он глины.
-    grade: u8,
+    pub(crate) grade: u8,
     /// Обожжён в печи: стенки блестят, и служит он дольше.
-    glazed: bool,
+    pub(crate) glazed: bool,
 }
 
 /// Что из глины есть у костра.
@@ -29,6 +29,8 @@ pub(crate) struct Ware {
     /// Вылепленный горшок: сколько тиков он уже сохнет и из какой глины.
     raw: Option<(u32, u8)>,
     crock: Option<Crock>,
+    /// Второй горшок. Встанет на место первого, если тот расколется.
+    spare: Option<Crock>,
     shards_until: u64,
 }
 
@@ -41,6 +43,21 @@ impl World {
     /// Готовый горшок: 0 — новый, к 1 вот-вот треснет.
     pub fn crock(&self) -> Option<f32> {
         self.ware.crock.map(|c| c.uses as f32 / self.lasting(c) as f32)
+    }
+
+    /// Второй горшок: из какой он глины и блестит ли.
+    pub fn second_crock(&self) -> Option<(u8, bool)> {
+        self.ware.spare.map(|c| (c.grade, c.glazed))
+    }
+
+    pub(crate) fn take_spare(&mut self) -> Option<Crock> {
+        self.ware.spare.take()
+    }
+
+    /// Освободившийся горшок идёт туда, где его не хватает.
+    pub(crate) fn put_spare(&mut self, crock: Crock) {
+        let place = if self.ware.crock.is_none() { &mut self.ware.crock } else { &mut self.ware.spare };
+        *place = Some(crock);
     }
 
     /// Сколько варок выдержит такой горшок.
@@ -107,10 +124,17 @@ impl World {
             self.stats.cracked += 1;
         } else {
             self.witness(i, Truth::DryHardens);
-            (self.ware.crock, self.ware.shards_until) = (Some(Crock { uses: 0, grade, glazed }), 0);
+            let second = self.ware.crock.is_some();
+            self.put_spare(Crock { uses: 0, grade, glazed });
+            self.ware.shards_until = 0;
             self.stats.pots += 1;
             self.deed(i, crate::Deed::Haul, None);
-            self.log(format!("{name}: горшок готов, теперь можно варить"));
+            let news = if second {
+                "второй горшок готов"
+            } else {
+                "горшок готов, теперь можно варить"
+            };
+            self.log(format!("{name}: {news}"));
         }
         true
     }
@@ -121,7 +145,7 @@ impl World {
         crock.uses += 1;
         let crock = *crock;
         if crock.uses >= self.lasting(crock) {
-            self.ware.crock = None;
+            self.ware.crock = self.ware.spare.take();
             self.ware.shards_until = self.tick + SHARD_TICKS;
             self.log("Старый горшок раскололся".into());
         }
@@ -130,6 +154,11 @@ impl World {
     /// Пережил ли горшок из тёмной глины срок, за который светлый раскололся бы.
     pub(crate) fn outlasted(&self) -> bool {
         self.ware.crock.is_some_and(|c| c.grade == 2 && !c.glazed && c.uses > self.earth.strength(0))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn give_spare(&mut self) {
+        self.ware.spare = Some(Crock { uses: 0, grade: 1, glazed: false });
     }
 
     #[cfg(test)]
@@ -145,6 +174,7 @@ impl World {
             _ if self.potless() => 0.45,
             _ if self.wants_bricks() => 0.30,
             _ if have == 0 && self.wants_bowl() => 0.30,
+            _ if have < POT_CLAY && self.wants_shell() && self.ware.raw.is_none() => 0.28,
             _ => 0.0,
         }
     }
@@ -176,7 +206,7 @@ impl World {
             None => {
                 let clay = self.stock(CLAY).max(s.carried(CLAY)) >= POT_CLAY;
                 let knows = s.holds(Truth::Yields(Tool::Hand, Thing::Clay));
-                if clay && knows && self.ware.crock.is_none() {
+                if clay && knows && (self.ware.crock.is_none() || self.wants_shell()) {
                     options.push((Goal::Mould, eager));
                 }
             }

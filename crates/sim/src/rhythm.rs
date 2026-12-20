@@ -33,13 +33,19 @@ pub enum Surface {
     Pot,
     Cane,
     Stone,
+    Drum,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 4] = [Surface::Log, Surface::Pot, Surface::Cane, Surface::Stone];
+    pub const ALL: [Surface; 5] = [Surface::Log, Surface::Pot, Surface::Cane, Surface::Stone, Surface::Drum];
+
+    /// Насколько глубокий голос трогает сильнее.
+    fn depth(self) -> f32 {
+        if self == Surface::Drum { 0.1 } else { 0.0 }
+    }
 
     pub fn label(self) -> &'static str {
-        ["бревну", "горшку", "бамбуку", "камням"][self as usize]
+        ["бревну", "горшку", "бамбуку", "камням", "барабану"][self as usize]
     }
 }
 
@@ -240,16 +246,37 @@ impl Settler {
 }
 
 impl World {
-    /// По чему этот человек стал бы стучать из того, что есть.
-    pub(crate) fn surface(&self, s: &Settler) -> Surface {
-        let there = |x: &Surface| match x {
+    /// Есть ли по чему стучать.
+    pub(crate) fn sounds(&self, surface: Surface) -> bool {
+        match surface {
             Surface::Log => self.stock(Item::Wood(Cut::Log)) > 0,
             Surface::Pot => self.crock().is_some() && self.pot.is_none(),
             Surface::Cane => self.stock(Item::Cane) > 0,
             Surface::Stone => true,
+            Surface::Drum => self.drum.is_some(),
+        }
+    }
+
+    /// По чему этот человек стал бы стучать из того, что есть.
+    pub(crate) fn surface(&self, s: &Settler) -> Surface {
+        if self.drum.is_some() {
+            return Surface::Drum;
+        }
+        // Кто узнал ритм, тому нравится гулкое.
+        let hollow = |x: &Surface| match x {
+            Surface::Pot => 0.5,
+            Surface::Log | Surface::Cane => 0.2,
+            _ => 0.0,
         };
-        let liking = |x: &Surface| noise::hash(s.face ^ 409, *x as i64, self.whim(s, 419, 2) as i64, 0);
-        Surface::ALL.into_iter().filter(there).max_by_key(liking).unwrap_or(Surface::Stone)
+        let liking = |x: &Surface| {
+            let own = noise::hash01(s.face ^ 409, *x as i64, self.whim(s, 419, 2) as i64, 0);
+            own + if s.holds(Truth::Beat) { hollow(x) } else { 0.0 }
+        };
+        Surface::ALL
+            .into_iter()
+            .filter(|&x| self.sounds(x))
+            .max_by(|a, b| liking(a).total_cmp(&liking(b)))
+            .unwrap_or(Surface::Stone)
     }
 
     pub(crate) fn weigh_rhythm(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
@@ -262,11 +289,12 @@ impl World {
         }
         // Под складный стук ноги сами идут в пляс.
         let heard = self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= SIGHT);
-        if let Some((_, beats, _)) = heard.filter_map(Settler::drumming).next() {
-            if s.relishes(beats) > 0.6
+        if let Some((surface, beats, _)) = heard.filter_map(Settler::drumming).next() {
+            let pull = surface.depth();
+            if s.relishes(beats) + pull > 0.6
                 && let Some(dance) = PASTIMES.iter().position(|p| p.verb == "плясать")
             {
-                options.push((Goal::Pastime(dance as u8), 0.14 + 0.35 * s.boredom / 100.0));
+                options.push((Goal::Pastime(dance as u8), 0.14 + pull + 0.35 * s.boredom / 100.0));
             }
             return;
         }
@@ -282,6 +310,7 @@ impl World {
             return;
         }
         let feast = if self.tick < self.feast_until { 0.12 } else { 0.0 };
+        let pull = pull + if self.drum.is_some() { 0.2 } else { 0.0 };
         options.push((Goal::Drum, (0.10 + 0.45 * s.boredom / 100.0) * (0.5 + pull) + feast));
     }
 
@@ -301,13 +330,13 @@ impl World {
     }
 
     /// Круг отзвучал: его услышали все вокруг, и стучавший решает, что оставить.
-    pub(crate) fn turn_around(&mut self, i: usize) {
+    pub(crate) fn turn_around(&mut self, i: usize, surface: Surface) {
         let Some(mut tune) = self.settlers[i].tune else { return };
         let played = tune.draft.unwrap_or(tune.beats);
         for j in 0..self.settlers.len() {
             let (o, s) = (&self.settlers[j], &self.settlers[i]);
             if j != i && !o.asleep() && self.loudness(s.din(), s.pos, o.pos) > 0.15 {
-                self.listen_to(j, played);
+                self.listen_to(j, played, surface);
             }
         }
         let s = &mut self.settlers[i];
@@ -339,12 +368,13 @@ impl World {
     }
 
     /// Ладный стук радует, надоевший и бестолковый раздражают.
-    fn listen_to(&mut self, j: usize, beats: Rhythm) {
+    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface) {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let grumbles = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0) < 0.06;
         let s = &mut self.settlers[j];
-        let (joy, weary) = (s.relishes(beats), s.weary(beats));
+        let (joy, weary) = (s.relishes(beats) + surface.depth(), s.weary(beats));
         s.hear(beats);
+        s.tapped |= surface == Surface::Pot;
         s.boredom = (s.boredom - 2.0 * joy.max(0.0)).max(0.0);
         let line = match () {
             _ if joy > 0.65 => {

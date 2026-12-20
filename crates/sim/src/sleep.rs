@@ -9,6 +9,7 @@
 //! либо всем разом, либо шуметь потом.
 
 use crate::lore::{Source, Thing, Tool, Truth};
+use crate::rhythm::Surface;
 use crate::settler::Trait;
 use crate::social::{PASTIMES, TALKS};
 use crate::society::{Deed, Value};
@@ -46,6 +47,7 @@ impl Action {
             Action::Shout | Action::Beckon | Action::Forge => 8,
             Action::Extract(Tool::Axe, ..) | Action::Break(Outburst::Rage) => 7,
             Action::Extract(Tool::Stone | Tool::Adze | Tool::Wedge, ..) | Action::Hew(_) => 6,
+            Action::Drum(Surface::Drum) => 8,
             Action::Drum(_) => 6,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
@@ -56,6 +58,7 @@ impl Action {
             Action::Talk(..)
             | Action::Bind
             | Action::Whittle
+            | Action::Stretch
             | Action::Unearth(_)
             | Action::Carve(..)
             | Action::Inscribe(_)

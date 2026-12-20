@@ -28,6 +28,7 @@ impl Action {
             // Насаживают лезвие всегда себе, и ждать с ним некого.
             Action::Bind => Craft::Binding,
             Action::Whittle => Craft::Wedging,
+            Action::Stretch => Craft::Drumming,
             Action::Forge => Craft::Smithing,
             Action::Harden => Craft::Pottery,
             Action::Lamp => Craft::Lampwork,

@@ -352,13 +352,15 @@ pub enum Truth {
     Brew,
     /// Стук, который сложился.
     Beat,
+    /// Горшок с натянутой кожей.
+    Drum,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 46] = [
+    pub const VITAL: [Truth; 47] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -397,6 +399,7 @@ impl Truth {
         Truth::Foams,
         Truth::Brew,
         Truth::Beat,
+        Truth::Drum,
         Truth::Char,
         Truth::Blade,
         Truth::Adze,
@@ -433,6 +436,7 @@ impl Truth {
                 | Truth::Char
                 | Truth::Dries
                 | Truth::Brew
+                | Truth::Drum
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -502,6 +506,7 @@ impl Truth {
             Truth::Dries => ("ломти плода у костра", "сохнут и не гниют"),
             Truth::Foams => ("сладкое, что запенилось", "веселит"),
             Truth::Beat => ("стук с повтором", "ритм"),
+            Truth::Drum => ("горшок, мех и верёвка", "барабан"),
             Truth::Brew => ("сладкие плоды в бамбуке у огня", "бродят в брагу"),
             Truth::Compost => ("гниль в земле", "тёмная земля"),
         };

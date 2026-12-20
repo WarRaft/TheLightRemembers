@@ -811,6 +811,15 @@ impl View {
         if let Some(wear) = world.crock().filter(|_| !taken) {
             produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look);
         }
+        // Второй горшок и барабан стоят поодаль от огня.
+        let aside = vec2(0.10, -0.86);
+        if let Some((grade, glazed)) = world.second_crock() {
+            produce::old_crock(&pen, aside, 0.22, (0.0, grade, glazed), None, look);
+        }
+        let played = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Drum, ..))));
+        if let Some(drum) = world.drum().filter(|_| !played) {
+            produce::drum(&pen, aside, 0.26, drum, look);
+        }
     }
 
     /// Языки пламени. `size` — высота в пикселях.
@@ -1177,6 +1186,9 @@ impl View {
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
         figure::draw(pen, s, look, motion, self.time);
+        if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), world.drum()) {
+            produce::drum(&pen, vec2(0.30, 0.08), 0.24, drum, look);
+        }
         if let (Some((Surface::Pot, ..)), Some(wear)) = (s.drumming(), world.crock()) {
             let ware = (wear, world.crock_grades()[1], world.glazed());
             produce::old_crock(&pen, vec2(0.30, 0.10), 0.21, ware, None, look);
