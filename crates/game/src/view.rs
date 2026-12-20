@@ -510,6 +510,13 @@ impl View {
                     self.draw_crockery(world, p, camera.zoom);
                     // Палки стоят вокруг огня и склоняются к нему.
                     let pen = Pen { at: p, scale: camera.zoom, flip: 1.0, turn: 0.0 };
+                    for vat in world.vats() {
+                        // У тёплого бока, в самых углях или поодаль, в тени.
+                        let far = [1.16, 0.40, 1.62][vat.ways[1] as usize % 3];
+                        let x = if vat.slot == 0 { far } else { -far };
+                        let y = if vat.ways[1] == 1 { -0.34 } else { -0.30 };
+                        produce::vat(&pen, vec2(x, y), vat, self.time, self.look(Hex::ORIGIN));
+                    }
                     for rack in world.racks() {
                         let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];
                         let y = if rack.slot < 2 { 0.02 } else { -0.50 };

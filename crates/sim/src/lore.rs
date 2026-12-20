@@ -275,7 +275,7 @@ impl Fuel {
             Item::Cube(Matter::Brick) => Some(Fuel::Brick),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Lamp => None,
+            Item::Lamp | Item::Brew(_) => None,
         }
     }
 
@@ -346,13 +346,17 @@ pub enum Truth {
     Dries,
     /// Гнилое в земле.
     Compost,
+    /// Сладкая похлёбка, которая запенилась.
+    Foams,
+    /// Сладкое, нарочно поставленное бродить.
+    Brew,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 43] = [
+    pub const VITAL: [Truth; 45] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -388,6 +392,8 @@ impl Truth {
         Truth::Rots,
         Truth::Dries,
         Truth::Compost,
+        Truth::Foams,
+        Truth::Brew,
         Truth::Char,
         Truth::Blade,
         Truth::Adze,
@@ -423,6 +429,7 @@ impl Truth {
                 | Truth::Lamp
                 | Truth::Char
                 | Truth::Dries
+                | Truth::Brew
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -490,6 +497,8 @@ impl Truth {
             Truth::Burns(Fuel::Char) => ("древесный уголь", "горит жарко и без дыма"),
             Truth::Rots => ("лежалая еда", "гниёт"),
             Truth::Dries => ("ломти плода у костра", "сохнут и не гниют"),
+            Truth::Foams => ("сладкое, что запенилось", "веселит"),
+            Truth::Brew => ("сладкие плоды в бамбуке у огня", "бродят в брагу"),
             Truth::Compost => ("гниль в земле", "тёмная земля"),
         };
         (what.into(), how)

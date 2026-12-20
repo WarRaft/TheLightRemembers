@@ -264,6 +264,8 @@ impl Hud {
         let soft: Vec<(Item, u32)> = [Item::Fiber, Item::Cane, Item::Pelt, Item::Char, Item::Oil, Item::Lamp]
             .map(|i| (i, world.stock(i)))
             .to_vec();
+        let brews = tlr_sim::Kind::all().map(|k| (Item::Brew(k), world.stock(Item::Brew(k))));
+        let soft: Vec<_> = soft.into_iter().chain(brews).collect();
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
         let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
@@ -336,6 +338,7 @@ impl Hud {
             let pen = Pen { at: vec2(x + 4.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
             match item {
                 Item::Oil => produce::oil(&pen, vec2(0.0, -2.0), 10.0, BRIGHT),
+                Item::Brew(kind) => produce::cup(&pen, vec2(0.0, 0.0), 10.0, kind, BRIGHT),
                 Item::Lamp => produce::lamp(&pen, vec2(0.0, -4.0), 10.0, BRIGHT),
                 Item::Char => produce::char_lumps(&pen, vec2(-1.0, -5.0), 6.0, 3, BRIGHT),
                 _ => produce::tuft(&pen, item, 11.0, BRIGHT),

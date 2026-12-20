@@ -67,6 +67,8 @@ impl Pursuit {
             | Goal::Dry
             | Goal::TakeDown(_)
             | Goal::Dump(_)
+            | Goal::Ferment
+            | Goal::Broach(_)
             | Goal::Char(_)
             | Goal::Press
             | Goal::Lamp
@@ -78,7 +80,7 @@ impl Pursuit {
             | Goal::Shift(_)
             | Goal::Refit(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
-            Goal::Talk(..) | Goal::Gathering | Goal::Treat(_) => Pursuit::Company,
+            Goal::Talk(..) | Goal::Gathering | Goal::Quaff | Goal::Treat(_) => Pursuit::Company,
             Goal::Pastime(_) => Pursuit::Leisure,
             Goal::Explore(..) => Pursuit::Roaming,
             _ => return None,

@@ -6,7 +6,7 @@ use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
-    Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth,
+    Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth, Vat,
 };
 
 use crate::figure::darker;
@@ -164,6 +164,57 @@ pub fn rack(pen: &Pen, at: Vec2, lean: f32, rack: &Rack, look: Look) {
                 pen.dot(spot(t), 0.055 - 0.02 * k, look.paint(tone));
             }
         }
+    }
+}
+
+/// Бамбуковая кружка с пеной. На краю плод, из которого она: по нему и узнают крепость.
+pub fn cup(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
+    cane(pen, at - vec2(0.0, 0.8) * r, at + vec2(0.0, 0.5) * r, 1.3 * r, 1.0, look);
+    let brew = blend(hue(kind.hue), Color::new(0.80, 0.60, 0.28, 1.0), 0.35);
+    pen.limb(at + vec2(0.0, 0.18) * r, at + vec2(0.0, 0.62) * r, 1.2 * r, look.paint(brew));
+    foam(pen, at + vec2(-0.1, 0.95) * r, 0.50 * r, look);
+    fruit(pen, at + vec2(0.62, 0.95) * r, 0.40 * r, kind, look);
+}
+
+fn foam(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let white = look.paint(Color::new(0.97, 0.94, 0.86, 1.0));
+    for (x, y, d) in [(-0.62, 0.0, 0.40), (0.0, 0.14, 0.52), (0.60, 0.02, 0.42)] {
+        pen.dot(at + vec2(x, y) * r, d * r, white);
+    }
+}
+
+/// Бамбук, в котором бродит. По пене и по месту видно, как его поставили.
+pub fn vat(pen: &Pen, at: Vec2, vat: &Vat, time: f32, look: Look) {
+    let [leaven, place] = vat.ways;
+    let top = at + vec2(0.0, 0.36);
+    for x in [-0.07, 0.07] {
+        cane(pen, at + vec2(x, 0.0), top + vec2(x, 0.0), 0.13, if place == 1 { 1.0 - vat.done } else { 1.0 }, look);
+        let brew = blend(hue(vat.kind.hue), Color::new(0.80, 0.60, 0.28, 1.0), 0.35 * vat.done);
+        pen.oval(top + vec2(x, 0.02), vec2(0.055, 0.025), look.paint(brew));
+        // Пенится только то, что и вправду бродит.
+        if [leaven, place] == [0, 0] && vat.done > 0.1 {
+            foam(pen, top + vec2(x, 0.04), 0.06 * (0.4 + 0.6 * vat.done), look);
+        }
+    }
+    // Что внутри, видно по плоду, воткнутому сбоку.
+    fruit(pen, at + vec2(0.0, 0.10), 0.055, vat.kind, look);
+    let bubble = look.paint(Color::new(0.97, 0.94, 0.86, 0.9));
+    match [leaven, place] {
+        [0, 0] if vat.done < 1.0 => {
+            for k in 0..3 {
+                let rise = (time * 0.5 + k as f32 / 3.0).fract();
+                pen.dot(top + vec2(-0.08 + 0.08 * k as f32, 0.08 + 0.14 * rise), 0.016 * (1.0 - rise), bubble);
+            }
+        }
+        // В углях кипит.
+        [_, 1] => {
+            for k in 0..3 {
+                let rise = (time * 1.4 + k as f32 / 3.0).fract();
+                let steam = bubble.with_alpha(0.35 * (1.0 - rise));
+                pen.dot(top + vec2(-0.08 + 0.08 * k as f32, 0.08 + 0.34 * rise), 0.05 * (0.5 + rise), steam);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -793,6 +844,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
                 Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
+                Aspect::Leaven | Aspect::Warmth => cup(pen, c, 0.06, PLUM, look),
                 Aspect::Slice | Aspect::Store => aged(pen, c, 0.055, PLUM, Age::of(State::Dried), look),
                 Aspect::Cover | Aspect::Smoke => soil::cube(pen, c, 0.06, TURF, look),
                 Aspect::Taper | Aspect::Char => wedge(pen, c, vec2(0.0, -1.0), 0.08, 0.0, look),
@@ -919,6 +971,15 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             fruit(pen, at + vec2(left, 0.0), 0.055, PLUM, look);
             blaze(pen, at, look);
             aged(pen, at + vec2(right, 0.0), 0.06, PLUM, Age::of(State::Dried), look);
+        }
+        Note::Truth(Truth::Foams) => {
+            bowl(pen, at + vec2(left, 0.01), 0.075, PLUM, look);
+            cup(pen, at + vec2(right, 0.0), 0.065, PLUM, look);
+        }
+        Note::Truth(Truth::Brew) => {
+            fruit(pen, at + vec2(left, 0.0), 0.055, PLUM, look);
+            blaze(pen, at, look);
+            cup(pen, at + vec2(right, 0.0), 0.065, PLUM, look);
         }
         Note::Truth(Truth::Rots) => {
             fruit(pen, at + vec2(left, 0.0), 0.055, PLUM, look);

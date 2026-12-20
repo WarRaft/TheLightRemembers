@@ -36,10 +36,12 @@ pub enum Aspect {
     Smoke,
     Slice,
     Store,
+    Leaven,
+    Warmth,
 }
 
 impl Aspect {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 19;
     pub const ALL: [Aspect; Self::COUNT] = [
         Aspect::Soak,
         Aspect::Knot,
@@ -58,6 +60,8 @@ impl Aspect {
         Aspect::Smoke,
         Aspect::Slice,
         Aspect::Store,
+        Aspect::Leaven,
+        Aspect::Warmth,
     ];
 
     pub fn label(self) -> &'static str {
@@ -79,6 +83,8 @@ impl Aspect {
             Aspect::Smoke => "дым",
             Aspect::Slice => "нарезка",
             Aspect::Store => "хранение",
+            Aspect::Leaven => "закваска",
+            Aspect::Warmth => "место",
         }
     }
 
@@ -159,6 +165,14 @@ impl Aspect {
                 ("целиком", "снаружи корка, внутри гниль"),
                 ("в кашу", "стекло в золу"),
             ],
+            Aspect::Leaven => [
+                ("подлить старой пены", "забродило"),
+                ("оставить как есть", "скисло"),
+                ("сперва вскипятить", "так и не забродило"),
+            ],
+            Aspect::Warmth => {
+                [("у тёплого бока костра", "бродит ровно"), ("в углях", "сварилось"), ("в тени", "уснуло")]
+            }
             Aspect::Store => [
                 ("подвешивать", "не гниёт"),
                 ("сваливать в кучу", "отсырело и сгнило"),
@@ -190,10 +204,11 @@ pub enum Craft {
     Wedging,
     Charring,
     Drying,
+    Brewing,
 }
 
 impl Craft {
-    pub const ALL: [Craft; 8] = [
+    pub const ALL: [Craft; 9] = [
         Craft::Binding,
         Craft::Pottery,
         Craft::Smithing,
@@ -202,6 +217,7 @@ impl Craft {
         Craft::Wedging,
         Craft::Charring,
         Craft::Drying,
+        Craft::Brewing,
     ];
 
     pub fn label(self) -> &'static str {
@@ -214,6 +230,7 @@ impl Craft {
             Craft::Wedging => "Острить клинья",
             Craft::Charring => "Выжигать уголь",
             Craft::Drying => "Сушить плоды",
+            Craft::Brewing => "Ставить брагу",
         }
     }
 
@@ -227,6 +244,7 @@ impl Craft {
             Craft::Wedging => &[Aspect::Taper, Aspect::Char],
             Craft::Charring => &[Aspect::Cover, Aspect::Smoke],
             Craft::Drying => &[Aspect::Slice, Aspect::Store],
+            Craft::Brewing => &[Aspect::Leaven, Aspect::Warmth],
         }
     }
 }

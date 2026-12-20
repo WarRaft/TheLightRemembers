@@ -11,7 +11,7 @@ use crate::soil::{self, Earth, Pile};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, Rack, sleep};
+use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, Rack, Vat, sleep};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -211,6 +211,10 @@ pub struct Stats {
     pub dried: u32,
     pub soured: u32,
     pub composted: u32,
+    /// Сколько кружек вышло само, нарочно и сколько выпили.
+    pub foamed: u32,
+    pub brewed: u32,
+    pub drunk: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -288,6 +292,9 @@ pub struct World {
     pub(crate) mound: Option<Mound>,
     /// Палки с плодами у костра.
     pub(crate) racks: Vec<Rack>,
+    pub(crate) vats: Vec<Vat>,
+    /// До какого тика длится посиделка.
+    pub(crate) feast_until: u64,
     /// Запас дров по породам.
     pub(crate) woodpile: [Logs; Cut::ALL.len()],
     /// Сшитое, но ещё никем не надетое.
@@ -384,6 +391,8 @@ impl World {
             coal_until: 0,
             mound: None,
             racks: Vec::new(),
+            vats: Vec::new(),
+            feast_until: 0,
             woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
@@ -468,6 +477,7 @@ impl World {
         self.breathe();
         self.burn();
         self.spoil();
+        self.ferment();
         self.dry();
         self.fade();
         self.besiege();
@@ -3549,5 +3559,108 @@ mod tests {
         assert!(world.compost(0, hex));
         assert_eq!(world.tiles[&hex].top().unwrap().grade, grade + 1);
         assert!(world.settlers[0].holds(Truth::Compost));
+    }
+
+    /// Мир, где этот вид сладкий, а соседний горький.
+    fn brewery() -> (World, Kind, Kind) {
+        let (mut world, _) = pantry();
+        let (sweet, bitter) = (Kind::all().next().unwrap(), Kind::all().nth(1).unwrap());
+        for (kind, taste) in [(sweet, 0.9), (bitter, -0.9)] {
+            world.laws[kind.index()].sweeten(taste);
+        }
+        (world, sweet, bitter)
+    }
+
+    #[test]
+    fn only_sweet_stew_foams_and_the_strength_is_in_the_kind() {
+        let (mut world, sweet, bitter) = brewery();
+        assert!(world.strength(sweet).unwrap() > 0.9 && world.strength(bitter).is_none());
+        for kind in [sweet, bitter] {
+            *world.stock_mut(Item::Stew(kind)) = 4;
+        }
+        for _ in 0..100_000 {
+            world.tick += 1;
+            world.spoil();
+            if world.stock(Item::Stew(sweet)) + world.stock(Item::Stew(bitter)) == 0 {
+                break;
+            }
+        }
+        assert_eq!((world.stats.foamed, world.stats.soured), (4, 4));
+        assert_eq!(world.stock(Item::Brew(bitter)), 0);
+    }
+
+    #[test]
+    fn a_cup_cheers_and_too_many_hurt_in_the_morning() {
+        let (mut world, sweet, _) = brewery();
+        *world.stock_mut(Item::Brew(sweet)) = 5;
+        assert!(world.quaff(0, sweet) && world.settlers[0].holds(Truth::Foams) && world.settlers[0].merry());
+        let sober = |world: &mut World| {
+            for _ in 0..8_000 {
+                world.tick += 1;
+                world.ferment();
+            }
+            assert_eq!(world.settlers[0].tipsy, 0.0);
+            world.settlers[0].moodlets.iter().any(|m| m.label == "похмелье")
+        };
+        assert!(!sober(&mut world), "с одной кружки голова не болит");
+        assert!(world.quaff(0, sweet) && world.quaff(0, sweet));
+        // Навеселе в темноту не тянет, но умирать от жажды у костра никто не станет.
+        let far = Goal::Explore(crate::Quest::Wood, Hex::new(30, 0));
+        let s = &world.settlers[0];
+        assert!(world.too_merry(s, far, 0.5) && !world.too_merry(s, far, 2.0) && !world.too_merry(s, Goal::Eat, 0.5));
+        assert!(sober(&mut world));
+    }
+
+    #[test]
+    fn those_who_drink_together_forgive() {
+        let mut forgiven = 0;
+        for n in 0..20 {
+            let (mut world, sweet, _) = brewery();
+            let here = world.settlers[0].pos;
+            world.settlers[1].pos = here;
+            (world.settlers[1].tipsy, world.tick) = (30.0, n * 77);
+            let by = world.settlers[0].id;
+            world.judge(1, by, Deed::Noise, -20.0, None, false);
+            let before = world.settlers[1].hurt_by(by);
+            assert!(before > 0.0);
+            *world.stock_mut(Item::Brew(sweet)) = 2;
+            world.quaff(0, sweet);
+            forgiven += (world.settlers[1].hurt_by(by) < before / 2.0) as u32;
+        }
+        assert!((6..19).contains(&forgiven), "прощают часто, но не всегда: {forgiven}");
+    }
+
+    #[test]
+    fn brew_is_set_on_purpose_once_its_secrets_are_found() {
+        let (mut world, sweet, _) = brewery();
+        world.settlers.truncate(1);
+        world.lamps[0].fuel = 25.0;
+        let fruit = Fruit { kind: sweet, size: Size::Small, state: State::Wilted };
+        *world.stock_mut(Item::Fruit(fruit)) = 60;
+        *world.stock_mut(Item::Cane) = 20;
+        world.ingest(0, Item::Fruit(fruit));
+        let s = &mut world.settlers[0];
+        s.truths.push((Truth::Foams, Source::Seen));
+        (s.carry, s.idea_at, s.hunger, s.goal) = (None, 0, 10.0, Goal::Idle);
+        let mut options = Vec::new();
+        world.weigh_brew(0, &mut options);
+        assert!(options.iter().any(|o| o.0 == Goal::Ferment), "{options:?}");
+        let plan = world.plan(&world.settlers[0], Goal::Ferment).unwrap();
+        assert!(matches!(plan.back(), Some(Action::Put(Item::Fruit(_), _, crate::plan::Into::Vat))), "{plan:?}");
+        for tries in 0.. {
+            assert!(tries < 5, "отвергнутое не повторяют");
+            assert!(world.set_vat(0, fruit, fruit.size.per_pot()));
+            assert!(!world.broach(0, 0), "ещё бродит");
+            for _ in 0..3_001 {
+                world.lamps[0].fuel = 25.0;
+                world.ferment();
+            }
+            if world.broach(0, 0) {
+                break;
+            }
+            assert!(world.vats.is_empty());
+        }
+        assert_eq!(world.stock(Item::Brew(sweet)), 4);
+        assert!(world.settlers[0].holds(Truth::Brew) && world.settlers[0].master_of(Craft::Brewing));
     }
 }

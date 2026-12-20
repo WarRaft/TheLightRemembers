@@ -32,6 +32,8 @@ pub enum Item {
     Fruit(Fruit),
     /// Порция похлёбки из плодов этого вида.
     Stew(Kind),
+    /// Кружка браги из плодов этого вида. Крепость видна по цвету.
+    Brew(Kind),
     /// Мера масла.
     Oil,
     /// Лампа, которую ещё не поставили.
@@ -43,8 +45,8 @@ pub enum Item {
 impl Item {
     const PLAIN: usize = Cut::ALL.len() + 9;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS;
-    /// Три размера в четырёх состояниях и похлёбка.
-    const FOODS: usize = 13;
+    /// Три размера в четырёх состояниях, похлёбка и брага.
+    const FOODS: usize = 14;
 
     pub fn index(self) -> usize {
         match self {
@@ -58,6 +60,7 @@ impl Item {
             Item::Char => Self::PLAIN - 4,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * Self::FOODS + f.state as usize * 3 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
+            Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 13,
         }
     }
 
@@ -93,7 +96,7 @@ impl Item {
             // Высохшее легче и меньше.
             Item::Fruit(f) if f.state == State::Dried => 2 * f.size.fits(hands),
             Item::Fruit(f) => f.size.fits(hands),
-            Item::Stew(_) | Item::Lamp => hands,
+            Item::Stew(_) | Item::Brew(_) | Item::Lamp => hands,
             Item::Oil => 2 * hands,
             Item::Cube(_) => LAYER * hands,
         }
@@ -116,6 +119,7 @@ impl Item {
                 format!("{state}{size}{} плод", f.kind.label())
             }
             Item::Stew(_) => "похлёбка".into(),
+            Item::Brew(_) => "пенное".into(),
             Item::Oil => "масло".into(),
             Item::Lamp => "лампа".into(),
             Item::Char => "древесный уголь".into(),
@@ -303,6 +307,10 @@ pub enum Goal {
     Dry,
     TakeDown(u8),
     Dump(Hex),
+    /// Поставить брагу, открыть готовую, выпить.
+    Ferment,
+    Broach(u8),
+    Quaff,
     /// Выдавить масло.
     Press,
     /// Сделать лампу.
@@ -442,6 +450,9 @@ impl Goal {
                 | Goal::Dry
                 | Goal::TakeDown(_)
                 | Goal::Dump(_)
+                | Goal::Ferment
+                | Goal::Broach(_)
+                | Goal::Quaff
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -482,6 +493,9 @@ impl Goal {
             Goal::Dry => "засушить плоды",
             Goal::TakeDown(_) => "снять сушёное",
             Goal::Dump(_) => "вынести гнилое",
+            Goal::Ferment => "поставить плоды бродить",
+            Goal::Broach(_) => "открыть пенное",
+            Goal::Quaff => "выпить пенного",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -649,6 +663,10 @@ pub struct Settler {
     pub strain: f32,
     /// Срыв и тик, в который он кончится.
     pub outburst: Option<(Outburst, u64)>,
+    /// Сколько хмеля в голове, сколько его было за эту посиделку и когда пил в последний раз.
+    pub tipsy: f32,
+    pub(crate) revelry: f32,
+    pub(crate) drank_at: Option<u64>,
     pub grudges: Vec<Grudge>,
     /// Что известно о чужих вкусах.
     pub palates: Vec<Palate>,
@@ -742,6 +760,9 @@ impl Settler {
             drowsy: false,
             strain: 10.0 + 10.0 * roll(4),
             outburst: None,
+            tipsy: 0.0,
+            revelry: 0.0,
+            drank_at: None,
             grudges: Vec::new(),
             palates: Vec::new(),
             relish: None,

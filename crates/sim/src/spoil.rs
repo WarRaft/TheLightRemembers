@@ -66,6 +66,8 @@ impl World {
                 State::Dried => None,
             },
             Item::Stew(kind) => Some(0.6 * fresh(kind)),
+            // Выдохнется и уйдёт в уксус.
+            Item::Brew(_) => Some(15_000.0),
             _ => None,
         }
     }
@@ -86,8 +88,8 @@ impl World {
             return;
         }
         let taint = if self.rotten() > 0 { TAINT } else { 1.0 };
-        let (mut rotted, mut soured) = (false, false);
-        for item in Item::foods() {
+        let mut rotted = false;
+        for item in Item::foods().chain(Kind::all().map(Item::Brew)) {
             let have = self.stock(item);
             let Some(life) = self.keeps(item).filter(|_| have > 0) else { continue };
             // Гнилому хуже уже не станет, и само оно рассыпается своим чередом.
@@ -108,10 +110,7 @@ impl World {
                     self.stats.rotted += gone;
                     rotted = true;
                 }
-                Item::Stew(_) => {
-                    self.stats.soured += gone;
-                    soured = true;
-                }
+                Item::Stew(kind) => self.turn(kind, gone),
                 _ => {}
             }
         }
@@ -120,9 +119,6 @@ impl World {
         if let Some(i) = seer.filter(|_| rotted) {
             self.discover(i, Truth::Rots, "наблюдение");
             self.settlers[i].speech = Some(("Фу, сгнило!", self.tick + 50));
-        }
-        if soured {
-            self.log("Похлёбка скисла, её вылили".into());
         }
     }
 

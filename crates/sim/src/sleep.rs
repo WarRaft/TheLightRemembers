@@ -278,7 +278,8 @@ impl World {
     /// Во сколько раз меньше хочется шуметь, пока рядом спят. Кто не знает, что шум будит, не думает об этом.
     pub(crate) fn courtesy(&self, s: &Settler, goal: Goal) -> f32 {
         let din = goal.din();
-        if din == 0 || !s.holds(Truth::NoiseWakes) {
+        // Хмельному море по колено, и о спящих он не вспоминает.
+        if din == 0 || !s.holds(Truth::NoiseWakes) || s.merry() {
             return 1.0;
         }
         let place = match goal {

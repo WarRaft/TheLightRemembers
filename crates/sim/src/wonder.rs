@@ -35,6 +35,8 @@ impl Goal {
                 | Goal::Lamp
                 | Goal::Dry
                 | Goal::TakeDown(_)
+                | Goal::Ferment
+                | Goal::Broach(_)
         )
     }
 }

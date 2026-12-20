@@ -184,6 +184,16 @@ fn fire(world: &World) -> Lines {
         0 => lines.push("На палках сохнут плоды".into()),
         _ => lines.push("На палках плоды, их пора снимать".into()),
     }
+    for vat in world.vats() {
+        lines.push(
+            if vat.done < 1.0 {
+                "В бамбуке что-то бродит"
+            } else {
+                "Бамбук пора открывать"
+            }
+            .into(),
+        );
+    }
     match world.hearth().len() {
         0 => {}
         HEARTH => lines.push("Обложен кирпичом и ест меньше дров".into()),
@@ -359,6 +369,11 @@ pub fn stocked(world: &World, item: Item) -> Lines {
                 lines.push("Сейчас в неё нечего налить".into());
             }
             &[Truth::Lamp]
+        }
+        Item::Brew(kind) => {
+            lines = vec![if knows(world, Truth::Foams) { "Брага" } else { "Запенившаяся похлёбка" }.into()];
+            lines.push(format!("Из такого: {} плод", kind.label()));
+            &[Truth::Foams, Truth::Brew]
         }
         Item::Fruit(_) | Item::Stew(_) => &[],
     };

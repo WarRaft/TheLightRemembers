@@ -275,6 +275,13 @@ pub(crate) struct Law {
 }
 
 impl Law {
+    #[cfg(test)]
+    pub(crate) fn sweeten(&mut self, taste: f32) {
+        for savour in [&mut self.raw, &mut self.stewed] {
+            (savour.edible, savour.taste, savour.satiety, savour.force) = (true, taste, 40.0, 0.0);
+        }
+    }
+
     pub(crate) fn all(seed: u64) -> [Law; Kind::COUNT] {
         // До первого горшка живут тем, чего больше всего и что уносят в одной руке: иначе никто бы не дожил.
         let handy = |k: &Kind| size_of(seed, k.index()) != Size::Big;

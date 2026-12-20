@@ -95,6 +95,8 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     let dancing = matches!(s.doing(Slots::LEGS), Some(Action::Pastime(_) | Action::Talk(..)))
         && s.doing(Slots::LEGS).is_some_and(|a| matches!(a.verb(), "плясать" | "танцевать с"));
     let (hop, sway) = if dancing { ((t * 8.0).sin().abs() * 0.12, (t * 4.0).sin() * 0.06) } else { (hop, 0.0) };
+    // Навеселе покачиваются.
+    let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let seated = motion.rest == Rest::Bench;
     let drop = if seated { SIT } else { 0.0 };
@@ -234,6 +236,13 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     }
     pen.limb(vec2(0.075, -0.025), vec2(0.095, -0.05), 0.018, darker(skin, 0.78));
     pen.dot(vec2(0.145, -0.07), 0.035, look.paint(Color::new(0.93, 0.55, 0.46, 1.0)).with_alpha(0.35));
+
+    if s.merry() {
+        let flush = look.paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha((s.tipsy / 60.0).min(0.75));
+        pen.dot(vec2(0.145, -0.07), 0.045, flush);
+        pen.dot(vec2(-0.09, -0.07), 0.045, flush);
+        pen.dot(vec2(0.085, -0.045), 0.03, flush);
+    }
 
     let talking = s.speech.is_some();
     let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
@@ -435,6 +444,10 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
                 }
             }
         }
+        Some(Action::Quaff(_)) if working => {
+            let sip = (t * 1.6).sin().max(0.0);
+            (vec2(0.12, 0.62), vec2(0.36 - 0.18 * sip, 0.72 + 0.36 * sip))
+        }
         // Ладонь козырьком.
         _ if working && s.doing(Slots::HEAD) == Some(Action::Peer) => (idle.0, vec2(0.20, 1.34)),
         _ if s.carry.is_some() => (vec2(0.10, 0.68), vec2(0.26, 0.66)),
@@ -476,6 +489,7 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
             produce::armful(pen, f, n, age, look)
         }
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
+        Some((Item::Brew(kind), _)) => produce::cup(pen, vec2(0.21, 0.74), 0.10, kind, look),
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),
         Some((Item::Char, n)) => produce::char_lumps(pen, vec2(0.20, 0.68), 0.085, n.min(6), look),
@@ -576,6 +590,10 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         return;
     }
     match s.doing(Slots::HANDS) {
+        Some(Action::Quaff(kind)) => {
+            let sip = (t * 1.6).sin().max(0.0);
+            produce::cup(pen, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);
+        }
         Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Press(..) | Action::Strike(_))) => {
             let tool = match a {
                 // Клин уже в бревне, а в руке камень.

@@ -66,6 +66,7 @@ impl World {
         for (goal, score) in &mut options {
             *score = self.settlers[i].sway(*goal, *score);
         }
+        options.retain(|&(goal, score)| !self.too_merry(&self.settlers[i], goal, score));
         let current = self.settlers[i].goal;
         let now = self.tick;
         let given_up = &mut self.settlers[i].given_up;
@@ -333,6 +334,7 @@ impl World {
             self.weigh_oil(i, &mut options);
             self.weigh_char(i, &mut options);
             self.weigh_spoil(i, &mut options);
+            self.weigh_brew(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
@@ -341,7 +343,9 @@ impl World {
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> = (0..PASTIMES.len())
                 .filter(|&p| seat || PASTIMES[p].place != Place::Seat)
-                .filter(|&p| !PASTIMES[p].loud || !self.would_disturb(s))
+                .filter(|&p| !PASTIMES[p].loud || s.merry() || !self.would_disturb(s))
+                // Навеселе тянет петь и плясать.
+                .filter(|&p| !s.merry() || PASTIMES[p].loud)
                 .collect();
             let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
@@ -1102,6 +1106,8 @@ impl World {
         let want = match () {
             _ if !wise => 4.0,
             _ if bare || self.furniture.iter().any(rough) => 12.0,
+            // И на брагу пригодится.
+            _ if self.settlers.iter().any(|s| s.holds(Truth::Foams)) => 4.0,
             _ => return 0.0,
         };
         0.45 * (1.0 - self.stock(Item::Cane) as f32 / want).max(0.0)

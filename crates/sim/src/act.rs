@@ -30,6 +30,8 @@ const BIND_TICKS: u32 = 100;
 const WHITTLE_TICKS: u32 = 80;
 const SLICE_TICKS: u32 = 50;
 const TAKE_DOWN_TICKS: u32 = 25;
+const BROACH_TICKS: u32 = 40;
+const QUAFF_TICKS: u32 = 90;
 const UNEARTH_TICKS: u32 = 90;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
@@ -217,7 +219,7 @@ impl World {
                 if trying && !labour(work, WATCH_FIRE_TICKS) {
                     return Going;
                 }
-                if into == Into::Rack && !labour(work, SLICE_TICKS) {
+                if matches!(into, Into::Rack | Into::Vat) && !labour(work, SLICE_TICKS) {
                     return Going;
                 }
                 let progress = self.put(i, item, n, into);
@@ -435,6 +437,21 @@ impl World {
                     return Going;
                 }
                 if self.inquire(i, craft) { Done } else { Failed }
+            }
+            Action::Broach(slot) => {
+                if !labour(work, BROACH_TICKS) {
+                    return Going;
+                }
+                if self.broach(i, slot) { Done } else { Failed }
+            }
+            Action::Quaff(kind) => {
+                if self.stock(Item::Brew(kind)) == 0 {
+                    return Failed;
+                }
+                if !labour(work, QUAFF_TICKS) {
+                    return Going;
+                }
+                if self.quaff(i, kind) { Done } else { Failed }
             }
             Action::TakeDown(slot) => {
                 if !labour(work, TAKE_DOWN_TICKS) {
@@ -1259,6 +1276,12 @@ impl World {
             Into::Rack => {
                 let Item::Fruit(f) = item else { return Failed };
                 if !self.hang(i, f, n) {
+                    return Failed;
+                }
+            }
+            Into::Vat => {
+                let Item::Fruit(f) = item else { return Failed };
+                if !self.set_vat(i, f, n) {
                     return Failed;
                 }
             }

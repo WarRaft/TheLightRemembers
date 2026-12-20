@@ -538,7 +538,7 @@ impl World {
                     self.store_cubes(&bricks);
                 }
             }
-            Into::Pot | Into::Rack | Into::Soil(_) => return false,
+            Into::Pot | Into::Rack | Into::Vat | Into::Soil(_) => return false,
         }
         true
     }

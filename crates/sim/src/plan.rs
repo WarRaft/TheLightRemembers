@@ -39,6 +39,8 @@ pub enum Into {
     Mound(Hex),
     /// На палку у костра.
     Rack,
+    /// В бамбук, бродить.
+    Vat,
     /// Гнилое в землю.
     Soil(Hex),
 }
@@ -77,6 +79,10 @@ pub enum Action {
     Inquire(Craft),
     /// Снять с палки высохшее.
     TakeDown(u8),
+    /// Открыть перебродившее.
+    Broach(u8),
+    /// Выпить кружку пенного.
+    Quaff(crate::Kind),
     /// Раскопать кучу, которая дотлела.
     Unearth(Hex),
     /// Ковать руду.
@@ -395,7 +401,7 @@ impl Action {
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
-            Action::TakeDown(_) => vec![Fact::HandsFree, BY_FIRE],
+            Action::TakeDown(_) | Action::Broach(_) | Action::Quaff(_) => vec![Fact::HandsFree, BY_FIRE],
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -462,6 +468,8 @@ impl Action {
             | Action::Whittle
             | Action::Unearth(_)
             | Action::TakeDown(_)
+            | Action::Broach(_)
+            | Action::Quaff(_)
             | Action::Mould
             | Action::Lay(..)
             | Action::Sow(..)
@@ -525,6 +533,8 @@ impl Action {
             Action::Whittle => "строгать",
             Action::Unearth(_) => "раскапывать",
             Action::TakeDown(_) => "снимать",
+            Action::Broach(_) => "открывать",
+            Action::Quaff(_) => "пить",
             Action::Inquire(_) => "спрашивать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
@@ -602,6 +612,7 @@ impl Action {
                     Into::Kiln(_) => "печь",
                     Into::Mound(_) => "кучу",
                     Into::Rack => "палку у костра",
+                    Into::Vat => "бамбук",
                     Into::Soil(_) => "землю",
                     Into::Hearth => "кладку у костра",
                 };
@@ -618,6 +629,7 @@ impl Action {
             Action::Whittle => "клин".into(),
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
+            Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
             Action::Inquire(_) => "кто умеет".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
@@ -794,7 +806,7 @@ impl World {
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Cube(Matter::Brick) => return None,
-                Item::Stew(_) | Item::Oil | Item::Lamp | Item::Char => return None,
+                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
@@ -824,6 +836,12 @@ impl World {
                 let (item, n) = self.fruit_to_dry(s)?;
                 vec![Fact::Done(Action::Put(item, n, Into::Rack))]
             }
+            Goal::Ferment => {
+                let (item, n) = self.fruit_to_brew(s)?;
+                vec![Fact::Done(Action::Put(item, n, Into::Vat))]
+            }
+            Goal::Broach(slot) => vec![Fact::Done(Action::Broach(slot))],
+            Goal::Quaff => vec![Fact::Done(Action::Quaff(self.cup()?))],
             Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
             Goal::Dump(hex) => {
                 let (item, n) = self.rot_to_dump(s)?;

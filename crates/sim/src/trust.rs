@@ -36,6 +36,7 @@ impl Action {
                 Craft::Charring
             }
             Action::TakeDown(_) | Action::Put(Item::Fruit(_), _, Into::Rack) => Craft::Drying,
+            Action::Broach(_) | Action::Put(Item::Fruit(_), _, Into::Vat) => Craft::Brewing,
             _ => return None,
         })
     }
