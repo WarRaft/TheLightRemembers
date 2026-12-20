@@ -6,6 +6,7 @@ use crate::craft::Craft;
 use crate::fruit::State;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
+use crate::rhythm::{Rhythm, Tune};
 use crate::society::{Deed, Grudge};
 use crate::soil::{LAYER, Matter, Pile};
 use crate::taste::{Palate, Relish};
@@ -311,6 +312,8 @@ pub enum Goal {
     Ferment,
     Broach(u8),
     Quaff,
+    /// Стучать по тому, что под рукой.
+    Drum,
     /// Выдавить масло.
     Press,
     /// Сделать лампу.
@@ -453,6 +456,7 @@ impl Goal {
                 | Goal::Ferment
                 | Goal::Broach(_)
                 | Goal::Quaff
+                | Goal::Drum
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -496,6 +500,7 @@ impl Goal {
             Goal::Ferment => "поставить плоды бродить",
             Goal::Broach(_) => "открыть пенное",
             Goal::Quaff => "выпить пенного",
+            Goal::Drum => "постучать",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -667,6 +672,10 @@ pub struct Settler {
     pub tipsy: f32,
     pub(crate) revelry: f32,
     pub(crate) drank_at: Option<u64>,
+    /// Свой ритм, приевшиеся ритмы и когда в последний раз стучал.
+    pub tune: Option<Tune>,
+    pub(crate) worn: Vec<(Rhythm, f32)>,
+    pub(crate) drummed_at: Option<u64>,
     pub grudges: Vec<Grudge>,
     /// Что известно о чужих вкусах.
     pub palates: Vec<Palate>,
@@ -763,6 +772,9 @@ impl Settler {
             tipsy: 0.0,
             revelry: 0.0,
             drank_at: None,
+            tune: None,
+            worn: Vec::new(),
+            drummed_at: None,
             grudges: Vec::new(),
             palates: Vec::new(),
             relish: None,

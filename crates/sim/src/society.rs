@@ -404,7 +404,9 @@ impl World {
         let patience = 13.0 + nature(Trait::Kind, 5.0) + nature(Trait::Careful, 3.0)
             - nature(Trait::Grumpy, 4.0)
             - s.strain * 0.06
-            - s.fatigue * 0.03;
+            - s.fatigue * 0.03
+            // Пьяному любая обида кажется последней каплей.
+            - if s.drunk() { s.tipsy * 0.12 } else { 0.0 };
         let sore = s
             .grudges
             .iter()

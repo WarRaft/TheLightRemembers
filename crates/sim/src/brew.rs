@@ -8,7 +8,7 @@ use crate::craft::{Aspect, Craft};
 use crate::fruit::State;
 use crate::lore::Truth;
 use crate::settler::{FEAR_MAX, Trait};
-use crate::{Food, Fruit, Goal, Hex, Item, Kind, Settler, World, noise};
+use crate::{Action, Food, Fruit, Goal, Hex, Item, Kind, Settler, World, noise};
 
 /// Столько стволов бамбука уходит на одну посудину.
 pub(crate) const VAT_CANE: u32 = 2;
@@ -22,6 +22,9 @@ const ENOUGH: f32 = 32.0;
 const SORROW: f32 = 64.0;
 /// С такого хмеля наутро болит голова.
 const TOO_MUCH: f32 = 58.0;
+/// С такого хмеля ноги заплетаются, а с такого уже не держат.
+const DRUNK: f32 = 45.0;
+const SODDEN: f32 = 78.0;
 const SOBERING: f32 = 0.018;
 /// Сколько тиков не тянет выпить снова.
 const THIRST_AGAIN: u64 = 5_000;
@@ -44,6 +47,11 @@ impl Settler {
     /// Заметно ли, что выпил.
     pub fn merry(&self) -> bool {
         self.tipsy > 12.0
+    }
+
+    /// Пьян: шатается, путает слова и дела.
+    pub fn drunk(&self) -> bool {
+        self.tipsy > DRUNK
     }
 }
 
@@ -87,8 +95,11 @@ impl World {
             if s.tipsy > 0.0 {
                 continue;
             }
-            if std::mem::take(&mut s.revelry) > TOO_MUCH {
-                s.feel(("похмелье", -7.0), until);
+            let peak = std::mem::take(&mut s.revelry);
+            if peak > TOO_MUCH {
+                let heavy = peak > SODDEN;
+                s.feel(if heavy { ("тяжёлое похмелье", -12.0) } else { ("похмелье", -7.0) }, until);
+                s.fatigue = (s.fatigue + if heavy { 20.0 } else { 8.0 }).min(100.0);
                 s.thirst = (s.thirst + 30.0).min(100.0);
                 s.speech = Some(("Ох, голова…", self.tick + 50));
             }
@@ -162,6 +173,8 @@ impl World {
         let rested = s.drank_at.is_none_or(|at| self.tick > at + THIRST_AGAIN || self.tick < at + FEAST_TICKS);
         let sorrow = s.strain > 55.0 || s.mood() < 30.0;
         let limit = if sorrow || s.is(Trait::Cheerful) && feast { SORROW } else { ENOUGH };
+        // Кто уже пьян, меры не знает, и остановится не всякий.
+        let limit = if s.drunk() && self.whim(s, 449, 2) == 0 { 100.0 } else { limit };
         // В дозоре не пьют, голодным и больным не до того.
         let fit = s.hunger < 60.0 && s.fatigue < 75.0 && s.health > 50.0 && !self.on_watch(s.id);
         if self.cups() == 0 || !fit || s.tipsy >= limit || !(rested || feast) {
@@ -257,6 +270,76 @@ impl World {
             // Что у трезвого на уме.
             self.settlers[i].speech = Some(("А я ведь не забыл обиду…", now + 50));
             self.tell_tales(i, j);
+        }
+    }
+
+    /// Что творят пьяные.
+    pub(crate) fn carouse(&mut self) {
+        // Раз в несколько секунд у каждого что-нибудь да случится.
+        const SPELL: u64 = 40;
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            let due = (self.tick + 11 * i as u64).is_multiple_of(SPELL);
+            if !due || !s.drunk() || s.asleep() || !self.is_safe(s.pos) || s.spell.is_some() {
+                continue;
+            }
+            let (now, until, name) = (self.tick, self.tick + FEELING_TICKS, s.name);
+            let (me, sodden) = (s.id, s.tipsy > SODDEN);
+            let roll = noise::hash01(self.seed ^ 457, me as i64, now as i64, 0);
+            // Ноги больше не держат: спят там, где упали.
+            if (sodden && (s.fatigue > 55.0 || roll > 0.9)) && s.outburst.is_none() && s.carry.is_none() {
+                self.rethink(i);
+                let s = &mut self.settlers[i];
+                (s.goal, s.plan) = (Goal::Sleep, [Action::Sleep].into());
+                s.fatigue = s.fatigue.max(25.0);
+                self.stats.floored += 1;
+                self.log(format!("{name}: сон там, где свалил хмель"));
+                continue;
+            }
+            let line = match () {
+                _ if sodden && roll < 0.10 => {
+                    let s = &mut self.settlers[i];
+                    s.hunger = (s.hunger + 18.0).min(100.0);
+                    s.thirst = (s.thirst + 15.0).min(100.0);
+                    s.tipsy -= 18.0;
+                    s.feel(("всё обратно", -6.0), until);
+                    "Ой… мне нехорошо…"
+                }
+                _ if roll < 0.28 => "Ик!",
+                _ if roll < 0.36 => {
+                    let pos = self.settlers[i].pos;
+                    let near = |o: &&Settler| o.id != me && !o.asleep() && o.pos.distance(pos) <= 3;
+                    let Some(dear) = self.settlers.iter().find(near).map(|o| o.id) else { continue };
+                    self.change_bond(me, dear, 2.0);
+                    "Я вас всех так люблю!"
+                }
+                _ if roll < 0.42 => "Земля, стой смирно…",
+                _ => continue,
+            };
+            self.settlers[i].speech = Some((line, now + 30));
+        }
+    }
+
+    /// Шаг не туда. Возвращает, потрачен ли на это ход.
+    pub(crate) fn reel_aside(&mut self, i: usize) -> bool {
+        let s = &self.settlers[i];
+        if !s.drunk() || !self.is_safe(s.pos) {
+            return false;
+        }
+        let roll = noise::hash(self.seed ^ 461, s.id as i64, self.tick as i64, 0);
+        match roll % 10 {
+            0..=2 => true,
+            3..=4 => {
+                let aside = s.pos.neighbors()[(roll / 10 % 6) as usize];
+                let open = self.tiles.get(&aside).is_some_and(|t| t.terrain.passable());
+                // К огню и во тьму ноги всё же не несут.
+                if open && self.is_safe(aside) && !self.blocked(aside) && aside != Hex::ORIGIN {
+                    self.settlers[i].pos = aside;
+                    self.settlers[i].path.clear();
+                }
+                true
+            }
+            _ => false,
         }
     }
 

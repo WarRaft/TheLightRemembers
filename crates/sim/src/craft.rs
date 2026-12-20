@@ -12,7 +12,7 @@ use crate::{Fate, Note, Pursuit, Settler, Truth, World, noise};
 
 const FEELING_TICKS: u64 = 1_500;
 
-const SIGHT: u32 = 4;
+pub(crate) const SIGHT: u32 = 4;
 /// Частая ошибка: о ней рассказывают и пишут.
 const PITFALL: u8 = 1;
 
@@ -328,6 +328,10 @@ impl World {
     /// Как человек поступит: если знает, то верно, а иначе наугад, но не так, как уже не вышло.
     pub(crate) fn hunch_at(&self, i: usize, aspect: Aspect) -> u8 {
         let s = &self.settlers[i];
+        // Руки у пьяного не слушаются, даже если он мастер.
+        if s.drunk() && noise::hash01(self.seed ^ 443, s.id as i64, self.tick as i64, aspect as i64) < 0.4 {
+            return 1 + (self.tick % 2) as u8;
+        }
         if s.knows_how(aspect) {
             return 0;
         }

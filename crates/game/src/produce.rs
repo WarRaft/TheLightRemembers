@@ -972,6 +972,15 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             blaze(pen, at, look);
             aged(pen, at + vec2(right, 0.0), 0.06, PLUM, Age::of(State::Dried), look);
         }
+        // Глухой и звонкие по кругу.
+        Note::Truth(Truth::Beat) => {
+            let ink = look.paint(Color::new(0.20, 0.12, 0.08, 1.0));
+            for k in 0..4 {
+                let x = left + (right - left) * k as f32 / 3.0;
+                let (y, r) = if k % 2 == 0 { (-0.03, 0.042) } else { (0.03, 0.024) };
+                pen.dot(at + vec2(x, y), r, ink);
+            }
+        }
         Note::Truth(Truth::Foams) => {
             bowl(pen, at + vec2(left, 0.01), 0.075, PLUM, look);
             cup(pen, at + vec2(right, 0.0), 0.065, PLUM, look);

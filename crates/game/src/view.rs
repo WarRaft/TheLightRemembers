@@ -2,6 +2,7 @@
 
 use crate::produce::Age;
 use std::collections::HashMap;
+use tlr_sim::rhythm::Surface;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
@@ -805,7 +806,9 @@ impl View {
         if world.shards() {
             produce::shards(&pen, vec2(0.42, -0.50), 0.13, look);
         }
-        if let Some(wear) = world.crock() {
+        // Горшок, по которому стучат, на коленях у стучащего.
+        let taken = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Pot, ..))));
+        if let Some(wear) = world.crock().filter(|_| !taken) {
             produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look);
         }
     }
@@ -1174,6 +1177,10 @@ impl View {
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
         figure::draw(pen, s, look, motion, self.time);
+        if let (Some((Surface::Pot, ..)), Some(wear)) = (s.drumming(), world.crock()) {
+            let ware = (wear, world.crock_grades()[1], world.glazed());
+            produce::old_crock(&pen, vec2(0.30, 0.10), 0.21, ware, None, look);
+        }
         // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
         let flakes = (gone * 26.0) as usize;
         for k in 0..flakes {

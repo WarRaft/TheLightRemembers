@@ -5,6 +5,7 @@
 use crate::produce::Age;
 use std::cell::RefCell;
 use tlr_sim::fruit::State;
+use tlr_sim::rhythm::STEPS;
 
 use macroquad::prelude::*;
 use tlr_sim::lore::Source;
@@ -39,12 +40,12 @@ const CRAFT_HEAD: f32 = 27.0;
 /// Нижняя полоса: запасы, скорость и подсказка.
 const BAR: f32 = 44.0;
 const BUTTON: f32 = 34.0;
-/// Четыре скорости и вопрос вместе с зазорами.
-const BUTTONS: f32 = 5.0 * (BUTTON + 6.0) + 10.0;
+/// Четыре скорости, звук и вопрос вместе с зазорами.
+const BUTTONS: f32 = 6.0 * (BUTTON + 6.0) + 10.0;
 /// Высота карточек с портретами.
 const CARD: f32 = 62.0;
 /// Чем управляет игрок.
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 10] = [
     ("левая кнопка", "выбрать человека"),
     ("правая кнопка", "попросить свет"),
     ("Q", "попросить выкопать"),
@@ -52,9 +53,12 @@ const KEYS: [(&str, &str); 9] = [
     ("WASD", "двигать карту"),
     ("колесо", "крутить — ближе, нажать — тянуть"),
     ("C", "к костру"),
+    ("M", "звук"),
     ("пробел", "пауза"),
     ("1, 2, 3", "скорость"),
 ];
+/// Высота строки с ритмом в карточке.
+const TUNE: f32 = 56.0;
 /// Сколько последних впечатлений помещается в досье.
 const SOUL_LINES: usize = 5;
 const LORE_LINES: usize = 9;
@@ -83,6 +87,8 @@ pub struct Hud {
     tab: Tab,
     /// Открыта ли подсказка по управлению.
     help: bool,
+    /// Слышно ли игру.
+    pub sound: bool,
     /// Занятые интерфейсом места: клики по ним не достаются миру.
     taken: Vec<Rect>,
     clicked: Option<Vec2>,
@@ -100,6 +106,7 @@ impl Hud {
             font,
             tab: Tab::Now,
             help: false,
+            sound: true,
             taken: Vec::new(),
             clicked: None,
             hint: RefCell::default(),
@@ -371,6 +378,13 @@ impl Hud {
             ("×10", Some(10), "Вдесятеро быстрее (3)"),
             ("?", None, "Чем управлять"),
         ];
+        let r = Rect::new(left + (BUTTON + 6.0) * 5.0 + 6.0, top, BUTTON, BUTTON);
+        self.card(r, if self.hovered(r) { FLAME } else { FLAME.with_alpha(0.25) });
+        self.tip(r, || vec![if self.sound { "Звук включён (M)" } else { "Звук выключен (M)" }.into()]);
+        note_icon(vec2(r.x + BUTTON / 2.0, r.y + BUTTON / 2.0), self.sound);
+        if self.pressed(r) {
+            self.sound = !self.sound;
+        }
         for (k, (label, value, about)) in buttons.into_iter().enumerate() {
             let r = Rect::new(left + (BUTTON + 6.0) * k as f32 + 6.0, top, BUTTON, BUTTON);
             let on = value.map_or(self.help, |v| v == speed);
@@ -539,6 +553,7 @@ impl Hud {
             Tab::Crafts => {
                 let known = s.truths.iter().filter(|t| t.0.of_craft()).count();
                 148.0
+                    + if s.tune.is_some() { TUNE } else { 0.0 }
                     + part(known, TRUTH_ROW)
                     + part(s.assays.len(), WOOD_ROW)
                     + part(artisans(world, s).count(), TRUTH_ROW)
@@ -798,8 +813,39 @@ impl Hud {
         }
     }
 
+    /// Круг ритма точками: глухие внизу, звонкие над ними.
+    fn tune(&self, world: &World, s: &Settler, x: f32, y: f32, width: f32) {
+        let Some(tune) = s.tune else { return };
+        self.text("Ритм в голове", x, y, 14.0, DIM);
+        let now = s.drumming().map(|d| (s.beat(), d.1));
+        let beats = now.map_or(tune.beats, |n| n.1);
+        let step = width / STEPS as f32;
+        for k in 0..STEPS {
+            let at = vec2(x + step * (k as f32 + 0.5), y + 24.0);
+            let lit = now.is_some_and(|n| n.0 == k);
+            let color = if lit { FLAME } else { PALE };
+            match (beats.strikes(k), beats.deep(k)) {
+                (true, true) => draw_circle(at.x, at.y + 5.0, 5.5, color),
+                (true, false) => draw_circle(at.x, at.y - 6.0, 3.5, color),
+                _ => draw_circle(at.x, at.y, 1.5, if lit { FLAME } else { DIM.with_alpha(0.5) }),
+            }
+        }
+        let from = if tune.by == s.id {
+            "Придумано самостоятельно".into()
+        } else {
+            source(world, Some(tune.by))
+        };
+        self.tip(Rect::new(x, y - 13.0, width, TUNE), || {
+            vec!["Большие точки — глухие удары, малые — звонкие".into(), from, "Что приедается, то переделывают".into()]
+        });
+    }
+
     /// Секреты ремёсел: что помнит, насколько твёрдо и что уже отверг.
     fn tab_crafts(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
+        if s.tune.is_some() {
+            self.tune(world, s, x, y, width);
+            y += TUNE;
+        }
         let begun: Vec<Craft> = begun(s).collect();
         if begun.is_empty() {
             self.text("Ещё не брался ни за какое ремесло", x, y, 14.0, DIM);
@@ -1218,6 +1264,17 @@ fn grade(level: f32) -> Color {
         l if l > 0.6 => GOOD,
         l if l > 0.3 => FAIR,
         _ => BAD,
+    }
+}
+
+/// Нота, а когда тихо — перечёркнутая.
+fn note_icon(c: Vec2, on: bool) {
+    let color = if on { PALE } else { DIM };
+    draw_circle(c.x - 3.0, c.y + 6.0, 4.0, color);
+    draw_line(c.x + 0.5, c.y + 6.0, c.x + 0.5, c.y - 8.0, 2.0, color);
+    draw_line(c.x + 0.5, c.y - 8.0, c.x + 6.5, c.y - 4.0, 2.5, color);
+    if !on {
+        draw_line(c.x - 9.0, c.y + 9.0, c.x + 9.0, c.y - 9.0, 2.0, BAD);
     }
 }
 

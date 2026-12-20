@@ -201,7 +201,7 @@ impl World {
 
         // Светло, но до костра не дойти: лучше перебежать через тьму, чем голодать.
         let cut_off = safe && s.torch == 0 && !s.heedless() && !self.around_fire(u32::MAX).contains(&s.pos);
-        if cut_off && self.haven(s.pos).is_some_and(|h| h != s.pos) {
+        if cut_off && self.haven_for(s).is_some_and(|h| h != s.pos) {
             options.push((Goal::Flee, 3.0));
         }
 
@@ -335,6 +335,7 @@ impl World {
             self.weigh_char(i, &mut options);
             self.weigh_spoil(i, &mut options);
             self.weigh_brew(i, &mut options);
+            self.weigh_rhythm(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
@@ -1050,7 +1051,7 @@ impl World {
     }
 
     /// Станет ли человек шуметь: кто ценит покой, бережёт чужой сон, а кто обещал — держит слово.
-    fn would_disturb(&self, s: &Settler) -> bool {
+    pub(crate) fn would_disturb(&self, s: &Settler) -> bool {
         self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6).any(|o| {
             let deed = if o.asleep() { Deed::Noise } else { Deed::Song };
             let mindful = s.holds(Truth::NoiseWakes) && s.cares(Value::Quiet) > 0.5;

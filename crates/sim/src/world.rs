@@ -215,6 +215,10 @@ pub struct Stats {
     pub foamed: u32,
     pub brewed: u32,
     pub drunk: u32,
+    /// Сколько раз стучали, переняли ритм и сколько раз кто-то свалился с хмеля.
+    pub jams: u32,
+    pub tunes: u32,
+    pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -478,6 +482,7 @@ impl World {
         self.burn();
         self.spoil();
         self.ferment();
+        self.carouse();
         self.dry();
         self.fade();
         self.besiege();
@@ -1126,6 +1131,13 @@ mod tests {
 
         let far = island(30);
         assert_eq!(far.haven(far.settlers[0].pos), Some(far.settlers[0].pos));
+
+        // Сытый подождёт на дальнем островке, а голодный побежит и оттуда.
+        let mut hungry = island(24);
+        assert_eq!(hungry.haven_for(&hungry.settlers[0]), Some(hungry.settlers[0].pos));
+        hungry.settlers[0].hunger = 85.0;
+        run(&mut hungry, 140);
+        assert!(hungry.around_fire(u32::MAX).contains(&hungry.settlers[0].pos));
     }
 
     #[test]
@@ -3609,6 +3621,76 @@ mod tests {
         let s = &world.settlers[0];
         assert!(world.too_merry(s, far, 0.5) && !world.too_merry(s, far, 2.0) && !world.too_merry(s, Goal::Eat, 0.5));
         assert!(sober(&mut world));
+    }
+
+    #[test]
+    fn the_drunk_reel_botch_and_drop_where_they_stand() {
+        let (mut world, _, _) = brewery();
+        world.settlers.truncate(1);
+        world.lamps[0].fuel = 40.0;
+        let s = &mut world.settlers[0];
+        (s.tipsy, s.fatigue, s.hunger, s.carry) = (60.0, 10.0, 10.0, None);
+        assert!(s.drunk());
+        let mut slips = 0;
+        for _ in 0..200 {
+            world.tick += 1;
+            slips += world.reel_aside(0) as u32;
+            assert!(world.is_safe(world.settlers[0].pos), "во тьму ноги не несут");
+        }
+        assert!((60..140).contains(&slips), "{slips}");
+        // И мастер с пьяных глаз ошибается.
+        for aspect in Craft::Brewing.aspects() {
+            world.settlers[0].retain(*aspect, 0, Source::Seen, 1, true);
+        }
+        let botched = |world: &mut World| {
+            (0..100)
+                .filter(|_| {
+                    world.tick += 1;
+                    world.hunch_at(0, Aspect::Leaven) != 0
+                })
+                .count()
+        };
+        assert!((20..60).contains(&botched(&mut world)));
+        world.settlers[0].tipsy = 20.0;
+        assert_eq!(botched(&mut world), 0);
+        // А вусмерть пьяный валится с ног.
+        (world.settlers[0].tipsy, world.settlers[0].fatigue) = (95.0, 60.0);
+        for _ in 0..40 {
+            world.tick += 1;
+            world.carouse();
+        }
+        assert!(world.settlers[0].goal == Goal::Sleep && world.stats.floored == 1);
+    }
+
+    #[test]
+    fn drumming_grows_from_noise_and_never_settles() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            s.pos = Hex::new(1, 0);
+        }
+        let mut songs = Vec::new();
+        for _ in 0..40 {
+            (world.settlers[0].goal, world.settlers[0].plan) =
+                (Goal::Drum, [Action::Drum(crate::rhythm::Surface::Stone)].into());
+            let mut work = 0;
+            while !matches!(
+                world.perform(0, Action::Drum(crate::rhythm::Surface::Stone), &mut work),
+                crate::act::Progress::Done
+            ) {
+                world.tick += 1;
+                world.settlers[0].work = work;
+            }
+            songs.push(world.settlers[0].tune.unwrap().beats);
+        }
+        let ear = world.settlers[0].ear();
+        assert!(songs[39].harmony(ear) > 0.75 && songs[39].harmony(ear) > songs[0].harmony(ear));
+        assert!(world.settlers[0].holds(Truth::Beat) && world.settlers[1].tune.is_some(), "услышавший перенимает");
+        // Ритм надоедает и меняется.
+        let mut late = songs[20..].to_vec();
+        late.sort_by_key(|r| (r.low, r.high));
+        late.dedup();
+        assert!(late.len() > 8, "{}", late.len());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::oil::OIL_FIRE;
 use crate::plan::{Into, Who};
+use crate::rhythm::BAR;
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
@@ -443,6 +444,22 @@ impl World {
                     return Going;
                 }
                 if self.broach(i, slot) { Done } else { Failed }
+            }
+            Action::Drum(_) => {
+                if *work == 0 {
+                    self.make_merry(i, true);
+                    self.strike_up(i);
+                }
+                *work += 1;
+                if work.is_multiple_of(BAR) {
+                    self.turn_around(i);
+                }
+                if *work < BAR * self.bars(&self.settlers[i]) {
+                    return Going;
+                }
+                self.pass_on(i);
+                self.settlers[i].feel(("настучались всласть", 5.0), self.tick + FEELING_TICKS);
+                Done
             }
             Action::Quaff(kind) => {
                 if self.stock(Item::Brew(kind)) == 0 {
@@ -1486,6 +1503,9 @@ impl World {
             return if beaten { Failed } else { Done };
         }
         if !(self.tick + i as u64).is_multiple_of(STEP_TICKS) {
+            return Going;
+        }
+        if self.reel_aside(i) {
             return Going;
         }
         let s = &self.settlers[i];

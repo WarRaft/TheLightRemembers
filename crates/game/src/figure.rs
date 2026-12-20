@@ -3,7 +3,8 @@
 use crate::produce::Age;
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
-use tlr_sim::{Action, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::rhythm::{STEPS, Surface};
+use tlr_sim::{Action, Cut, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -98,7 +99,9 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     // Навеселе покачиваются.
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
-    let seated = motion.rest == Rest::Bench;
+    let drumming = s.drumming();
+    // Стучат сидя.
+    let seated = motion.rest == Rest::Bench || drumming.is_some();
     let drop = if seated { SIT } else { 0.0 };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
 
@@ -322,6 +325,17 @@ fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build:
     pen.dot(hand, 0.055, skin);
 }
 
+/// Насколько подняты руки: та, что бьёт глухо, и та, что звонко.
+fn blows(s: &Settler) -> (f32, f32) {
+    let Some((_, beats, _)) = s.drumming() else { return (0.5, 0.5) };
+    let now = s.beat();
+    let lift = |deep: bool| {
+        let wait = (0..STEPS).find(|&d| beats.strikes(now + d) && beats.deep(now + d) == deep).unwrap_or(4);
+        (wait as f32 / 2.0).min(1.0)
+    };
+    (lift(true), lift(false))
+}
+
 /// Где сейчас кисти: дальняя и ближняя.
 fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let swing = (motion.stride * 4.2).sin() * 0.16 * motion.pace;
@@ -443,6 +457,10 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
                     (vec2(-0.30, 0.74 - wave), vec2(0.36, 0.86 + wave))
                 }
             }
+        }
+        Some(Action::Drum(_)) if working => {
+            let (low, high) = blows(s);
+            (vec2(0.20, 0.46 + 0.26 * high), vec2(0.36, 0.44 + 0.30 * low))
         }
         Some(Action::Quaff(_)) if working => {
             let sip = (t * 1.6).sin().max(0.0);
@@ -590,6 +608,31 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         return;
     }
     match s.doing(Slots::HANDS) {
+        // То, по чему стучат, лежит перед стучащим.
+        Some(Action::Drum(surface)) if s.work > 0 => match surface {
+            Surface::Log => {
+                let ends = (vec2(0.08, 0.30), vec2(0.56, 0.30));
+                produce::timber(pen, ends, 0.22, Cut::Log, Color::new(0.45, 0.30, 0.19, 1.0), look);
+            }
+            // Горшок тот самый, от костра: его рисует мир.
+            Surface::Pot => {}
+            Surface::Cane => {
+                for k in 0..3 {
+                    let y = 0.25 + 0.06 * k as f32;
+                    produce::cane(pen, vec2(0.06 + 0.03 * k as f32, y), vec2(0.54, y), 0.08, 1.0, look);
+                }
+            }
+            Surface::Stone => {
+                for (x, y, r) in [(0.18, 0.28, 0.11), (0.42, 0.28, 0.13)] {
+                    pen.oval(vec2(x, y), vec2(1.0, 0.8) * r, look.paint(Color::new(0.42, 0.40, 0.43, 1.0)));
+                    pen.oval(
+                        vec2(x - 0.02, y + 0.03),
+                        vec2(0.7, 0.5) * r,
+                        look.paint(Color::new(0.56, 0.54, 0.57, 1.0)),
+                    );
+                }
+            }
+        },
         Some(Action::Quaff(kind)) => {
             let sip = (t * 1.6).sin().max(0.0);
             produce::cup(pen, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);

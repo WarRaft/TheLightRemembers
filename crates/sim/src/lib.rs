@@ -22,6 +22,7 @@ mod path;
 pub mod plan;
 pub mod pursuit;
 pub mod record;
+pub mod rhythm;
 pub mod settler;
 pub mod shade;
 pub mod sleep;

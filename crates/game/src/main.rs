@@ -4,6 +4,7 @@ mod hud;
 mod pen;
 mod produce;
 mod soil;
+mod sound;
 mod view;
 
 use hud::{Command, Hud};
@@ -33,6 +34,7 @@ async fn main() {
     let mut world = new_world();
     let mut view = View::new();
     let mut hud = Hud::new();
+    let mut band = sound::Band::new();
     let mut camera = Camera { center: Vec2::ZERO, zoom: 62.0 };
     let mut selected: Option<u32> = None;
     let mut follow = false;
@@ -105,6 +107,9 @@ async fn main() {
                 speed = 0;
             }
         }
+        if is_key_pressed(KeyCode::M) {
+            hud.sound = !hud.sound;
+        }
         if is_key_pressed(KeyCode::C) {
             follow = false;
             camera.center = Vec2::ZERO;
@@ -136,6 +141,16 @@ async fn main() {
             }
             Some(Command::Speed(value)) => speed = value,
             None => {}
+        }
+        // Стук слышен тем лучше, чем ближе к нему камера.
+        let near = |s: &tlr_sim::Settler| {
+            let away = (view.body(s) - camera.center).length();
+            let wide = screen_width() / camera.zoom;
+            (1.15 - away / wide).clamp(0.0, 1.0) * (camera.zoom / 62.0).sqrt().clamp(0.4, 1.0)
+        };
+        match hud.sound {
+            true => band.play(&world, speed, near).await,
+            false => band.hush(),
         }
         next_frame().await
     }

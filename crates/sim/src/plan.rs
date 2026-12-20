@@ -17,10 +17,10 @@ use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::oil::OIL_FIRE;
-use crate::settler::{TORCH_TICKS, Wear};
+use crate::settler::{FEAR_MAX, TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
-use crate::world::{STEADY, TORCH_MIN_FUEL};
+use crate::world::{STEADY, STEP_TICKS, TORCH_MIN_FUEL};
 use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Smoke, Spell, World};
 
 /// Столько дров закладывают в печь за раз.
@@ -83,6 +83,7 @@ pub enum Action {
     Broach(u8),
     /// Выпить кружку пенного.
     Quaff(crate::Kind),
+    Drum(crate::rhythm::Surface),
     /// Раскопать кучу, которая дотлела.
     Unearth(Hex),
     /// Ковать руду.
@@ -252,6 +253,9 @@ struct Sketch<'a> {
     plan: VecDeque<Action>,
 }
 
+/// Насколько островок света хуже дома, в шагах.
+const ISLAND_PENALTY: u32 = 12;
+
 impl Sketch<'_> {
     fn holds(&self, fact: Fact) -> bool {
         match fact {
@@ -401,7 +405,9 @@ impl Action {
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
-            Action::TakeDown(_) | Action::Broach(_) | Action::Quaff(_) => vec![Fact::HandsFree, BY_FIRE],
+            Action::TakeDown(_) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
+                vec![Fact::HandsFree, BY_FIRE]
+            }
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -470,6 +476,7 @@ impl Action {
             | Action::TakeDown(_)
             | Action::Broach(_)
             | Action::Quaff(_)
+            | Action::Drum(_)
             | Action::Mould
             | Action::Lay(..)
             | Action::Sow(..)
@@ -535,6 +542,7 @@ impl Action {
             Action::TakeDown(_) => "снимать",
             Action::Broach(_) => "открывать",
             Action::Quaff(_) => "пить",
+            Action::Drum(_) => "стучать по",
             Action::Inquire(_) => "спрашивать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
@@ -630,6 +638,7 @@ impl Action {
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
+            Action::Drum(surface) => surface.label().into(),
             Action::Inquire(_) => "кто умеет".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
@@ -841,6 +850,7 @@ impl World {
                 vec![Fact::Done(Action::Put(item, n, Into::Vat))]
             }
             Goal::Broach(slot) => vec![Fact::Done(Action::Broach(slot))],
+            Goal::Drum => vec![Fact::Done(Action::Drum(self.surface(s)))],
             Goal::Quaff => vec![Fact::Done(Action::Quaff(self.cup()?))],
             Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
             Goal::Dump(hex) => {
@@ -938,7 +948,7 @@ impl World {
             Goal::Furnish(Piece::Bed, hex) => vec![Fact::Done(Action::Stuff(hex))],
             Goal::Furnish(piece, hex) => vec![Fact::Done(Action::Craft(piece, hex))],
             Goal::Flee => {
-                let haven = self.haven(s.pos);
+                let haven = self.haven_for(s);
                 vec![haven.map_or(Fact::Near(Hex::ORIGIN, 1), |h| Fact::Near(h, 0))]
             }
         })
@@ -1064,7 +1074,24 @@ impl World {
     /// Куда бежать из темноты. Светлый островок, с которого не дойти до костра,
     /// хуже костра, если тот не слишком далеко.
     pub(crate) fn haven(&self, from: Hex) -> Option<Hex> {
-        const ISLAND_PENALTY: u32 = 12;
+        self.refuge(from, ISLAND_PENALTY)
+    }
+
+    /// Кто голоден, тому островок не дом: чем сильнее нужда, тем дальше готовы бежать к костру.
+    pub(crate) fn haven_for(&self, s: &Settler) -> Option<Hex> {
+        let near = self.haven(s.pos);
+        let need = s.hunger.max(s.thirst) - 50.0;
+        if need <= 0.0 || near.is_none_or(|h| self.around_fire(u32::MAX).contains(&h)) {
+            return near;
+        }
+        let home = self.refuge(s.pos, ISLAND_PENALTY + need as u32)?;
+        let left = FEAR_MAX.saturating_sub(s.fear) * 9 / 10 / STEP_TICKS as u32;
+        let steps = self.find_path(s, home, 0, true).map_or(u32::MAX, |p| p.len() as u32);
+        // Когда ждать дольше нельзя, бегут и без верной надежды.
+        if steps <= left || s.hunger > 97.0 { Some(home) } else { near }
+    }
+
+    fn refuge(&self, from: Hex, island: u32) -> Option<Hex> {
         let home = self.around_fire(u32::MAX);
         // Освещённая скала — тоже свет, но на неё не взобраться.
         let open = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && !self.blocked(**h);
@@ -1077,7 +1104,7 @@ impl World {
             let unseen = || blind.get(h).copied().unwrap_or(2 * h.distance(from) + ISLAND_PENALTY);
             steps.get(h).copied().unwrap_or_else(unseen)
         };
-        let cost = |h: &Hex| walk(h) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
+        let cost = |h: &Hex| walk(h) + if home.contains(h) { 0 } else { island };
         self.safe.iter().filter(open).min_by_key(|h| (cost(h), h.q, h.r)).copied()
     }
 
