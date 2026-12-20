@@ -252,9 +252,13 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
         || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
     let mouth = vec2(0.06, -0.115);
+    // Поющий открывает рот на каждой ноте и молчит на вдохе.
+    let note = s.singing().map(|(m, ..)| m.notes[(s.beat() / 2) as usize % m.notes.len()] > 0);
     if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
         pen.oval(mouth, vec2(0.045, 0.055), ink);
-    } else if (talking || chewing) && sour != Some(true) {
+    } else if note == Some(true) {
+        pen.oval(mouth, vec2(0.036, 0.030 + 0.004 * (t * 34.0).sin()), ink);
+    } else if ((talking && note.is_none()) || chewing) && sour != Some(true) {
         let open = (t * 11.0).sin().abs() * 0.03;
         pen.oval(mouth, vec2(0.042, 0.010 + open), ink);
     } else {

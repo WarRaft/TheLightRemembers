@@ -9,6 +9,7 @@ use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::rhythm::{Rhythm, Tune};
 use crate::society::{Deed, Grudge};
 use crate::soil::{LAYER, Matter, Pile};
+use crate::song::Song;
 use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Make, Outburst, Piece, Slots, Spell, noise};
@@ -334,6 +335,7 @@ pub enum Goal {
     Alone,
     /// Попросить сыграть.
     Encore(u32),
+    Chant(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -423,7 +425,9 @@ impl Goal {
             (Goal::Drink(_), Goal::Drink(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
-            (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) => true,
+            (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
+                true
+            }
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
@@ -470,6 +474,7 @@ impl Goal {
                 | Goal::Join(_)
                 | Goal::Alone
                 | Goal::Encore(_)
+                | Goal::Chant(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -518,6 +523,7 @@ impl Goal {
             Goal::Join(_) => "подыграть",
             Goal::Alone => "побыть одному",
             Goal::Encore(_) => "попросить сыграть",
+            Goal::Chant(_) => "подпевать",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -693,6 +699,9 @@ pub struct Settler {
     pub tune: Option<Tune>,
     pub(crate) worn: Vec<(Rhythm, f32)>,
     pub(crate) drummed_at: Option<u64>,
+    /// Свой напев и когда в последний раз пел под стук.
+    pub song: Option<Song>,
+    pub(crate) sang_at: Option<u64>,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
     /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
@@ -802,6 +811,8 @@ impl Settler {
             tune: None,
             worn: Vec::new(),
             drummed_at: None,
+            song: None,
+            sang_at: None,
             tapped: false,
             ardour: 0.0,
             hush: 0.0,

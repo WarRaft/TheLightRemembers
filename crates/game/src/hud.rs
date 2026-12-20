@@ -6,6 +6,7 @@ use crate::produce::Age;
 use std::cell::RefCell;
 use tlr_sim::fruit::State;
 use tlr_sim::rhythm::STEPS;
+use tlr_sim::song::Theme;
 use tlr_sim::spirit::Solace;
 
 use macroquad::prelude::*;
@@ -548,7 +549,10 @@ impl Hud {
                 let sore = if grudges > 0 { 31.0 + 36.0 * grudges as f32 } else { 0.0 };
                 let people = world.settlers().len().saturating_sub(1);
                 let solace = s.solace_known().map(|k| k.1 >= 1.0).collect::<Vec<_>>();
-                let lines = solace.contains(&true) as u32 + solace.contains(&false) as u32 + (s.ardour > 0.25) as u32;
+                let lines = solace.contains(&true) as u32
+                    + solace.contains(&false) as u32
+                    + (s.ardour > 0.25) as u32
+                    + s.song.is_some() as u32;
                 370.0
                     + 19.0 * lines as f32
                     + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
@@ -724,6 +728,15 @@ impl Hud {
                 "Любит музыку"
             };
             self.text(line, x, y, 14.0, if s.misses_music() { FAIR } else { PALE });
+            y += 19.0;
+        }
+        if let Some(song) = s.song {
+            let words = song.theme.line().trim_end_matches('…');
+            let line = match song.theme {
+                Theme::Fallen(name) => format!("Поёт «{words}» — в память: {name}"),
+                _ => format!("Поёт «{words}»"),
+            };
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         y += 12.0;

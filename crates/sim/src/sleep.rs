@@ -49,6 +49,7 @@ impl Action {
             Action::Extract(Tool::Stone | Tool::Adze | Tool::Wedge, ..) | Action::Hew(_) => 6,
             Action::Drum(Surface::Drum) => 8,
             Action::Drum(_) => 6,
+            Action::Chant(_) => 5,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
             Action::Craft(..) | Action::Refit(..) | Action::Build(..) | Action::Strike(_) | Action::Confront(_) => 5,
@@ -93,7 +94,7 @@ impl Goal {
     fn din(self) -> u32 {
         match self {
             Goal::Forge => 8,
-            Goal::Drum | Goal::Join(_) => 6,
+            Goal::Drum | Goal::Join(_) | Goal::Chant(_) => 6,
             Goal::Fell(_) | Goal::Probe(Tool::Axe, ..) => 7,
             Goal::Probe(Tool::Stone | Tool::Adze | Tool::Wedge, ..) => 6,
             Goal::Pastime(p) => Action::Pastime(p).din(),

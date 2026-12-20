@@ -6,6 +6,7 @@ use macroquad::prelude::*;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use tlr_sim::rhythm::{BAR, Rhythm, STEPS, Surface};
+use tlr_sim::song::{Melody, NOTES, SCALE};
 use tlr_sim::{World, noise, world};
 
 const RATE: f32 = 44_100.0;
@@ -70,6 +71,43 @@ fn render(surface: Surface, beats: Rhythm, sway: u32) -> Vec<f32> {
     out
 }
 
+/// Напев голосом: гласная «а» на высоте поющего. Ноты перетекают одна в другую, долгий звук дрожит.
+fn sing(melody: Melody, pitch: f32, sway: u32) -> Vec<f32> {
+    let mut out = vec![0.0; ((SPAN + TAIL) * RATE) as usize];
+    let note = SPAN / NOTES as f32;
+    let (mut phase, mut freq, mut amp, mut held) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for (n, cell) in out.iter_mut().enumerate() {
+        let t = n as f32 / RATE;
+        let k = (t / note) as usize;
+        let degree = if k < NOTES { melody.notes[k] } else { 0 };
+        // Перед молчанием голос отпускают чуть раньше.
+        let rest_next = k + 1 >= NOTES || melody.notes[k + 1] == 0;
+        let sounding = degree > 0 && !(rest_next && t - k as f32 * note > 0.8 * note);
+        if degree > 0 {
+            // Хмельной не попадает в ноту.
+            let off =
+                if sway == 0 { 0.0 } else { 0.6 * sway as f32 * (noise::hash01(sway as u64, k as i64, 3, 0) - 0.5) };
+            let target = pitch * 2f32.powf((SCALE[degree as usize] + off) / 12.0);
+            freq = if freq == 0.0 { target } else { freq + (target - freq) * (1.0 - (-1.0 / (0.025 * RATE)).exp()) };
+        }
+        let (aim, speed) = if sounding { (1.0, 0.015) } else { (0.0, 0.04) };
+        amp += (aim - amp) * (1.0 - (-1.0 / (speed * RATE)).exp());
+        held = if sounding { held + 1.0 / RATE } else { 0.0 };
+        let shake = 1.0 + 0.012 * ((held - 0.08).max(0.0) / 0.1).min(1.0) * (TAU * 5.5 * t).sin();
+        phase = (phase + freq * shake / RATE).fract();
+        if amp < 1e-4 {
+            continue;
+        }
+        let vowel = |f: f32| {
+            1.0 + 3.0 * (-((f - 750.0) / 220.0).powi(2)).exp() + 2.0 * (-((f - 1_200.0) / 260.0).powi(2)).exp()
+        };
+        let body: f32 = (1..=10).map(|h| vowel(h as f32 * freq) / h as f32 * (TAU * h as f32 * phase).sin()).sum();
+        let breath = 0.04 * (2.0 * noise::hash01(9, n as i64, 0, 0) - 1.0);
+        *cell = (0.22 * amp * (body + breath)).tanh();
+    }
+    out
+}
+
 /// Упаковать отсчёты так, как их ждёт проигрыватель.
 fn wav(samples: &[f32]) -> Vec<u8> {
     let (size, rate) = (2 * samples.len() as u32, RATE as u32);
@@ -105,9 +143,9 @@ impl Band {
     }
 
     /// Сыграть то, что сейчас стучат. `near` — насколько стучащий близко к зрителю, 0..1.
-    pub async fn play(&mut self, world: &World, speed: u32, near: impl Fn(&tlr_sim::Settler) -> f32) {
+    pub async fn play(&mut self, world: &World, speed: u32, closeness: impl Fn(&tlr_sim::Settler) -> f32) {
         let now = get_time();
-        let mut all: Vec<_> = world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, near(s)))).collect();
+        let mut all: Vec<_> = world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, closeness(s)))).collect();
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
         let Some(&(s, (_, _, bar), near)) = all.first() else {
             self.last = None;
@@ -130,6 +168,20 @@ impl Band {
             mix.resize(mix.len().max(part.len()), 0.0);
             for (m, p) in mix.iter_mut().zip(part) {
                 *m += p * loud / near.max(0.01);
+            }
+        }
+        // Подпевающих слышно вместе со стуком.
+        let leads: Vec<u32> = all.iter().take(2).map(|x| x.0.id).collect();
+        for who in world.settlers() {
+            let Some((melody, pitch, _, lead)) = who.singing() else { continue };
+            if !leads.contains(&lead) {
+                continue;
+            }
+            let loud = closeness(who);
+            let part = sing(melody, pitch, (who.tipsy / 25.0) as u32);
+            mix.resize(mix.len().max(part.len()), 0.0);
+            for (m, p) in mix.iter_mut().zip(part) {
+                *m += 0.8 * p * loud / near.max(0.01);
             }
         }
         for m in &mut mix {
@@ -169,6 +221,21 @@ mod tests {
             assert!(loud(0.5, 0.6) > 0.1 && out.iter().all(|s| s.abs() <= 1.0));
             assert!(loud(SPAN + TAIL - 0.05, SPAN + TAIL) < 0.02, "без щелчка на стыке");
         }
+    }
+
+    #[test]
+    fn a_voice_sings_rests_and_fades() {
+        let tune = Melody { notes: [1, 2, 3, 0, 1, 2, 3, 1] };
+        let out = sing(tune, 150.0, 0);
+        let note = SPAN / NOTES as f32;
+        let loud = |from: f32, to: f32| {
+            let part = &out[(from * RATE) as usize..(to * RATE) as usize];
+            part.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        assert!(loud(0.05, note) > 0.2, "слышно");
+        assert!(loud(3.6 * note, 4.0 * note) < 0.05, "вдох в паузе");
+        assert!(loud(SPAN + TAIL - 0.05, SPAN + TAIL) < 0.01 && out.iter().all(|s| s.abs() <= 1.0));
+        assert!(out != sing(tune, 200.0, 0) && out != sing(tune, 150.0, 3));
     }
 
     #[test]

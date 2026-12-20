@@ -438,6 +438,25 @@ impl World {
                 }
                 if self.ask_encore(i, id) { Done } else { Failed }
             }
+            Action::Chant(_) => {
+                let lead = self.chant_lead(i);
+                if *work == 0 {
+                    if lead.is_none() {
+                        return Failed;
+                    }
+                    self.make_merry(i, true);
+                    self.strike_song(i);
+                }
+                let Some(beats) = lead.and_then(|j| self.settlers[j].drumming()).map(|d| d.1) else {
+                    self.pass_song(i);
+                    return Done;
+                };
+                *work = lead.map_or(*work + 1, |j| self.in_step(i, j));
+                if work.is_multiple_of(BAR) {
+                    self.sing_round(i, beats);
+                }
+                Going
+            }
             Action::Stretch => {
                 let s = &self.settlers[i];
                 if !s.has_rope || s.carried(Item::Pelt) == 0 || self.second_crock().is_none() {
@@ -478,18 +497,15 @@ impl World {
                 if *work == 0 {
                     self.make_merry(i, true);
                     self.strike_up(i);
-                    // Подыгрывающий вступает с того же места круга.
-                    if let Some(j) = lead {
-                        *work = self.settlers[j].work;
-                        self.stats.duets += 1;
-                    }
+                    self.stats.duets += lead.is_some() as u32;
                 }
                 // Ведущий умолк, и подыгрывать больше некому.
                 if self.settlers[i].goal != Goal::Drum && lead.is_none() {
                     self.pass_on(i);
                     return Done;
                 }
-                *work += 1;
+                // Подыгрывающий держится доли ведущего.
+                *work = lead.map_or(*work + 1, |j| self.in_step(i, j));
                 if work.is_multiple_of(BAR) {
                     self.turn_around(i, surface);
                 }

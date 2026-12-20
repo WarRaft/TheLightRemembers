@@ -30,6 +30,7 @@ pub mod sleep;
 pub mod social;
 pub mod society;
 pub mod soil;
+pub mod song;
 pub mod sound;
 pub mod spirit;
 pub mod spoil;

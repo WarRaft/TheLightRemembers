@@ -10,6 +10,7 @@ use crate::craft::SIGHT;
 use crate::lore::Truth;
 use crate::settler::Trait;
 use crate::social::PASTIMES;
+use crate::song::{Melody, Theme};
 use crate::{Cut, Goal, Item, Settler, World, noise};
 
 /// Долей в одном круге.
@@ -296,6 +297,11 @@ impl World {
         self.settlers.iter().position(|o| o.id == id && o.goal == Goal::Drum && o.drumming().is_some())
     }
 
+    /// На какой доле будет ведущий после этого тика: кто ходит позже, ещё не сделал свой шаг.
+    pub(crate) fn in_step(&self, i: usize, lead: usize) -> u32 {
+        self.settlers[lead].work + (lead > i) as u32
+    }
+
     /// Кто подыгрывает этому человеку.
     fn partner_of(&self, i: usize) -> Option<usize> {
         let id = self.settlers[i].id;
@@ -326,7 +332,7 @@ impl World {
 
     pub(crate) fn weigh_rhythm(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if matches!(s.goal, Goal::Drum | Goal::Join(_)) {
+        if matches!(s.goal, Goal::Drum | Goal::Join(_) | Goal::Chant(_)) {
             return options.push((s.goal, 0.5));
         }
         if s.carry.is_some() || self.is_high() {
@@ -344,6 +350,7 @@ impl World {
                 let love = 0.25 * s.ardour;
                 options.push((Goal::Join(o.id), 0.16 + love + 0.35 * s.boredom / 100.0));
             }
+            self.weigh_song(i, o, beats, options);
             if s.relishes(beats) + pull > 0.6
                 && let Some(dance) = PASTIMES.iter().position(|p| p.verb == "плясать")
             {
@@ -396,11 +403,13 @@ impl World {
             let partner = self.partner_of(i).and_then(|j| self.settlers[j].drumming());
             let heard = partner.map_or(played, |p| played.with(p.1));
             let both = partner.is_some();
+            let singer = self.singer_of(i);
+            let sung = singer.and_then(|k| self.settlers[k].song.map(|s| (s.draft.unwrap_or(s.melody), s.theme)));
             for j in 0..self.settlers.len() {
                 let (o, s) = (&self.settlers[j], &self.settlers[i]);
-                let busy = self.partner_of(i) == Some(j);
+                let busy = self.partner_of(i) == Some(j) || singer == Some(j);
                 if j != i && !busy && !o.asleep() && self.loudness(s.din(), s.pos, o.pos) > 0.15 {
-                    self.listen_to(j, heard, surface, both);
+                    self.listen_to(j, heard, surface, both, sung);
                 }
             }
         }
@@ -440,11 +449,18 @@ impl World {
     }
 
     /// Ладный стук радует, надоевший и бестолковый раздражают.
-    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, both: bool) {
+    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, both: bool, sung: Option<(Melody, Theme)>) {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let grumbles = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0) < 0.06;
         let s = &mut self.settlers[j];
-        let (joy, weary) = (s.relishes(beats) + surface.depth() + if both { 0.06 } else { 0.0 }, s.weary(beats));
+        // Ладная песня поднимает и стук, а нестройная тянет вниз.
+        let voice = sung.map_or(0.0, |(m, _)| 0.3 * (s.fancies(m, Some(beats)) - 0.55));
+        let (joy, weary) =
+            (s.relishes(beats) + surface.depth() + if both { 0.06 } else { 0.0 } + voice, s.weary(beats));
+        // Песню о тех, кого нет, слушают тихо, и от неё светлее.
+        if let Some((_, Theme::Fallen(_))) = sung {
+            s.feel(("песня о тех, кого нет", 5.0), until);
+        }
         s.hear(beats);
         s.tapped |= surface == Surface::Pot;
         s.hush = (s.hush - 2.0).max(0.0);
@@ -452,7 +468,12 @@ impl World {
         let line = match () {
             _ if joy > 0.65 => {
                 let love = 6.0 + 6.0 * s.ardour;
-                s.feel((if both { "двое сыграли складно" } else { "складный ритм" }, love), until);
+                let what = match () {
+                    _ if sung.is_some() => "песня под стук",
+                    _ if both => "двое сыграли складно",
+                    _ => "складный ритм",
+                };
+                s.feel((what, love), until);
                 self.delight(j, joy);
                 return;
             }

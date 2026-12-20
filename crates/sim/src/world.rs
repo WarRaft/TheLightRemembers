@@ -222,6 +222,9 @@ pub struct Stats {
     pub duets: u32,
     pub encores: u32,
     pub tunes: u32,
+    /// Сколько раз пели под стук и сколько раз перенимали напев.
+    pub chants: u32,
+    pub songs: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -3775,11 +3778,45 @@ mod tests {
         let mut fw = 0;
         world.perform(1, Action::Drum(Surface::Stone), &mut fw);
         world.settlers[1].work = fw;
-        assert_eq!(fw, lw + 1, "вступает с той же доли");
+        assert_eq!(fw, lw, "вступает с той же доли");
         // Ведущий закончил, и второй умолкает.
         world.settlers[0].goal = Goal::Idle;
         assert!(matches!(world.perform(1, Action::Drum(Surface::Stone), &mut fw), crate::act::Progress::Done));
         assert_eq!(world.stats.duets, 1);
+    }
+
+    #[test]
+    fn a_singer_joins_the_drum_and_sings_of_the_fallen() {
+        use crate::rhythm::Surface;
+        let mut world = wise(1);
+        world.settlers.truncate(3);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        let gone = world.settlers.pop().unwrap();
+        world.mourn(gone.clone());
+        let lead = world.settlers[0].id;
+        (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Drum, [Action::Drum(Surface::Stone)].into());
+        let mut lw = 0;
+        for _ in 0..13 {
+            world.perform(0, Action::Drum(Surface::Stone), &mut lw);
+            world.settlers[0].work = lw;
+        }
+        (world.settlers[1].goal, world.settlers[1].plan) = (Goal::Chant(lead), [Action::Chant(lead)].into());
+        let (mut fw, mut seen) = (0, false);
+        for _ in 0..200 {
+            world.perform(0, Action::Drum(Surface::Stone), &mut lw);
+            world.settlers[0].work = lw;
+            world.perform(1, Action::Chant(lead), &mut fw);
+            world.settlers[1].work = fw;
+            assert_eq!(fw, lw, "поёт в одном круге со стуком");
+            seen |= world.settlers[1].singing().is_some();
+        }
+        let song = world.settlers[1].song.expect("напев");
+        assert!(seen && song.verses >= 9 && song.theme == crate::song::Theme::Fallen(gone.name), "{song:?}");
+        world.settlers[0].goal = Goal::Idle;
+        assert!(matches!(world.perform(1, Action::Chant(lead), &mut fw), crate::act::Progress::Done));
+        assert_eq!(world.stats.chants, 1);
     }
 
     #[test]
