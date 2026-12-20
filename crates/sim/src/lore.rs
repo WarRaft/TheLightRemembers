@@ -258,7 +258,7 @@ impl Fuel {
             Item::Fruit(_) => Some(Fuel::Fruit),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Stew(_) | Item::Cube(Matter::Brick) | Item::Oil | Item::Lamp => None,
+            Item::Stew(_) | Item::Cube(Matter::Brick) | Item::Oil | Item::Lamp | Item::Char => None,
         }
     }
 
@@ -283,7 +283,7 @@ pub enum Truth {
     Axe,
     /// Палка, заострённая сколом и обожжённая.
     Wedge,
-    /// Руда, огонь и камень.
+    /// Руда, уголь и камень.
     Blade,
     /// Лезвие, палка и верёвка.
     Adze,
@@ -315,13 +315,15 @@ pub enum Truth {
     Press,
     /// Плошка, масло и фитиль.
     Lamp,
+    /// Дерево, тлевшее без воздуха.
+    Char,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 39] = [
+    pub const VITAL: [Truth; 40] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -354,6 +356,7 @@ impl Truth {
         Truth::Burns(Fuel::Clay),
         Truth::DenseClay,
         Truth::Yields(Tool::Stone, Thing::Vein),
+        Truth::Char,
         Truth::Blade,
         Truth::Adze,
         Truth::Yields(Tool::Adze, Thing::Billet),
@@ -386,6 +389,7 @@ impl Truth {
                 | Truth::BrickHolds
                 | Truth::Press
                 | Truth::Lamp
+                | Truth::Char
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -400,7 +404,7 @@ impl Truth {
             Truth::Yields(Tool::Hand, Thing::Tree) => ("дерево", "даёт палки"),
             Truth::Axe => ("палка, скол, верёвка", "топор"),
             Truth::Wedge => ("палка, скол, огонь", "клин"),
-            Truth::Blade => ("руда, огонь, камень", "лезвие"),
+            Truth::Blade => ("руда, уголь, камень", "лезвие"),
             Truth::Adze => ("лезвие, палка, верёвка", "тесло"),
             Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
             Truth::Yields(Tool::Hand, Thing::Clay) => ("глина", "мнётся в руках"),
@@ -412,6 +416,7 @@ impl Truth {
             Truth::BrickHolds => ("кирпич у огня", "копит жар"),
             Truth::FatBurns => ("жирный плод в огне", "вспыхивает"),
             Truth::Press => ("жирный плод под камнем", "масло"),
+            Truth::Char => ("дрова под землёй", "уголь, жарче дров"),
             Truth::Lamp => ("плошка, масло, фитиль", "лампа"),
             Truth::NoiseWakes => ("шум", "будит спящих"),
             Truth::SleepApart => ("постель в стороне", "крепкий сон"),

@@ -64,6 +64,7 @@ impl Pursuit {
             | Goal::Lay(_)
             | Goal::Line
             | Goal::Raise(_)
+            | Goal::Char(_)
             | Goal::Press
             | Goal::Lamp
             | Goal::Harden

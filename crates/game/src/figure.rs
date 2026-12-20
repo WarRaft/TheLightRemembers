@@ -470,6 +470,7 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),
+        Some((Item::Char, n)) => produce::char_lumps(pen, vec2(0.20, 0.68), 0.085, n.min(6), look),
         Some((Item::Fiber, _)) => {
             for k in 0..5 {
                 let x = 0.08 + 0.05 * k as f32;

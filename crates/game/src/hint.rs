@@ -9,8 +9,8 @@ use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::HEARTH;
 use tlr_sim::{
-    Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Terrain,
-    Tile, Truth, World,
+    Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
+    Terrain, Tile, Truth, World,
 };
 
 use crate::view::View;
@@ -112,11 +112,21 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         let state = match () {
             _ if !kiln.done => format!("Кирпичей {} из {KILN}", kiln.bricks.len()),
             _ if world.white_hot() => "Раскалена добела горючей рудой".into(),
+            _ if kiln.lit() && world.coaled() => "Гудит на древесном угле".into(),
             _ if kiln.lit() => "Топится".into(),
             _ => "Холодная: перед делом её топят".into(),
         };
         let name = if kiln.done { "Печь" } else { "Печь ещё складывают" };
         return Some(vec![name.into(), state, "Жар в ней сильнее, чем в костре".into()]);
+    }
+    if world.mound().is_some_and(|m| m.pos == hex) {
+        let (name, state) = match world.smoke() {
+            Smoke::Bare => ("Сложенные дрова", "Их собираются укрыть землёй"),
+            Smoke::White => ("Дрова под землёй", "Тлеют: валит белый дым"),
+            Smoke::Blue => ("Дрова под землёй", "Дым посинел и редеет"),
+            Smoke::Gone => ("Дрова под землёй", "Больше не дымит"),
+        };
+        return Some(vec![name.into(), state.into()]);
     }
     if let Some(f) = world.furniture_at(hex) {
         let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
@@ -169,6 +179,9 @@ fn fire(world: &World) -> Lines {
         Blaze::High => ("Большой огонь", "Дров лишку: они сгорают вдвое быстрее"),
     };
     let mut lines: Lines = vec![name.into(), state.into()];
+    if world.coaled() && world.forge_place() == Hex::ORIGIN {
+        lines.push("В нём раскалённый древесный уголь".into());
+    }
     match world.hearth().len() {
         0 => {}
         HEARTH => lines.push("Обложен кирпичом и ест меньше дров".into()),
@@ -337,6 +350,7 @@ pub fn stocked(world: &World, item: Item) -> Lines {
         Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],
         Item::Cube(Matter::Brick) => &[Truth::BrickHolds],
         Item::Oil => &[Truth::Press, Truth::Lamp],
+        Item::Char => &[Truth::Char, Truth::Blade],
         Item::Lamp => {
             lines.push("С ней ходят во тьму: светит тусклее факела, зато дольше".into());
             if !world.lamp_ready() {

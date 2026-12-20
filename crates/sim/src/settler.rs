@@ -34,10 +34,12 @@ pub enum Item {
     Oil,
     /// Лампа, которую ещё не поставили.
     Lamp,
+    /// Кусок древесного угля.
+    Char,
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 8;
+    const PLAIN: usize = Cut::ALL.len() + 9;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
@@ -49,6 +51,7 @@ impl Item {
             Item::Cane => Self::PLAIN - 1,
             Item::Oil => Self::PLAIN - 2,
             Item::Lamp => Self::PLAIN - 3,
+            Item::Char => Self::PLAIN - 4,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -76,7 +79,7 @@ impl Item {
             // Охапку зажимают и под мышкой.
             Item::Wood(cut) => cut.fits(hands),
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
-            Item::Cane => 4 * hands,
+            Item::Cane | Item::Char => 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) | Item::Lamp => hands,
             Item::Oil => 2 * hands,
@@ -102,6 +105,7 @@ impl Item {
             Item::Stew(_) => "похлёбка".into(),
             Item::Oil => "масло".into(),
             Item::Lamp => "лампа".into(),
+            Item::Char => "древесный уголь".into(),
         }
     }
 }
@@ -280,6 +284,8 @@ pub enum Goal {
     Line,
     /// Сложить печь.
     Raise(Hex),
+    /// Укрыть дрова землёй, а потом раскопать.
+    Char(Hex),
     /// Выдавить масло.
     Press,
     /// Сделать лампу.
@@ -363,6 +369,7 @@ impl Goal {
             | Goal::Lay(h)
             | Goal::Sow(h)
             | Goal::Raise(h)
+            | Goal::Char(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -413,6 +420,7 @@ impl Goal {
                 | Goal::Sow(_)
                 | Goal::Line
                 | Goal::Raise(_)
+                | Goal::Char(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -449,6 +457,7 @@ impl Goal {
             Goal::Sow(_) => "посадить плод",
             Goal::Line => "обложить костёр",
             Goal::Raise(_) => "сложить печь",
+            Goal::Char(_) => "жечь дрова под землёй",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",

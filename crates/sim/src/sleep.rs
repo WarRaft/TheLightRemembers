@@ -55,6 +55,7 @@ impl Action {
             Action::Talk(..)
             | Action::Bind
             | Action::Whittle
+            | Action::Unearth(_)
             | Action::Carve(..)
             | Action::Inscribe(_)
             | Action::Shift(_) => 3,

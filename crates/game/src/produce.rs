@@ -456,6 +456,21 @@ pub fn chunk(pen: &Pen, at: Vec2, r: f32, ore: Ore, look: Look) {
     druse(pen, at - vec2(0.0, 0.8) * r, r, ore, 1, look);
 }
 
+/// Куски древесного угля: чёрные и матовые. Блестит в этом мире только руда.
+pub fn char_lumps(pen: &Pen, at: Vec2, r: f32, n: u32, look: Look) {
+    let paint = |k: f32| look.paint(Color::new(0.20 * k, 0.19 * k, 0.21 * k, 1.0));
+    let spots = [(-1.0, 0.0), (0.9, -0.1), (0.0, 1.0), (1.9, 0.9), (-1.8, 0.9), (0.9, 1.9)];
+    for (x, y) in spots.into_iter().take(n as usize) {
+        let c = at + vec2(x, y) * r;
+        let edge = [vec2(-1.0, -0.5), vec2(0.2, -0.8), vec2(1.0, -0.2), vec2(0.7, 0.7), vec2(-0.5, 0.8)];
+        pen.shape(&edge.map(|p| c + p * r), paint(0.75));
+        let face = [vec2(-0.6, 0.0), vec2(0.4, -0.2), vec2(0.6, 0.6), vec2(-0.4, 0.7)];
+        pen.shape(&face.map(|p| c + p * r), paint(1.55));
+        // Волокна дерева видны и в угле.
+        pen.limb(c + vec2(-0.35, 0.35) * r, c + vec2(0.45, 0.20) * r, 0.14 * r, paint(0.8));
+    }
+}
+
 /// Лезвие: цвет и узор те же, что у руды. Сточенное короче.
 pub fn blade(pen: &Pen, at: Vec2, dir: Vec2, r: f32, ore: Ore, wear: f32, look: Look) {
     let side = vec2(-dir.y, dir.x);
@@ -641,6 +656,13 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             rope(pen, at + vec2(0.02, 0.0), 0.04, look);
             axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, 0.0, look);
         }
+        // Дрова, сверху земля — и чёрные куски.
+        Note::Truth(Truth::Char) => {
+            piece(left, Cut::Billet);
+            soil::cube(pen, at + vec2(left, 0.06), 0.05, TURF, look);
+            blaze(pen, at + vec2(0.0, 0.0), look);
+            char_lumps(pen, at + vec2(right, -0.03), 0.035, 3, look);
+        }
         Note::Truth(Truth::Wedge) => {
             piece(left - 0.02, Cut::Stick);
             flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
@@ -649,7 +671,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
         }
         Note::Truth(Truth::Blade) => {
             chunk(pen, at + vec2(left - 0.02, 0.0), 0.055, ANY, look);
-            blaze(pen, at + vec2(-0.04, 0.0), look);
+            char_lumps(pen, at + vec2(-0.04, -0.02), 0.026, 3, look);
             stone(pen, at + vec2(0.06, 0.0), 0.038, look);
             blade(pen, at + vec2(right, 0.0), vec2(0.0, -1.0), 0.06, ANY, 0.0, look);
         }
@@ -671,6 +693,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
                 Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
+                Aspect::Cover | Aspect::Smoke => soil::cube(pen, c, 0.06, TURF, look),
                 Aspect::Taper | Aspect::Char => wedge(pen, c, vec2(0.0, -1.0), 0.08, 0.0, look),
                 Aspect::Wick | Aspect::Bowl => lamp(pen, c - vec2(0.02, 0.0), 0.055, look),
             }

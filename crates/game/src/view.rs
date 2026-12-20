@@ -10,8 +10,8 @@ use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Blaze, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Piece, Settler, Shade,
-    Tablet, Terrain, Tile, World, noise, record, sleep, world,
+    Action, Blaze, Breed, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece,
+    Settler, Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -446,6 +446,7 @@ impl View {
             Plant(Hex, &'a Tile),
             Light(usize),
             Kiln(&'a Kiln),
+            Mound(&'a Mound),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
             Tablet(&'a Tablet),
@@ -471,6 +472,9 @@ impl View {
         }
         if let Some(kiln) = world.kiln() {
             things.push((kiln.pos.to_plane().into(), Thing::Kiln(kiln)));
+        }
+        if let Some(mound) = world.mound() {
+            things.push((mound.pos.to_plane().into(), Thing::Mound(mound)));
         }
         for f in world.furniture() {
             things.push((place(world, f.pos), Thing::Furniture(f)));
@@ -501,11 +505,19 @@ impl View {
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
                     let level = lamp.fuel / lamp.capacity();
-                    self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
+                    let coaled = world.coaled() && world.forge_place() == Hex::ORIGIN;
+                    self.draw_fire(
+                        p,
+                        camera.zoom,
+                        (world.blaze(), level),
+                        (world.sweltering(), coaled),
+                        world.hearth(),
+                    );
                     self.draw_crockery(world, p, camera.zoom);
                 }
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
                 Thing::Kiln(kiln) => self.draw_kiln(world, p, camera.zoom, kiln),
+                Thing::Mound(mound) => self.draw_mound(world.smoke(), p, camera.zoom, mound),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
@@ -696,7 +708,14 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
+    fn draw_fire(
+        &self,
+        p: Vec2,
+        z: f32,
+        (blaze, level): (Blaze, f32),
+        (sweltering, coaled): (bool, bool),
+        hearth: &[Cube],
+    ) {
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
@@ -753,6 +772,16 @@ impl View {
                 _ => 0.72 + 0.20 * level.min(1.0),
             };
             self.flame(p, size, 0.0);
+            if coaled {
+                // Уголь горит без языков: под пламенем лежит жёлтый слепящий жар.
+                for k in 0..7 {
+                    let own = |salt: i64| noise::hash01(739, k, salt, 0);
+                    let at = vec2((own(0) - 0.5) * 0.66, (own(1) - 0.5) * 0.28 - 0.04);
+                    let beat = 0.5 + 0.5 * (self.time * (2.0 + own(2)) + 6.0 * own(3)).sin();
+                    pen.oval(at, vec2(0.12, 0.09), Color::new(0.12, 0.10, 0.11, 1.0));
+                    pen.oval(at + vec2(0.0, 0.02), vec2(0.075, 0.045), Color::new(1.0, 0.46 + 0.24 * beat, 0.16, 1.0));
+                }
+            }
             if blaze == Blaze::High {
                 // Перестарались: языки рвутся в стороны.
                 for side in [-1.0, 1.0] {
@@ -837,6 +866,7 @@ impl View {
         let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
         let glow = kiln.lit().then(|| match world.white_hot() {
             true => Color::new(0.90 + 0.10 * beat, 0.95, 1.0, 1.0),
+            false if world.coaled() => Color::new(1.0, 0.76 + 0.12 * beat, 0.36, 1.0),
             false => Color::new(1.0, 0.42 + 0.14 * beat, 0.10, 1.0),
         });
         produce::kiln(&pen, &kiln.bricks, kiln.done, glow, self.look(kiln.pos));
@@ -848,6 +878,54 @@ impl View {
                 let at = vec2((self.time + 2.0 * k as f32).sin() * 0.10 * rise, 1.05 + 1.1 * rise);
                 pen.dot(at, 0.06 + 0.10 * rise, Color::new(0.55, 0.53, 0.55, 0.26 * (1.0 - rise)));
             }
+        }
+    }
+
+    /// Куча дров под землёй. Пора ли раскапывать, видно по дыму, как и людям.
+    fn draw_mound(&self, smoke: Smoke, p: Vec2, z: f32, mound: &Mound) {
+        let look = self.look(mound.pos);
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        shadow(p, z * 0.70);
+        let mut breeds: Vec<_> = Breed::all().into_iter().filter(|b| mound.wood[b.index()] > 0).collect();
+        breeds.sort_by_key(|b| std::cmp::Reverse(mound.wood[b.index()]));
+        let breed = |k: usize| produce::bark(breeds[k % breeds.len().max(1)]);
+        if smoke == Smoke::Bare && !breeds.is_empty() {
+            // Дрова стоят шатром.
+            for (k, x) in [-0.46, 0.46, -0.24, 0.24, 0.0].into_iter().enumerate() {
+                let ends = (vec2(x, 0.0), vec2(x * 0.16, 0.66));
+                produce::timber(&pen, ends, 0.15, mound.cut, breed(k), look);
+            }
+            return;
+        }
+        let Some(&cube) = mound.cover.first() else { return };
+        let earth = look.paint(soil::color(cube));
+        let dome: Vec<Vec2> = {
+            let arc = (0..=10).map(|i| std::f32::consts::PI * i as f32 / 10.0);
+            arc.map(|a| vec2(a.cos() * 0.66, a.sin() * 0.70 - 0.04)).collect()
+        };
+        pen.oval(vec2(0.0, -0.03), vec2(0.70, 0.24), figure::darker(earth, 0.62));
+        pen.shape(&dome, figure::darker(earth, 0.78));
+        pen.oval(vec2(-0.10, 0.30), vec2(0.44, 0.28), earth);
+        for k in 0..9 {
+            let own = |salt: i64| noise::hash01(743, k, salt, 0);
+            let at = vec2((own(0) - 0.5) * 0.95, 0.05 + 0.40 * own(1));
+            pen.oval(at, vec2(0.07, 0.04), figure::darker(earth, 0.66));
+        }
+        // Отдушина.
+        pen.oval(vec2(0.0, 0.64), vec2(0.11, 0.05), look.paint(Color::new(0.10, 0.08, 0.08, 1.0)));
+        let (tone, puffs, thick) = match smoke {
+            Smoke::White => (Color::new(0.94, 0.93, 0.90, 1.0), 8, 0.60),
+            Smoke::Blue => (Color::new(0.34, 0.52, 0.95, 1.0), 5, 0.55),
+            _ => return,
+        };
+        // По дыму судят издали, поэтому на краю света его цвет не теряется в синеве.
+        let dim = look.paint(tone);
+        let tone = Color::new((dim.r + tone.r) / 2.0, (dim.g + tone.g) / 2.0, (dim.b + tone.b) / 2.0, 1.0);
+        for k in 0..puffs {
+            let rise = (self.time * 0.20 + k as f32 / puffs as f32).fract();
+            let at = vec2((self.time * 0.8 + 2.0 * k as f32).sin() * 0.16 * rise, 0.66 + 1.4 * rise);
+            let size = if smoke == Smoke::White { 0.09 + 0.20 * rise } else { 0.05 + 0.09 * rise };
+            pen.dot(at, size, tone.with_alpha(thick * (1.0 - rise)));
         }
     }
 

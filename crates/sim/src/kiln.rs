@@ -1,8 +1,10 @@
 //! Печь. Костёр отдаёт жар всем сторонам сразу, а кирпичный свод его копит, поэтому печь берёт
-//! и те металлы, которым костра мало. Света она почти не даёт: он заперт внутри вместе с жаром.
+//! и те металлы, которым угля в костре мало. Света она почти не даёт: он заперт внутри вместе с жаром.
 //!
 //! Додумываются до неё у костра, обложенного кирпичом: кирпич раскаляется и не остывает.
 //! Сложить свод — ремесло со своими секретами, неудачный оседает.
+
+use std::ops::RangeInclusive;
 
 use crate::craft::Craft;
 use crate::lore::{Fuel, Truth};
@@ -18,8 +20,8 @@ const FIREBOX: f32 = 8.0;
 /// Меньше этого на одно дело не хватит.
 const ENOUGH: f32 = 3.0;
 const BURN: f32 = 1.0 / 110.0;
-/// Жар печи на дровах и сколько к нему добавляют тёмный кирпич и горючая руда.
-const WOOD_HEAT: f32 = 1.35;
+/// Жар печи на угле и сколько к нему добавляют тёмный кирпич и горючая руда.
+const COAL_HEAT: f32 = 1.35;
 const DENSE_HEAT: f32 = 0.10;
 const ORE_HEAT: f32 = 0.40;
 
@@ -49,9 +51,9 @@ impl Kiln {
         self.fuel = (self.fuel + fire).min(FIREBOX);
     }
 
-    fn heat(&self, now: u64) -> f32 {
+    pub(crate) fn heat(&self, now: u64) -> f32 {
         let dense = self.bricks.iter().map(|b| b.grade as f32).sum::<f32>() / self.bricks.len().max(1) as f32;
-        WOOD_HEAT + DENSE_HEAT * dense + if self.lit() && now < self.white_until { ORE_HEAT } else { 0.0 }
+        COAL_HEAT + DENSE_HEAT * dense + if self.lit() && now < self.white_until { ORE_HEAT } else { 0.0 }
     }
 }
 
@@ -71,11 +73,6 @@ impl World {
         self.furnace().map_or(Hex::ORIGIN, |k| k.pos)
     }
 
-    /// Самый сильный жар, какой сейчас можно получить.
-    pub(crate) fn forge_heat(&self) -> f32 {
-        self.furnace().map_or_else(|| self.heat(), |k| k.heat(self.tick))
-    }
-
     /// Раскалено ли добела там, где куют.
     pub fn white_hot(&self) -> bool {
         self.furnace().map_or_else(|| self.sweltering(), |k| k.lit() && self.tick < k.white_until)
@@ -86,24 +83,30 @@ impl World {
         if s.goal == Goal::Forge || self.lacks_heat(s) { self.forge_place() } else { Hex::ORIGIN }
     }
 
-    /// Не пройти: здесь стол или печь.
+    /// Не пройти: здесь стол, печь или куча дров.
     pub(crate) fn blocked(&self, hex: Hex) -> bool {
-        self.table() == Some(hex) || self.kiln.as_ref().is_some_and(|k| k.pos == hex)
+        self.table() == Some(hex)
+            || self.kiln.as_ref().is_some_and(|k| k.pos == hex)
+            || self.mound.as_ref().is_some_and(|m| m.pos == hex)
     }
 
-    /// У самого огня, но так, чтобы ничего не перегородить.
     fn kiln_site(&self) -> Option<Hex> {
-        if let Some(kiln) = &self.kiln {
-            return Some(kiln.pos);
-        }
+        self.kiln.as_ref().map_or_else(|| self.nook(2..=3), |k| Some(k.pos))
+    }
+
+    /// Место недалеко от огня, где можно поставить непроходимое и ничего не перегородить.
+    pub(crate) fn nook(&self, far: RangeInclusive<u32>) -> Option<Hex> {
         let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable()) && !self.blocked(h);
         let fits = |h: &Hex| {
             let around = h.neighbors();
             let gaps = (0..6).filter(|&k| open(around[k]) && !open(around[(k + 1) % 6])).count();
-            (2..=3).contains(&h.distance(Hex::ORIGIN)) && self.vacant(*h) && gaps <= 1 && around.into_iter().any(open)
+            far.contains(&h.distance(Hex::ORIGIN)) && self.vacant(*h) && gaps <= 1 && around.into_iter().any(open)
         };
         let seats = |h: Hex| self.furniture.iter().filter(|f| f.pos.distance(h) <= 1).count();
-        self.around_fire(4).into_iter().filter(fits).min_by_key(|&h| (h.distance(Hex::ORIGIN), seats(h), h.q, h.r))
+        self.around_fire(far.end() + 1)
+            .into_iter()
+            .filter(fits)
+            .min_by_key(|&h| (h.distance(Hex::ORIGIN), seats(h), h.q, h.r))
     }
 
     /// Хочет ли кто-нибудь печь.

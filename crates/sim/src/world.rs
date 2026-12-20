@@ -10,7 +10,7 @@ use crate::soil::{self, Earth, Pile};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Pursuit, sleep};
+use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, sleep};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -203,6 +203,8 @@ pub struct Stats {
     pub by_trial: u32,
     /// Сколько горючей руды ушло в костёр.
     pub smouldered: u32,
+    /// Сколько кусков угля выжгли.
+    pub charred: u32,
     /// Уложенные слои почвы и обожжённые кирпичи.
     pub paved: u32,
     pub bricks: u32,
@@ -272,6 +274,9 @@ pub struct World {
     pub(crate) ores: Ores,
     /// До какого тика костёр раскалён горючей рудой.
     pub(crate) swelter_until: u64,
+    /// До какого тика горн раскалён древесным углём.
+    pub(crate) coal_until: u64,
+    pub(crate) mound: Option<Mound>,
     /// Запас дров по породам.
     pub(crate) woodpile: [Logs; Cut::ALL.len()],
     /// Сшитое, но ещё никем не надетое.
@@ -365,6 +370,8 @@ impl World {
             heats: Heat::all(seed),
             ores: Ores::new(seed),
             swelter_until: 0,
+            coal_until: 0,
+            mound: None,
             woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
@@ -648,6 +655,7 @@ impl World {
         self.sites.retain(|h| tiles.contains_key(h));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
         self.kiln = self.kiln.take().filter(|k| tiles.contains_key(&k.pos));
+        self.mound = self.mound.take().filter(|m| tiles.contains_key(&m.pos));
         self.chores.retain(|c| tiles.contains_key(&c.0));
         self.furniture.retain(|f| tiles.contains_key(&f.pos));
     }
@@ -903,6 +911,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Smoke;
     use crate::act::ROPE_FIBER;
     use crate::clay::POT_CLAY;
     use crate::craft::Craft;
@@ -2242,6 +2251,7 @@ mod tests {
         let metal = world.ores.kinds().find(|k| matches!(k.1, Fate::Metal { .. })).unwrap().0;
         world.settlers[0].ore = Some(metal);
         (world.lamps[0].fuel, world.swelter_until) = (40.0, world.tick + 100);
+        assert!(world.feed_char(Hex::ORIGIN, 1));
         assert!(world.forge(0) && world.settlers[0].blade == Some(metal));
         (world.settlers[0].has_stick, world.settlers[0].has_rope) = (true, true);
         assert!(world.haft(0) && world.settlers[0].wields(Tool::Adze));
@@ -2297,15 +2307,20 @@ mod tests {
         let mut world = wise(1);
         let ore = Ore::all()[0];
         world.ores = Ores::only(ore, Fate::Metal { wear: 1.5, heat: 1.0 });
-        world.lamps[0].fuel = 25.0;
+        world.lamps[0].fuel = 40.0;
         (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
-        assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "костру не хватает жара, но руда цела");
+        assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "дровам металл не поддаётся, но руда цела");
         assert!(!world.settlers[0].assay(ore).unwrap().worked && !world.hot_enough(&world.settlers[0], ore));
-        // Горючая руда раскаляет тот же костёр.
+        // На угле жарче, но стойкому металлу мало и этого, пока костёр не раскалит горючая руда.
+        assert!(world.feed_char(Hex::ORIGIN, 1) && world.coaled());
+        assert!(!world.hot_enough(&world.settlers[0], ore) && !world.forge(0));
         world.swelter_until = world.tick + 100;
         assert!(world.hot_enough(&world.settlers[0], ore));
         assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
         assert!(world.settlers[0].assay(ore).unwrap().worked);
+        // Одной горючей руды без угля тоже не хватит.
+        (world.settlers[0].blade, world.settlers[0].ore, world.coal_until) = (None, Some(ore), 0);
+        assert!(!world.forge(0) && world.settlers[0].blade.is_none());
     }
 
     #[test]
@@ -3047,9 +3062,13 @@ mod tests {
         // Холодную печь сперва топят, и план это знает.
         assert!(!world.forge(0) && world.settlers[0].ore == Some(ore));
         world.woodpile[Cut::Billet as usize][0] = 10;
+        assert!(world.plan(&world.settlers[0], Goal::Forge).is_none(), "без угля ковать незачем");
+        *world.stock_mut(Item::Char) = 1;
         let plan = world.plan(&world.settlers[0], Goal::Forge).unwrap();
-        assert!(plan.iter().any(|a| matches!(a, Action::Put(_, _, crate::plan::Into::Kiln(_)))), "{plan:?}");
+        let puts = plan.iter().filter(|a| matches!(a, Action::Put(_, _, crate::plan::Into::Kiln(_))));
+        assert_eq!(puts.count(), 2, "и дрова, и уголь: {plan:?}");
         world.kiln.as_mut().unwrap().fuel = 5.0;
+        assert!(!world.forge(0) && world.feed_char(hex, 1));
         assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
     }
 
@@ -3272,5 +3291,82 @@ mod tests {
         let haven = world.haven(here).unwrap();
         assert!(haven.distance(Hex::ORIGIN) == 1, "{haven:?}");
         assert!(world.weigh(0).iter().any(|o| o.0 == Goal::Flee));
+    }
+
+    #[test]
+    fn soft_ore_melts_in_a_plain_fire_and_makes_no_tool() {
+        let mut world = wise(1);
+        let ore = Ore::all()[0];
+        world.ores = Ores::only(ore, Fate::Soft);
+        (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
+        assert!(!world.forge(0) && world.settlers[0].ore.is_none() && world.settlers[0].blade.is_none());
+        assert!(world.settlers[0].knows_soft(ore) && !world.lacks_heat(&world.settlers[0]));
+    }
+
+    #[test]
+    fn wood_smoulders_into_charcoal_under_the_ground() {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        world.lamps[0].fuel = 40.0;
+        world.woodpile[Cut::Billet as usize] = [12, 0, 0, 0, 0, 0];
+        for grade in 0..3 {
+            world.store_cubes(&[Cube { matter: Matter::Turf, grade }; 2]);
+        }
+        let ore = Ore::all()[0];
+        world.ores = Ores::only(ore, Fate::Metal { wear: 1.0, heat: 0.8 });
+        let s = &mut world.settlers[0];
+        (s.hunger, s.fatigue, s.carry, s.ore) = (10.0, 10.0, None, Some(ore));
+        s.truths.retain(|t| t.0 != Truth::Char);
+        s.truths.push((Truth::Burns(Fuel::Turf), Source::Seen));
+        for &aspect in Craft::Charring.aspects() {
+            world.settlers[0].retain(aspect, 0, Source::Seen, 0, true);
+        }
+        world.assess(0, ore, false);
+
+        // Руде мало жара, и приходит мысль укрыть дрова землёй.
+        let mut options = Vec::new();
+        world.weigh_char(0, &mut options);
+        let Some(&(Goal::Char(hex), _)) = options.first() else { panic!("{options:?}") };
+        assert!(world.settlers[0].carry.is_none());
+        let step = |w: &mut World| {
+            let goal = Goal::Char(hex);
+            let plan = w.plan(&w.settlers[0], goal).unwrap_or_else(|| panic!("{:?}", w.mound));
+            (w.settlers[0].goal, w.settlers[0].plan, w.settlers[0].work) = (goal, plan, 0);
+            for _ in 0..600 {
+                if w.settlers[0].plan.is_empty() || w.settlers[0].goal != goal {
+                    break;
+                }
+                w.settlers[0].hunger = 10.0;
+                w.act(0);
+                w.tick += 1;
+            }
+        };
+        step(&mut world);
+        assert_eq!(world.smoke(), Smoke::Bare);
+        assert!(world.blocked(hex));
+        step(&mut world);
+        assert_eq!(world.smoke(), Smoke::White);
+        // Пока дымит, не раскапывают.
+        let mut options = Vec::new();
+        world.settlers[0].goal = Goal::Idle;
+        world.weigh_char(0, &mut options);
+        assert!(options.is_empty() && !world.unearth(0, hex));
+        let (since, until) = world.mound.as_ref().map(|m| (m.since, m.until)).unwrap();
+        world.tick = (2 * until + since) / 3;
+        assert_eq!(world.smoke(), Smoke::Blue);
+        world.tick = until;
+        assert_eq!(world.smoke(), Smoke::Gone);
+        step(&mut world);
+        let n = world.settlers[0].carried(Item::Char);
+        assert!(n > 0 && world.mound.is_none() && world.settlers[0].holds(Truth::Char));
+
+        // С углём металл наконец поддаётся, и план об этом знает.
+        world.settlers[0].carry = None;
+        *world.stock_mut(Item::Char) = n;
+        world.settlers[0].has_stone = true;
+        let plan = world.plan(&world.settlers[0], Goal::Forge).unwrap();
+        let coal = plan.iter().position(|a| matches!(a, Action::Put(Item::Char, 1, _)));
+        assert!(coal.is_some() && coal < plan.iter().position(|a| *a == Action::Forge), "{plan:?}");
     }
 }

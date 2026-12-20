@@ -1,6 +1,7 @@
 //! Руда. Форма у неё одна на всех, гранёная друза, и только она в этом мире блестит.
 //! Какая это руда, видно по цвету и узору, а на что она годится, покажет огонь:
-//! одна вспыхивает и греет, из другой выходит металл. Какие руды есть в мире, насколько
+//! одна вспыхивает и греет, другая растекается на любом костре, а из третьей выходит металл
+//! на инструмент, но только на древесном угле. Какие руды есть в мире, насколько
 //! они редки и прочны, выпадает один раз, при сотворении. Названий у них нет.
 
 use crate::lore::{Tool, Truth};
@@ -67,6 +68,8 @@ impl Ore {
 pub enum Fate {
     /// Горит; сколько огня в одном куске.
     Burns(f32),
+    /// Мягкая: плавится на простом костре, но инструмента из неё не выйдет.
+    Soft,
     /// Металл: во сколько раз он износостойче среднего и сколько жара просит.
     /// Чем жарче нужен огонь, тем медленнее металл стирается, хотя бывают и исключения.
     Metal { wear: f32, heat: f32 },
@@ -78,6 +81,7 @@ impl Fate {
             Fate::Burns(f) if f < 7.0 => "горит слабо",
             Fate::Burns(f) if f < 13.0 => "горит жарко",
             Fate::Burns(_) => "горит жарко и долго",
+            Fate::Soft => "плавится в костре, мягкая",
             Fate::Metal { wear, .. } => match wear {
                 w if w < 0.6 => "металл, стирается сразу",
                 w if w < 0.85 => "металл, стирается быстро",
@@ -112,12 +116,16 @@ impl Ores {
         order.sort_by_key(|o| o.0);
         let count = 3 + (noise::hash(seed, 0, 0, 2) % 4) as usize;
         let burning = 0.15 + 0.35 * noise::hash01(seed, 0, 0, 3);
-        // Мир, где все руды горючи, пересоздают: без металла дальше камня не уйти.
+        let soft = burning + 0.10 + 0.25 * noise::hash01(seed, 0, 0, 9);
+        // Мир без твёрдого металла пересоздают: дальше камня в нём не уйти.
         let natures = (0..).map(|again| -> Vec<Fate> {
             let nature = |k: i64| {
                 let bell = noise::normal(seed, k, again, 5);
-                if noise::hash01(seed, k, again, 4) < burning {
+                let lot = noise::hash01(seed, k, again, 4);
+                if lot < burning {
                     Fate::Burns((10.0 + 3.0 * bell).clamp(3.0, 18.0))
+                } else if lot < soft {
+                    Fate::Soft
                 } else {
                     let stray = noise::normal(seed, k, again, 8);
                     let wear = (1.0 + 0.3 * bell).clamp(0.3, 1.8);
@@ -184,27 +192,33 @@ impl Settler {
         self.assays.iter().find(|a| a.ore == ore)
     }
 
+    pub(crate) fn knows_soft(&self, ore: Ore) -> bool {
+        self.assay(ore).is_some_and(|a| a.nature == Fate::Soft)
+    }
+
+    /// Кусок, из которого всё равно ничего не выковать, за поясом не носят.
+    fn drop_soft(&mut self) {
+        if self.ore.is_some_and(|o| self.knows_soft(o)) {
+            self.ore = None;
+        }
+    }
+
     pub(crate) fn knows_burning(&self, ore: Ore) -> bool {
         self.assay(ore).is_some_and(|a| matches!(a.nature, Fate::Burns(_)))
     }
 }
 
 impl World {
-    /// Жар костра: сколько в нём топлива и не раскалён ли он горючей рудой.
-    /// И то и другое видно по пламени. Мягкому металлу хватает обычного огня, тому, что покрепче,
-    /// нужен большой, а самому стойкому — печь.
-    pub(crate) fn heat(&self) -> f32 {
-        let fire = &self.lamps[0];
-        0.5 + 0.5 * fire.fuel / fire.capacity() + if self.sweltering() { 0.3 } else { 0.0 }
-    }
-
     pub fn sweltering(&self) -> bool {
         self.tick < self.swelter_until && self.lamps[0].fuel > 0.0
     }
 
-    /// Хватит ли огня на эту руду, насколько человек знает.
+    /// Хватит ли огня на эту руду, насколько человек знает. Дровам металл не поддаётся вовсе.
     pub(crate) fn hot_enough(&self, s: &Settler, ore: Ore) -> bool {
-        s.assay(ore).is_none_or(|a| !matches!(a.nature, Fate::Metal { heat, .. } if heat > self.forge_heat()))
+        s.assay(ore).is_none_or(|a| match a.nature {
+            Fate::Metal { heat, .. } => self.has_char() && heat <= self.coal_heat(),
+            _ => true,
+        })
     }
 
     /// Ждёт ли кузнеца руда, которой этот огонь слаб.
@@ -226,7 +240,8 @@ impl World {
         };
         let spots = near.iter().flat_map(|(h, &d)| h.neighbors().map(|n| (d, n)));
         let spots = spots.filter_map(|(d, n)| ore(n).map(|o| (cost(d, o), n, o)));
-        let spots = spots.filter(|x| s.knows_burning(x.2) == fuel && (fuel || self.hot_enough(s, x.2)));
+        let spots =
+            spots.filter(|x| s.knows_burning(x.2) == fuel && !s.knows_soft(x.2) && (fuel || self.hot_enough(s, x.2)));
         spots.min_by(|a, b| a.0.total_cmp(&b.0).then((a.1.q, a.1.r).cmp(&(b.1.q, b.1.r)))).map(|x| x.1)
     }
 
@@ -248,6 +263,7 @@ impl World {
             if s.assay(ore).is_none_or(|a| worked || !a.worked) {
                 s.assays.retain(|a| a.ore != ore);
                 s.assays.push(assay);
+                s.drop_soft();
             }
         }
     }
@@ -283,6 +299,7 @@ impl World {
         let (teacher, name, pupil) = (self.settlers[from].id, self.settlers[from].name, self.settlers[to].name);
         self.settlers[to].assays.retain(|a| a.ore != assay.ore);
         self.settlers[to].assays.push(Assay { told_by: Some(teacher), ..assay });
+        self.settlers[to].drop_soft();
         self.stats.taught += 1;
         self.log(format!("{name} и {pupil}, о рудах: {} = {}", assay.ore.label(), assay.label()));
     }

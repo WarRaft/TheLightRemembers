@@ -244,7 +244,7 @@ impl World {
             && !self.sites.contains(&hex)
             && self.chores.iter().all(|c| c.0 != hex)
             && self.lamps.iter().all(|l| l.pos != hex)
-            && self.kiln.as_ref().is_none_or(|k| k.pos != hex)
+            && !self.blocked(hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))
     }
 

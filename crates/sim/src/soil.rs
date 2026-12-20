@@ -261,7 +261,7 @@ impl World {
             || self.hallowed(hex)
             || self.sites.contains(&hex)
             || self.lamps.iter().any(|l| l.pos == hex)
-            || self.kiln.as_ref().is_some_and(|k| k.pos == hex)
+            || self.blocked(hex)
     }
 
     /// Копают ли здесь без просьбы: двор берегут.
@@ -417,7 +417,7 @@ impl World {
     }
 
     /// Глина сверх той, что пойдёт на горшок и кирпич.
-    fn spare(&self, matter: Matter) -> u32 {
+    pub(crate) fn spare(&self, matter: Matter) -> u32 {
         let pledged = match matter {
             Matter::Turf => 0,
             Matter::Clay if self.wants_bricks() || self.potless() => POT_CLAY,
@@ -467,6 +467,8 @@ impl World {
             0.0
         } else if self.chores.iter().any(|c| c.1 == Chore::Fill) {
             0.5
+        } else if self.wants_cover() {
+            0.36
         } else if self.hollow().is_some() {
             0.28
         } else {
@@ -521,6 +523,7 @@ impl World {
                 self.store_cubes(&cubes);
             }
             Into::Hearth => return self.line_hearth(i, n),
+            Into::Mound(hex) => return self.cover_mound(i, matter, n, hex),
             Into::Kiln(hex) => return matter == Matter::Brick && self.raise_kiln(i, n, hex),
             Into::Lamp(_) => {
                 let Some(fuel) = Fuel::of(Item::Cube(matter)) else { return false };

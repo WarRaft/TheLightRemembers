@@ -27,6 +27,7 @@ const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const WHITTLE_TICKS: u32 = 80;
+const UNEARTH_TICKS: u32 = 90;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
 const STOKE_TICKS: u32 = 15;
@@ -406,6 +407,15 @@ impl World {
                     return Going;
                 }
                 if self.whittle(i) { Done } else { Failed }
+            }
+            Action::Unearth(hex) => {
+                if self.mound().is_none_or(|m| m.pos != hex) {
+                    return Failed;
+                }
+                if !labour(work, UNEARTH_TICKS) {
+                    return Going;
+                }
+                if self.unearth(i, hex) { Done } else { Failed }
             }
             Action::Arm => {
                 if !self.settlers[i].has_stick {
@@ -1185,6 +1195,17 @@ impl World {
                 }
             }
             Into::Hearth => return Failed,
+            Into::Lamp(hex) | Into::Kiln(hex) if item == Item::Char => {
+                if !self.feed_char(hex, n) {
+                    return Failed;
+                }
+            }
+            Into::Mound(hex) => {
+                let Item::Wood(cut) = item else { return Failed };
+                if !self.stack_mound(i, cut, n, hex) {
+                    return Failed;
+                }
+            }
             Into::Kiln(hex) => {
                 let Item::Wood(cut) = item else { return Failed };
                 if self.furnace().is_none_or(|k| k.pos != hex) {

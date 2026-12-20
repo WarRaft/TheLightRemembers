@@ -21,7 +21,7 @@ use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
 use crate::world::{STEADY, TORCH_MIN_FUEL};
-use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Spell, World};
+use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Smoke, Spell, World};
 
 /// Столько дров закладывают в печь за раз.
 const FIREBOX_LOAD: f32 = 5.0;
@@ -35,6 +35,8 @@ pub enum Into {
     Hearth,
     /// Дрова в топку печи или кирпичи в её стенку.
     Kiln(Hex),
+    /// Дрова в кучу или земля поверх них.
+    Mound(Hex),
 }
 
 /// Тот, к кому подходят: он сам ходит, поэтому это не точка.
@@ -67,6 +69,8 @@ pub enum Action {
     Bind,
     /// Выстрогать клин и подсушить остриё.
     Whittle,
+    /// Раскопать кучу, которая дотлела.
+    Unearth(Hex),
     /// Ковать руду.
     Forge,
     /// Бросить горючую руду в костёр.
@@ -173,6 +177,8 @@ enum Fact {
     Hot,
     /// Там, где куют и обжигают, горит огонь: в печи, а пока её нет, в костре.
     Fired,
+    /// В огне, где куют, лежит древесный уголь.
+    Coaled(Hex),
     /// Подойти туда, где куют, и туда, куда понесут горючую руду.
     ByForge,
     ByStoke,
@@ -197,6 +203,9 @@ struct Sketch<'a> {
     stoked: bool,
     hot: bool,
     kiln: bool,
+    /// Дров на эту ковку мало, а лежит ли уголь в огне — следующее поле.
+    coaling: bool,
+    coaled: bool,
     sewn: Option<Wear>,
     beside: Option<Who>,
     /// Не знает, что во тьме нужен свет.
@@ -252,6 +261,7 @@ impl Sketch<'_> {
             Fact::FireStoked => self.stoked,
             Fact::Hot => self.hot || self.stoked,
             Fact::KilnLit(_) => self.kiln,
+            Fact::Coaled(_) => self.coaled,
             // Их раскрывает `satisfy`: где сейчас куют, знает только мир.
             Fact::Fired | Fact::ByForge | Fact::ByStoke => false,
             Fact::Sewn(wear) => self.sewn == Some(wear),
@@ -284,6 +294,7 @@ impl Sketch<'_> {
                 self.pot |= into == Into::Pot;
                 self.stoked |= into == Into::Lamp(Hex::ORIGIN);
                 self.kiln |= matches!(into, Into::Kiln(_));
+                self.coaled |= matches!(action, Action::Put(Item::Char, ..));
             }
             Action::Extract(Tool::Hand, Thing::Rock, _) => self.stone = true,
             Action::Extract(Tool::Stone, Thing::Rock, _) => self.flake = true,
@@ -360,7 +371,8 @@ impl Action {
             Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
             Action::Put(item, n, into) => {
-                let place = if let Into::Lamp(hex) | Into::Kiln(hex) = into { hex } else { Hex::ORIGIN };
+                let place =
+                    if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) = into { hex } else { Hex::ORIGIN };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(Tool::Wedge, thing, hex) => {
@@ -371,6 +383,7 @@ impl Action {
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
+            Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Stoke => vec![Fact::Coal, Fact::ByStoke],
@@ -434,6 +447,7 @@ impl Action {
             | Action::Twist
             | Action::Bind
             | Action::Whittle
+            | Action::Unearth(_)
             | Action::Mould
             | Action::Lay(..)
             | Action::Sow(..)
@@ -495,6 +509,7 @@ impl Action {
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
+            Action::Unearth(_) => "раскапывать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
             Action::Sow(..) => "сажать",
@@ -569,6 +584,7 @@ impl Action {
                     Into::Lamp(Hex::ORIGIN) => "костёр",
                     Into::Lamp(_) => "лампу",
                     Into::Kiln(_) => "печь",
+                    Into::Mound(_) => "кучу",
                     Into::Hearth => "кладку у костра",
                 };
                 format!("{} в {place}", item.label())
@@ -582,6 +598,7 @@ impl Action {
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
+            Action::Unearth(_) => "остывшую кучу".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
             Action::Haft => "лезвие на палку".into(),
@@ -661,6 +678,8 @@ impl World {
             stoked: false,
             hot: self.hot(),
             kiln: self.furnace().is_some_and(|k| k.ready()),
+            coaling: goal != Goal::Harden && self.needs_char(s),
+            coaled: self.coaled(),
             sewn: None,
             beside: None,
             heedless: s.heedless(),
@@ -742,7 +761,7 @@ impl World {
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Cube(Matter::Brick) => return None,
-                Item::Stew(_) | Item::Oil | Item::Lamp => return None,
+                Item::Stew(_) | Item::Oil | Item::Lamp | Item::Char => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
@@ -760,6 +779,13 @@ impl World {
             }
             Goal::Raise(hex) => {
                 vec![Fact::Done(Action::Put(Item::Cube(Matter::Brick), self.kiln_bricks(s), Into::Kiln(hex)))]
+            }
+            Goal::Char(hex) if self.smoke() == Smoke::Gone && self.mound().is_some() => {
+                vec![Fact::Done(Action::Unearth(hex))]
+            }
+            Goal::Char(hex) => {
+                let (item, n) = self.mound_load(s)?;
+                vec![Fact::Done(Action::Put(item, n, Into::Mound(hex)))]
             }
             Goal::Press => {
                 let (fruit, n) = self.fat_fruit(s)?;
@@ -860,7 +886,14 @@ impl World {
 
     fn satisfy(&self, fact: Fact, sketch: &mut Sketch) -> Option<()> {
         let fact = match fact {
-            Fact::Fired => self.furnace().map_or(Fact::Hot, |k| Fact::KilnLit(k.pos)),
+            Fact::Fired => {
+                let fire = self.furnace().map_or(Fact::Hot, |k| Fact::KilnLit(k.pos));
+                if !sketch.coaling {
+                    return self.satisfy(fire, sketch);
+                }
+                self.satisfy(fire, sketch)?;
+                Fact::Coaled(self.forge_place())
+            }
             Fact::ByForge => Fact::Near(self.forge_place(), 1),
             Fact::ByStoke => Fact::Near(self.stoke_place(sketch.who), 1),
             other => other,
@@ -960,6 +993,8 @@ impl World {
                 let (cut, n) = self.fuel_for(sketch.who, FIREBOX_LOAD)?;
                 Action::Put(Item::Wood(cut), n, Into::Kiln(hex))
             }
+            Fact::Coaled(Hex::ORIGIN) => Action::Put(Item::Char, 1, Into::Lamp(Hex::ORIGIN)),
+            Fact::Coaled(hex) => Action::Put(Item::Char, 1, Into::Kiln(hex)),
             Fact::Fired | Fact::ByForge | Fact::ByStoke => return None,
             Fact::Sewn(wear) => Action::Sew(wear),
             Fact::Beside(who) => Action::Approach(who),

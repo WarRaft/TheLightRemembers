@@ -32,10 +32,12 @@ pub enum Aspect {
     Bowl,
     Taper,
     Char,
+    Cover,
+    Smoke,
 }
 
 impl Aspect {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 15;
     pub const ALL: [Aspect; Self::COUNT] = [
         Aspect::Soak,
         Aspect::Knot,
@@ -50,6 +52,8 @@ impl Aspect {
         Aspect::Bowl,
         Aspect::Taper,
         Aspect::Char,
+        Aspect::Cover,
+        Aspect::Smoke,
     ];
 
     pub fn label(self) -> &'static str {
@@ -67,6 +71,8 @@ impl Aspect {
             Aspect::Bowl => "плошка",
             Aspect::Taper => "скос",
             Aspect::Char => "остриё",
+            Aspect::Cover => "укрытие",
+            Aspect::Smoke => "дым",
         }
     }
 
@@ -132,6 +138,16 @@ impl Aspect {
                 ("сырое", "смялось под камнем"),
                 ("сунуть в пламя", "сгорело"),
             ],
+            Aspect::Cover => [
+                ("наглухо, с отдушиной сверху", "тлеет ровно"),
+                ("оставлять щели", "выгорело в золу"),
+                ("набрасывать горой", "задохнулось и погасло"),
+            ],
+            Aspect::Smoke => [
+                ("ждать, пока посинеет и пропадёт", "внутри звонкий уголь"),
+                ("вскрывать под белым", "внутри сырые головни"),
+                ("разгребать горячим", "вспыхнуло и сгорело"),
+            ],
         }
     }
 
@@ -156,11 +172,19 @@ pub enum Craft {
     Lampwork,
     /// Острить клинья.
     Wedging,
+    Charring,
 }
 
 impl Craft {
-    pub const ALL: [Craft; 6] =
-        [Craft::Binding, Craft::Pottery, Craft::Smithing, Craft::Masonry, Craft::Lampwork, Craft::Wedging];
+    pub const ALL: [Craft; 7] = [
+        Craft::Binding,
+        Craft::Pottery,
+        Craft::Smithing,
+        Craft::Masonry,
+        Craft::Lampwork,
+        Craft::Wedging,
+        Craft::Charring,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -170,6 +194,7 @@ impl Craft {
             Craft::Masonry => "Класть печь",
             Craft::Lampwork => "Делать лампы",
             Craft::Wedging => "Острить клинья",
+            Craft::Charring => "Выжигать уголь",
         }
     }
 
@@ -181,6 +206,7 @@ impl Craft {
             Craft::Masonry => &[Aspect::Vault, Aspect::Draft],
             Craft::Lampwork => &[Aspect::Wick, Aspect::Bowl],
             Craft::Wedging => &[Aspect::Taper, Aspect::Char],
+            Craft::Charring => &[Aspect::Cover, Aspect::Smoke],
         }
     }
 }
@@ -251,6 +277,16 @@ impl World {
     /// Браться ли самому. Пока жив мастер, это его дело, а без него пробуют все.
     pub(crate) fn makes(&self, s: &Settler, craft: Craft) -> bool {
         s.master_of(craft) || !self.settlers.iter().any(|o| o.master_of(craft))
+    }
+
+    /// Никто другой не знает об этом деле больше. Куча тлеет долго, и её доверяют тому,
+    /// кто уже обжёгся: иначе каждый повторял бы чужие ошибки.
+    pub(crate) fn most_versed(&self, s: &Settler, craft: Craft) -> bool {
+        let versed = |o: &Settler| -> u32 {
+            let ours = o.knacks.iter().filter(|k| craft.aspects().contains(&k.aspect));
+            ours.map(|k| if k.right() { 3 } else { 1 }).sum()
+        };
+        self.settlers.iter().all(|o| versed(o) <= versed(s))
     }
 
     /// Кому из своих не хватает топора.
@@ -441,7 +477,7 @@ impl World {
         let Some(ore) = self.settlers[i].adze else { return };
         let lasting = match self.ores.nature(ore) {
             Fate::Metal { wear, .. } => wear,
-            Fate::Burns(_) => 1.0,
+            _ => 1.0,
         };
         let wear = self.axe_wear() * 0.5 / lasting;
         let s = &mut self.settlers[i];
@@ -467,7 +503,14 @@ impl World {
                 self.settlers[i].speech = Some(("Камень горит!", self.tick + 40));
                 return false;
             }
-            Fate::Metal { heat, .. } if heat > self.forge_heat() => {
+            Fate::Soft => {
+                // Растеклась, и ковать больше нечего.
+                self.settlers[i].ore = None;
+                self.assess(i, ore, true);
+                self.settlers[i].speech = Some(("Потекла, как вода!", self.tick + 40));
+                return false;
+            }
+            Fate::Metal { heat, .. } if !self.coaled() || heat > self.coal_heat() => {
                 self.assess(i, ore, false);
                 self.settlers[i].speech = Some(("Жару мало!", self.tick + 40));
                 return false;
