@@ -205,6 +205,9 @@ pub struct Stats {
     pub smouldered: u32,
     /// Сколько кусков угля выжгли.
     pub charred: u32,
+    /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
+    pub asked: u32,
+    pub deferred: u32,
     /// Уложенные слои почвы и обожжённые кирпичи.
     pub paved: u32,
     pub bricks: u32,
@@ -3368,5 +3371,65 @@ mod tests {
         let plan = world.plan(&world.settlers[0], Goal::Forge).unwrap();
         let coal = plan.iter().position(|a| matches!(a, Action::Put(Item::Char, 1, _)));
         assert!(coal.is_some() && coal < plan.iter().position(|a| *a == Action::Forge), "{plan:?}");
+    }
+
+    #[test]
+    fn craft_is_left_to_who_is_known_to_master_it() {
+        let mut world = wise(1);
+        world.settlers.truncate(3);
+        for s in &mut world.settlers {
+            (s.pos, s.spell, s.outburst) = (Hex::new(1, 0), None, None);
+            s.knacks.clear();
+            s.trusts.clear();
+            s.asked.clear();
+            s.plan.clear();
+        }
+        let craft = Craft::Charring;
+        let teach = |s: &mut Settler| craft.aspects().iter().for_each(|&a| s.retain(a, 0, Source::Seen, 0, true));
+        // Умелец есть, но о нём не знают, и знание само в голову не приходит.
+        teach(&mut world.settlers[0]);
+        assert!(world.makes(&world.settlers[1], craft) && world.should_ask(&world.settlers[1], craft));
+        // На вопрос он отзывается, и слышат это все, кто рядом.
+        assert!(!world.inquire(1, craft));
+        assert_eq!(world.artisan(&world.settlers[1], craft), Some(world.settlers[0].id));
+        assert!(!world.makes(&world.settlers[2], craft) && world.makes(&world.settlers[0], craft));
+        // Умелец всё забыл и сам в этом признаётся: ждать его больше незачем.
+        world.settlers[0].knacks.clear();
+        assert!(world.inquire(1, craft) && world.makes(&world.settlers[2], craft));
+        assert!(!world.should_ask(&world.settlers[1], craft), "дважды подряд не спрашивают");
+        // Не умеет никто, зато обжёгшийся расскажет, чего не делать.
+        world.settlers[2].retain(Aspect::Smoke, 1, Source::Seen, 0, true);
+        assert!(world.inquire(1, craft));
+        assert!(world.settlers[1].knacks.iter().any(|k| k.aspect == Aspect::Smoke && k.choice == 1));
+        // Далёкий ответа не даст, и человек решает за себя сам.
+        teach(&mut world.settlers[0]);
+        world.settlers[0].pos = Hex::new(20, 0);
+        world.settlers[2].pos = Hex::new(-20, 0);
+        assert!(world.inquire(1, craft) && world.artisan(&world.settlers[1], craft).is_none());
+        // Вернувшись, о себе расскажет в разговоре, а погибшего не ждут.
+        let trust = world.artisan_for(&world.settlers[0], &world.settlers[1]).unwrap();
+        world.recommend(1, trust);
+        assert!(!world.makes(&world.settlers[1], craft));
+        world.settlers.remove(0);
+        assert!(world.makes(&world.settlers[0], craft));
+    }
+
+    #[test]
+    fn a_plan_asks_before_an_unknown_craft() {
+        let mut world = wise(1);
+        for s in &mut world.settlers {
+            s.knacks.retain(|k| !Craft::Binding.aspects().contains(&k.aspect));
+            (s.asked, s.trusts) = (Vec::new(), Vec::new());
+        }
+        let s = &mut world.settlers[0];
+        (s.has_stick, s.has_flake, s.has_rope, s.has_axe) = (true, true, true, false);
+        let plan = world.plan(&world.settlers[0], Goal::Bind).unwrap();
+        assert_eq!(plan.front(), Some(&Action::Inquire(Craft::Binding)));
+        let id = world.settlers[1].id;
+        for &a in Craft::Binding.aspects() {
+            world.settlers[1].retain(a, 0, Source::Seen, 0, true);
+        }
+        world.settlers[0].rely(Craft::Binding, id, 0);
+        assert!(world.plan(&world.settlers[0], Goal::Bind).is_none(), "есть кому");
     }
 }

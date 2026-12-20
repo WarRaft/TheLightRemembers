@@ -151,7 +151,10 @@ impl World {
 
     pub(crate) fn weigh_char(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if let Goal::Char(_) = s.goal {
+        // Начатое доводят до конца, если не нашёлся умелец.
+        if let Goal::Char(_) = s.goal
+            && (self.smoke() == Smoke::Bare || self.makes(s, Craft::Charring))
+        {
             return options.push((s.goal, 0.6));
         }
         if s.carry.is_some() || self.is_high() || self.others_after(i, |g| matches!(g, Goal::Char(_))) > 0.0 {
@@ -161,13 +164,13 @@ impl World {
             // Начатое доделает любой, а раскапывает тот, кто в этом смыслит.
             let score = match self.smoke() {
                 Smoke::Bare if self.cover_at_hand().is_some() => 0.42,
-                Smoke::Gone if self.most_versed(s, Craft::Charring) => 0.45,
+                Smoke::Gone if self.makes(s, Craft::Charring) => 0.45,
                 _ => return,
             };
             return options.push((Goal::Char(mound.pos), score));
         }
         let ready = self.lamps[0].fuel > 12.0 && self.cover_at_hand().is_some() && self.char_wood().is_some();
-        if !ready || !self.most_versed(s, Craft::Charring) {
+        if !ready || !self.makes(s, Craft::Charring) {
             return;
         }
         let eager = match (s.holds(Truth::Char), self.craves_char()) {

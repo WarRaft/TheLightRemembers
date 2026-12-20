@@ -538,6 +538,7 @@ impl Hud {
                 148.0
                     + part(known, TRUTH_ROW)
                     + part(s.assays.len(), WOOD_ROW)
+                    + part(artisans(world, s).count(), TRUTH_ROW)
                     + begun(s).map(|c| 33.0 + SECRET_ROW * c.aspects().len() as f32).sum::<f32>().max(CRAFT_HEAD)
             }
             Tab::Food => {
@@ -846,6 +847,17 @@ impl Hud {
             }
             y += 13.0;
         }
+        // Кому доверит дело, за которое сам не возьмётся.
+        let trusted: Vec<_> = artisans(world, s).collect();
+        if !trusted.is_empty() {
+            self.text("Знает, кто умеет", x, y, 14.0, DIM);
+            y += 22.0;
+            for (craft, name) in trusted {
+                self.text(&format!("{}: {name}", craft.label().to_lowercase()), x, y, 13.0, PALE);
+                y += TRUTH_ROW;
+            }
+            y += 11.0;
+        }
         let known: Vec<_> = s.truths.iter().filter(|t| t.0.of_craft()).collect();
         if !known.is_empty() {
             self.text("Что из чего выходит", x, y, 14.0, DIM);
@@ -1062,6 +1074,12 @@ fn verdict_mark(at: Vec2, likes: bool) {
 /// Ремёсла, за которые уже брался или о которых что-то слышал.
 fn begun(s: &Settler) -> impl Iterator<Item = Craft> {
     Craft::ALL.into_iter().filter(|&c| s.stung_by(c))
+}
+
+/// Кого человек считает умельцем. Он может и ошибаться.
+fn artisans<'a>(world: &'a World, s: &'a Settler) -> impl Iterator<Item = (Craft, &'static str)> + 'a {
+    let name = |c| world.artisan(s, c).and_then(|id| world.name_of(id)).map(|name| (c, name));
+    Craft::ALL.into_iter().filter(|&c| !s.master_of(c)).filter_map(name)
 }
 
 /// Сколько человек знает о мире, не считая ремёсел и тщетного.

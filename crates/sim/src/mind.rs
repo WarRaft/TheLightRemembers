@@ -1005,6 +1005,7 @@ impl World {
                             || self.ember_for(s, o).is_some()
                             || self.assay_for(s, o).is_some()
                             || self.trifle_for(s, o).is_some()
+                            || self.artisan_for(s, o).is_some()
                     }
                     Some(Lore::Ask) => self.puzzled(s),
                     None => true,

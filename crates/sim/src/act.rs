@@ -12,6 +12,7 @@ use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
+use crate::trust::INQUIRE_TICKS;
 use crate::world::{Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
@@ -407,6 +408,21 @@ impl World {
                     return Going;
                 }
                 if self.whittle(i) { Done } else { Failed }
+            }
+            Action::Inquire(craft) => {
+                if *work == 0 {
+                    if self.within_earshot(i).is_empty() {
+                        return if self.inquire(i, craft) { Done } else { Failed };
+                    }
+                    self.settlers[i].speech = Some(("Кто-нибудь такое умеет?", self.tick + INQUIRE_TICKS as u64 / 2));
+                }
+                if *work == INQUIRE_TICKS / 2 {
+                    self.reply_all(i, craft);
+                }
+                if !labour(work, INQUIRE_TICKS) {
+                    return Going;
+                }
+                if self.inquire(i, craft) { Done } else { Failed }
             }
             Action::Unearth(hex) => {
                 if self.mound().is_none_or(|m| m.pos != hex) {
@@ -1124,6 +1140,7 @@ impl World {
         let trifle = self.trifle_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let assay = self.assay_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let knack = self.knack_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
+        let artisan = self.artisan_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         if let Some(truth) = truth.filter(|_| good) {
             self.teach_truth(i, j, truth);
         } else if let Some((from, to, belief)) = lesson.filter(|_| good) {
@@ -1136,6 +1153,8 @@ impl World {
             self.teach_truth(i, j, truth);
         } else if let Some(aspect) = knack.filter(|_| good) {
             self.teach_knack(i, j, aspect);
+        } else if let Some(trust) = artisan.filter(|_| good) {
+            self.recommend(j, trust);
         }
         if talk.teasing && !good {
             self.deed(i, Deed::Tease, Some(id));

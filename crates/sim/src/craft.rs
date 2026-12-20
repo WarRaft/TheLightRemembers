@@ -274,21 +274,6 @@ impl Settler {
 }
 
 impl World {
-    /// Браться ли самому. Пока жив мастер, это его дело, а без него пробуют все.
-    pub(crate) fn makes(&self, s: &Settler, craft: Craft) -> bool {
-        s.master_of(craft) || !self.settlers.iter().any(|o| o.master_of(craft))
-    }
-
-    /// Никто другой не знает об этом деле больше. Куча тлеет долго, и её доверяют тому,
-    /// кто уже обжёгся: иначе каждый повторял бы чужие ошибки.
-    pub(crate) fn most_versed(&self, s: &Settler, craft: Craft) -> bool {
-        let versed = |o: &Settler| -> u32 {
-            let ours = o.knacks.iter().filter(|k| craft.aspects().contains(&k.aspect));
-            ours.map(|k| if k.right() { 3 } else { 1 }).sum()
-        };
-        self.settlers.iter().all(|o| versed(o) <= versed(s))
-    }
-
     /// Кому из своих не хватает топора.
     pub(crate) fn axeless(&self, me: u32) -> Option<usize> {
         let lacks = |o: &Settler| o.id != me && !o.has_axe && self.is_safe(o.pos);
@@ -333,6 +318,11 @@ impl World {
                 let (how, end) = aspect.way(0);
                 self.log(format!("{name}, секрет: {} {how} — {end}", aspect.label()));
             }
+        }
+        // Кто видел, теперь знает, к кому идти.
+        let me = self.settlers[i].id;
+        for &j in &near {
+            self.settlers[j].rely(craft, me, now);
         }
         // Со стороны за раз подмечают что-то одно, и то если дело по душе.
         for j in near {

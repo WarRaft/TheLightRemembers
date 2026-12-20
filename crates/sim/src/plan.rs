@@ -69,6 +69,8 @@ pub enum Action {
     Bind,
     /// Выстрогать клин и подсушить остриё.
     Whittle,
+    /// Спросить вслух, кто это умеет.
+    Inquire(Craft),
     /// Раскопать кучу, которая дотлела.
     Unearth(Hex),
     /// Ковать руду.
@@ -348,6 +350,7 @@ impl Action {
             | Action::Linger
             | Action::Peer
             | Action::Beckon
+            | Action::Inquire(_)
             | Action::Haul(_)
             | Action::Struggle
             | Action::Fan
@@ -479,7 +482,7 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].slots,
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
-            Action::Peer | Action::Beckon | Action::Read(_) => Slots::LEGS.and(Slots::HEAD),
+            Action::Peer | Action::Beckon | Action::Read(_) | Action::Inquire(_) => Slots::LEGS.and(Slots::HEAD),
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) => Slots::ALL,
@@ -510,6 +513,7 @@ impl Action {
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
             Action::Unearth(_) => "раскапывать",
+            Action::Inquire(_) => "спрашивать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
             Action::Sow(..) => "сажать",
@@ -599,6 +603,7 @@ impl Action {
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
             Action::Unearth(_) => "остывшую кучу".into(),
+            Action::Inquire(_) => "кто умеет".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
             Action::Haft => "лезвие на палку".into(),
@@ -708,6 +713,19 @@ impl World {
         };
         for fact in self.wanted(s, goal)? {
             self.satisfy(fact, &mut sketch)?;
+        }
+        // Незнакомое дело доверяют тому, кто умеет, а не зная такого, сперва спрашивают.
+        let mut crafts: Vec<Craft> = Vec::new();
+        for craft in sketch.plan.iter().filter_map(|a| a.craft()) {
+            if !self.makes(s, craft) {
+                return None;
+            }
+            if !crafts.contains(&craft) && self.should_ask(s, craft) {
+                crafts.push(craft);
+            }
+        }
+        for craft in crafts {
+            sketch.plan.push_front(Action::Inquire(craft));
         }
         Some(sketch.plan)
     }

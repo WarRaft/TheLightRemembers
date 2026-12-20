@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use crate::craft::Craft;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
@@ -9,7 +10,7 @@ use crate::soil::{LAYER, Matter, Pile};
 use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Make, Outburst, Piece, Slots, Spell, noise};
-use crate::{Assay, Knack, Ore, Pursuit};
+use crate::{Assay, Knack, Ore, Pursuit, Trust};
 
 /// Палка горит быстро, и в руке, и воткнутая в землю.
 pub const TORCH_TICKS: u32 = 600;
@@ -600,6 +601,9 @@ pub struct Settler {
     pub adze_wear: f32,
     /// Секреты ремёсел, которые человек помнит.
     pub knacks: Vec<Knack>,
+    /// Кого считает умельцем и когда о каком ремесле в последний раз расспрашивал.
+    pub trusts: Vec<Trust>,
+    pub(crate) asked: Vec<(Craft, u64)>,
     pub goal: Goal,
     /// Оставшиеся действия; первое выполняется сейчас.
     pub plan: VecDeque<Action>,
@@ -701,6 +705,8 @@ impl Settler {
             wedge_wear: 0.0,
             adze_wear: 0.0,
             knacks: Vec::new(),
+            trusts: Vec::new(),
+            asked: Vec::new(),
             goal: Goal::Idle,
             plan: VecDeque::new(),
             work: 0,
