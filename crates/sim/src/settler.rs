@@ -8,7 +8,7 @@ use crate::society::{Deed, Grudge};
 use crate::soil::{LAYER, Matter, Pile};
 use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
-use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
+use crate::{Action, Hex, Make, Outburst, Piece, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit};
 
 pub const TORCH_TICKS: u32 = 900;
@@ -19,6 +19,8 @@ pub enum Item {
     Wood(Cut),
     Fiber,
     Pelt,
+    /// Срезанный бамбук.
+    Cane,
     /// Кубики почвы или кирпичи; каких они сортов, см. `Settler::cubes`.
     Cube(Matter),
     Fruit(Fruit),
@@ -27,7 +29,7 @@ pub enum Item {
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 5;
+    const PLAIN: usize = Cut::ALL.len() + 6;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
@@ -36,6 +38,7 @@ impl Item {
             Item::Fiber => Cut::ALL.len(),
             Item::Pelt => Cut::ALL.len() + 1,
             Item::Cube(matter) => Cut::ALL.len() + 2 + matter as usize,
+            Item::Cane => Self::PLAIN - 1,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -63,6 +66,7 @@ impl Item {
             // Охапку зажимают и под мышкой.
             Item::Wood(cut) => cut.fits(hands),
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
+            Item::Cane => 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) => hands,
             Item::Cube(_) => LAYER * hands,
@@ -74,6 +78,7 @@ impl Item {
             Item::Wood(cut) => cut.label().into(),
             Item::Fiber => "трава".into(),
             Item::Pelt => "тёмный мех".into(),
+            Item::Cane => "бамбук".into(),
             Item::Cube(matter) => matter.label().into(),
             Item::Fruit(f) => {
                 let size = match f.size {
@@ -250,8 +255,10 @@ pub enum Goal {
     Haft,
     /// Накормить костёр горючей рудой.
     Stoke,
-    /// Перебрать грубую вещь в доски.
-    Refit(Piece, Hex),
+    /// Переделать вещь из материала получше.
+    Refit(Piece, Hex, Make),
+    /// Оттащить постель туда, где тише.
+    Shift(Hex),
     /// Уложить кубики почвы на гекс.
     Lay(Hex),
     /// Посадить плод.
@@ -323,6 +330,7 @@ impl Goal {
             | Goal::Refuel(h)
             | Goal::Build(h)
             | Goal::Furnish(_, h)
+            | Goal::Shift(h)
             | Goal::Inscribe(h)
             | Goal::Lay(h)
             | Goal::Sow(h)
@@ -409,7 +417,10 @@ impl Goal {
             Goal::Forge => "испытать руду огнём",
             Goal::Stoke => "подбросить горючей руды",
             Goal::Haft => "насадить тесло",
-            Goal::Refit(..) => "перебрать в доски",
+            Goal::Refit(_, _, Make::Plank) => "перебрать в доски",
+            Goal::Refit(..) => "связать кровать",
+            Goal::Shift(_) => "спать подальше от шума",
+            Goal::Gather(Item::Cane, _) => "нарезать бамбука",
             Goal::Harden => "обжечь горшок",
             Goal::Gather(Item::Cube(Matter::Clay), _) => "накопать глины",
             Goal::Gather(Item::Cube(_), _) => "накопать земли",
@@ -422,6 +433,8 @@ impl Goal {
             Goal::Probe(Tool::Axe, ..) => "испытать топор",
             Goal::Probe(Tool::Adze, ..) => "испытать тесло",
             Goal::Probe(_, Thing::Fiber, _) => "скрутить волокно",
+            Goal::Probe(_, Thing::Cane, _) => "связать бамбук",
+            Goal::Probe(_, Thing::Bamboo, _) => "потрогать бамбук",
             Goal::Probe(_, Thing::Tree, _) => "потрогать дерево",
             Goal::Probe(_, Thing::Trunk, _) => "потрогать ствол",
             Goal::Probe(_, Thing::Log | Thing::Billet, _) => "потрогать бревно",
@@ -546,6 +559,8 @@ pub struct Settler {
     pub spell: Option<(Spell, Hex)>,
     /// Сколько снов увидено у этого костра.
     pub sleeps: u32,
+    /// Разбудили посреди сна: надо досыпать.
+    pub drowsy: bool,
     /// Накопленное напряжение: на сотне человек не выдерживает.
     pub strain: f32,
     /// Срыв и тик, в который он кончится.
@@ -634,6 +649,7 @@ impl Settler {
             called_at: None,
             spell: None,
             sleeps: 0,
+            drowsy: false,
             strain: 10.0 + 10.0 * roll(4),
             outburst: None,
             grudges: Vec::new(),
@@ -672,7 +688,7 @@ impl Settler {
     /// Перевязанная верёвкой охапка больше: ничего не рассыпается.
     fn load(&self, item: Item) -> u32 {
         let n = item.fits(self.free_hands());
-        let tied = self.has_rope && matches!(item, Item::Wood(Cut::Stick | Cut::Billet) | Item::Fiber);
+        let tied = self.has_rope && matches!(item, Item::Wood(Cut::Stick | Cut::Billet) | Item::Fiber | Item::Cane);
         if tied { n * 3 / 2 } else { n }
     }
 

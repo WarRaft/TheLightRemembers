@@ -67,6 +67,7 @@ impl Pursuit {
             | Goal::Build(_)
             | Goal::Forge
             | Goal::Haft
+            | Goal::Shift(_)
             | Goal::Refit(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
             Goal::Talk(..) | Goal::Gathering | Goal::Treat(_) => Pursuit::Company,

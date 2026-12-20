@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::{Cube, Hex, HexMap, HexSet, Matter, Settler, Terrain, World};
+use crate::{Action, Cube, Hex, HexMap, HexSet, Matter, Settler, Terrain, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
 /// Цена шага по виденному и в черноту.
@@ -72,6 +72,28 @@ impl World {
             }
         }
         None
+    }
+
+    /// Куда человек идёт: дорога, по которой он ступает сейчас, и места, куда пойдёт потом.
+    /// Во тьме дорога прочерчена наугад: что там, он знает не лучше игрока.
+    pub fn route(&self, s: &Settler) -> (Vec<Hex>, Vec<Hex>) {
+        let steps: Vec<Hex> = s.path.iter().rev().copied().collect();
+        let mut at = steps.last().copied().unwrap_or(s.pos);
+        let mut stops = Vec::new();
+        for (k, action) in s.plan.iter().enumerate() {
+            let next = match *action {
+                Action::Go { to, .. } | Action::Search(_, to) | Action::Stray(_, to) => Some(to),
+                Action::Approach(who) => self.whereabouts(who),
+                _ => None,
+            };
+            // Дорога под ногами уже ведёт к первой из целей.
+            let walking = k == 0 && !steps.is_empty();
+            if let Some(next) = next.filter(|&n| !walking && n.distance(at) > 1) {
+                stops.push(next);
+                at = next;
+            }
+        }
+        (steps, stops)
     }
 
     /// Тьма, придумывая край заново, может запереть людей водой и скалами.

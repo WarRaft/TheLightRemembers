@@ -55,6 +55,14 @@ impl World {
                 // Новый инструмент в руках — сам по себе повод.
                 need = need.max(0.4);
             }
+            // Кто спит на охапке травы, тому лёгкие крепкие стебли сами лезут в глаза.
+            if safe && s.leisure(self.tick).is_some() | (thing == Thing::Cane) {
+                match (tool, thing) {
+                    (Tool::Flake, Thing::Bamboo) if s.wields(tool) => need = need.max(0.35),
+                    (_, Thing::Cane) => need = need.max(0.4),
+                    _ => {}
+                }
+            }
             let score = need - 0.01 * steps as f32;
             if need > 0.0 && best.is_none_or(|b| score > b.1) {
                 best = Some((goal, score));
@@ -73,7 +81,7 @@ impl World {
         let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
         // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
         let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
-        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Pelt, CLAY, Item::Cube(Matter::Turf)]
+        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Cane, Item::Pelt, CLAY, Item::Cube(Matter::Turf)]
             .into_iter()
             .chain(Item::foods());
         let stuff = stuff.filter(|&k| self.stock(k) > 0 && untried(k) && (spare(k) || fading > 0.6));
@@ -165,9 +173,13 @@ impl World {
         }
         // А это пробуют у костра, с тем, что уже принесли.
         let billet = Item::Wood(Cut::Billet);
-        let crafts = [(Tool::Hand, Thing::Fiber, Item::Fiber, ROPE_FIBER), (Tool::Adze, Thing::Billet, billet, 1)];
+        let crafts = [
+            (Tool::Hand, Thing::Fiber, Item::Fiber, ROPE_FIBER),
+            (Tool::Hand, Thing::Cane, Item::Cane, 2),
+            (Tool::Adze, Thing::Billet, billet, 1),
+        ];
         for (tool, thing, item, n) in crafts {
-            let free = s.carry.is_none_or(|c| c.0 == item);
+            let free = s.carry.is_none_or(|c| c.0 == item) && (thing != Thing::Cane || s.has_rope);
             if safe && free && at_hand(tool) && self.stock(item) + s.carried(item) >= n && news(tool, thing) {
                 found.push((Goal::Probe(tool, thing, Hex::ORIGIN), 0));
             }
@@ -189,6 +201,9 @@ impl World {
             Some((Thing::Log, _)) => (Truth::Yields(Tool::Hand, Thing::Log), "Бревно, а сдвинулось!"),
             Some((Thing::Grass, _)) => (Truth::Yields(Tool::Hand, Thing::Grass), "Трава намоталась на ноги!"),
             Some((Thing::Clay, _)) => (Truth::Yields(Tool::Hand, Thing::Clay), "Увязаю! А оно мнётся…"),
+            Some((Thing::Bamboo, _)) if s.has_flake => {
+                (Truth::Yields(Tool::Flake, Thing::Bamboo), "Скол рассёк стебель, а внутри пусто!")
+            }
             Some((Thing::Trunk, false)) if s.has_flake => {
                 (Truth::Yields(Tool::Flake, Thing::Trunk), "Скол зацепил кору!")
             }
@@ -218,6 +233,9 @@ impl World {
             }
             Action::Sew(wear) if wear.cost().0 == Item::Fiber => {
                 (Truth::Yields(Tool::Hand, Thing::Fiber), "Трава скрутилась в жгут!")
+            }
+            Action::Put(Item::Cane, _, Into::Stock) if s.has_rope => {
+                (Truth::Yields(Tool::Hand, Thing::Cane), "Связка-то как держит! Хоть садись")
             }
             Action::Put(item, _, Into::Stock) => match Fuel::of(item) {
                 Some(fuel @ Fuel::Wood) => (Truth::Burns(fuel), "Упала в огонь — и горит!"),

@@ -12,6 +12,8 @@ pub enum Terrain {
     Tree,
     /// Куст: плоды на нём спелые, когда `growth` полон.
     Bush,
+    /// Заросли бамбука. Режут, когда `growth` велик, и он отрастает.
+    Bamboo,
     /// Утёс: стоит стеной.
     Rock,
     Water,
@@ -34,6 +36,8 @@ impl Terrain {
 }
 
 const LAKE: f32 = 0.30;
+/// Выше этого бамбуку сухо.
+const MARSH: f32 = 0.44;
 /// Ниже этого трава не держится: полоса глины вдоль воды.
 pub(crate) const SHORE: f32 = 0.315;
 
@@ -66,6 +70,8 @@ pub fn generate(seed: u64, hex: Hex, drift: f32) -> Terrain {
         Terrain::Water
     } else if height < SHORE {
         Terrain::Grass
+    } else if height < MARSH && field(seed, 6, 4.5, hex, drift) > 0.62 {
+        Terrain::Bamboo
     } else if roll < (moisture - 0.35) * 1.2 {
         Terrain::Tree
     } else if moisture >= 0.38 && roll > 0.93 {

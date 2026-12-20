@@ -11,7 +11,7 @@ use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Outburst, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
 const PICK_TICKS: u32 = 25;
 /// Копать дольше, чем срывать.
@@ -276,20 +276,46 @@ impl World {
                 }
                 if self.haft(i) { Done } else { Failed }
             }
-            Action::Refit(piece, hex) => {
-                let n = piece.wood().1;
-                let rough = self.furniture.iter().position(|f| f.pos == hex && f.piece == piece && !f.fine);
-                let left = self.settlers[i].carried(Item::Wood(Cut::Plank)).checked_sub(n);
+            Action::Lash => {
+                if self.settlers[i].carried(Item::Cane) < 2 || !self.settlers[i].has_rope {
+                    return Failed;
+                }
+                if !labour(work, TWIST_TICKS) {
+                    return Going;
+                }
+                self.settlers[i].speech = Some(("Лёгкий, а держит!", self.tick + 40));
+                self.witness(i, Truth::Yields(Tool::Hand, Thing::Cane));
+                Done
+            }
+            Action::Shift(hex) => match self.shift_bed(i, hex, work) {
+                Some(true) => Done,
+                Some(false) => Going,
+                None => Failed,
+            },
+            Action::Refit(piece, hex, make) => {
+                let (item, n) = piece.cost(make);
+                let rough = self.furniture.iter().position(|f| f.pos == hex && f.piece == piece && f.make < make);
+                let left = self.settlers[i].carried(item).checked_sub(n);
                 let (Some(at), Some(left)) = (rough, left) else { return Failed };
+                let tied = make != Make::Cane || self.settlers[i].has_rope;
+                // Из-под спящего кровать не вынимают.
+                if !tied || self.settlers.iter().any(|o| o.pos == hex && o.asleep()) {
+                    return Failed;
+                }
                 if !labour(work, CRAFT_TICKS) {
                     return Going;
                 }
-                self.spend_logs(i, n, false);
-                self.settlers[i].carry = (left > 0).then_some((Item::Wood(Cut::Plank), left));
-                self.furniture[at].fine = true;
-                self.settlers[i].feel(("ровная доска", 8.0), self.tick + FEELING_TICKS);
+                if make == Make::Plank {
+                    self.spend_logs(i, n, false);
+                } else {
+                    self.settlers[i].has_rope = false;
+                }
+                self.settlers[i].carry = (left > 0).then_some((item, left));
+                (self.furniture[at].make, self.furniture[at].state) = (make, 1.0);
+                let joy = if make == Make::Plank { "ровная доска" } else { "крепкий узел" };
+                self.settlers[i].feel((joy, 8.0), self.tick + FEELING_TICKS);
                 let name = self.settlers[i].name;
-                self.log(format!("{name}: {} теперь из досок", piece.label()));
+                self.log(format!("{name}: {} теперь {}", piece.label(), make.label()));
                 Done
             }
             Action::Lay(matter, n, hex) => {
@@ -375,9 +401,14 @@ impl World {
                 if !labour(work, if slow { MEAL_TICKS } else { EAT_TICKS }) {
                     return Going;
                 }
-                let seat = self.furniture_at(self.settlers[i].pos).is_some_and(|f| f.piece == Piece::Bench && f.fine);
+                let (pos, seated) = (self.settlers[i].pos, self.sitting(&self.settlers[i]));
+                let seat = self.furniture.iter().position(|f| f.pos == pos && f.piece == Piece::Bench);
+                let fine = seat.is_some_and(|k| self.furniture[k].make == Make::Plank);
+                if let Some(k) = seat.filter(|_| seated) {
+                    self.wear_out(k);
+                }
                 let s = &mut self.settlers[i];
-                if seat {
+                if fine {
                     s.feel(("еда за ровным столом", 5.0), self.tick + FEELING_TICKS);
                 }
                 if matches!(item, Item::Stew(_)) {
@@ -396,13 +427,7 @@ impl World {
                 if self.settlers[i].fatigue > 2.0 {
                     return Going;
                 }
-                let rest = if self.in_bed(&self.settlers[i]) {
-                    ("сон в своей постели", 9.0)
-                } else {
-                    ("сон на голой земле", -5.0)
-                };
-                self.settlers[i].feel(rest, self.tick + FEELING_TICKS);
-                self.settlers[i].sleeps += 1;
+                self.wake(i);
                 Done
             }
             Action::Cook => {
@@ -801,9 +826,8 @@ impl World {
         }
     }
 
-    /// Веселье слышно всем: кого-то будит, а кого-то злит, если не ко времени.
+    /// Веселье слышно всем, и кого-то злит, если не ко времени. О спящих см. `toss`.
     fn make_merry(&mut self, i: usize, loud: bool) {
-        let (me, pos) = (self.settlers[i].id, self.settlers[i].pos);
         if self.lamps[0].fuel < 12.0 && self.firewood() > 0.0 {
             self.deed(i, Deed::Carefree, None);
         }
@@ -811,25 +835,12 @@ impl World {
             return;
         }
         self.deed(i, Deed::Song, None);
-        for j in 0..self.settlers.len() {
-            let o = &self.settlers[j];
-            let wakes = noise::hash01(self.seed ^ 107, self.tick as i64, o.id as i64, 0) < 0.45;
-            if o.id == me || !o.asleep() || o.pos.distance(pos) > 5 || !wakes {
-                continue;
-            }
-            let id = o.id;
-            self.rethink(j);
-            let s = &mut self.settlers[j];
-            s.given_up.push((Goal::Sleep, self.tick + 60));
-            s.speech = Some(("Что за шум?..", self.tick + 30));
-            self.deed(i, Deed::Noise, Some(id));
-        }
     }
 
     fn craft(&mut self, i: usize, piece: Piece, hex: Hex, work: &mut u32) -> Progress {
         let s = &self.settlers[i];
-        let (cut, cost) = piece.wood();
-        let (me, name, left) = (s.id, s.name, s.carried(Item::Wood(cut)).checked_sub(cost));
+        let (item, cost) = piece.cost(Make::Cane);
+        let (me, name, left) = (s.id, s.name, s.carried(item).checked_sub(cost).filter(|_| s.has_rope));
         let (Some(left), None) = (left, self.furniture_at(hex)) else {
             return Failed;
         };
@@ -847,43 +858,49 @@ impl World {
         if !labour(work, CRAFT_TICKS) {
             return Going;
         }
-        self.spend_logs(i, cost, false);
-        self.settlers[i].carry = (left > 0).then_some((Item::Wood(cut), left));
+        (self.settlers[i].carry, self.settlers[i].has_rope) = ((left > 0).then_some((item, left)), false);
         if let Some(tile) = self.tiles.get_mut(&hex) {
             (tile.growth, tile.crop, tile.logs) = (0, None, 0);
         }
         let owner = (piece != Piece::Table).then_some(me);
-        self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed, fine: false });
-        if piece != Piece::Bed {
-            self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
-            let what = if piece == Piece::Table {
-                "общий стол готов"
-            } else {
-                "своё место за столом"
-            };
-            self.log(format!("{name}: {what}"));
-            if piece == Piece::Table {
-                self.deed(i, Deed::Table, None);
-            }
+        self.furniture.push(Furniture { pos: hex, piece, owner, done: true, make: Make::Cane, state: 1.0 });
+        self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
+        let what = if piece == Piece::Table {
+            "общий стол готов"
+        } else {
+            "своё место за столом"
+        };
+        self.log(format!("{name}: {what}"));
+        if piece == Piece::Table {
+            self.deed(i, Deed::Table, None);
         }
         Done
     }
 
     fn stuff(&mut self, i: usize, hex: Hex, work: &mut u32) -> Progress {
         let s = &self.settlers[i];
-        let (name, left) = (s.name, s.carried(Item::Fiber).checked_sub(BED_FIBER));
-        let (Some(left), true) = (left, self.furniture_at(hex).is_some_and(|f| !f.done)) else {
+        let (me, name, left) = (s.id, s.name, s.carried(Item::Fiber).checked_sub(BED_FIBER));
+        let old = self.furniture.iter().position(|f| f.pos == hex);
+        let worn = old.is_some_and(|k| !self.furniture[k].done);
+        let free = old.is_none() && !self.built_on(hex) && self.is_safe(hex);
+        let (Some(left), true) = (left, worn || free) else {
             return Failed;
         };
         if !labour(work, STUFF_TICKS) {
             return Going;
         }
         self.settlers[i].carry = (left > 0).then_some((Item::Fiber, left));
-        for f in self.furniture.iter_mut().filter(|f| f.pos == hex) {
-            f.done = true;
+        let bed = |owner| Furniture { pos: hex, piece: Piece::Bed, owner, done: true, make: Make::Grass, state: 1.0 };
+        if let Some(k) = old {
+            self.furniture[k] = bed(self.furniture[k].owner);
+            return Done;
         }
-        self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
-        self.log(format!("{name}: своя постель"));
+        if let Some(tile) = self.tiles.get_mut(&hex) {
+            (tile.growth, tile.crop, tile.logs) = (0, None, 0);
+        }
+        self.furniture.push(bed(Some(me)));
+        self.settlers[i].feel(("дело рук своих", 5.0), self.tick + FEELING_TICKS);
+        self.log(format!("{name}: лежанка из травы"));
         Done
     }
 
@@ -1033,7 +1050,7 @@ impl World {
                 }
                 let useful = match item {
                     Item::Wood(Cut::Log) => true,
-                    Item::Wood(_) | Item::Pelt => n >= 4,
+                    Item::Wood(_) | Item::Pelt | Item::Cane => n >= 4,
                     Item::Fruit(f) => !trash && (n >= 4 || f.size == Size::Big),
                     _ => false,
                 };

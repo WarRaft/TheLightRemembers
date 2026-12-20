@@ -9,7 +9,7 @@ use crate::soil::{self, Earth, Pile};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Chore, Cube, Lode, Matter, Pursuit};
+use crate::{Aspect, Chore, Cube, Lode, Matter, Pursuit, sleep};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -172,6 +172,9 @@ pub struct Stats {
     pub stews: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
     pub burnt: u32,
+    /// Прерванные шумом сны и постели, которые от него оттащили.
+    pub woken: u32,
+    pub shifted: u32,
     pub deaths: u32,
 }
 
@@ -219,6 +222,8 @@ pub struct World {
     /// Сшитое, но ещё никем не надетое.
     pub(crate) wardrobe: Vec<Garment>,
     pub(crate) furniture: Vec<Furniture>,
+    /// Насколько шумно бывает у костра, по местам.
+    pub(crate) hubbub: HexMap<f32>,
     pub(crate) shades: Vec<Shade>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
@@ -302,6 +307,7 @@ impl World {
             woodpile: Default::default(),
             wardrobe: Vec::new(),
             furniture: Vec::new(),
+            hubbub: HexMap::default(),
             shades: Vec::new(),
             watch: None,
             fallen: Vec::new(),
@@ -385,6 +391,7 @@ impl World {
         for i in 0..self.settlers.len() {
             self.live(i);
         }
+        self.listen();
         self.haunt();
         self.part();
         self.relight();
@@ -488,6 +495,7 @@ impl World {
                 let terrain = crop.map_or(terrain, |c| c.terrain());
                 let growth = match terrain {
                     _ if crop.is_some_and(|c| c.perennial()) && !roll.is_multiple_of(3) => GROWTH_MAX,
+                    Terrain::Bamboo => GROWTH_MAX - (roll % 30) as u8,
                     Terrain::Bush if roll.is_multiple_of(3) => (roll % 90) as u8,
                     _ => (roll % 60) as u8,
                 };
@@ -567,7 +575,7 @@ impl World {
                         tile.young = false;
                     }
                 }
-                Terrain::Grass if tile.growth < GROWTH_MAX => {
+                Terrain::Grass | Terrain::Bamboo if tile.growth < GROWTH_MAX => {
                     tile.growth += thrives(20) as u8;
                 }
                 // Лес под светом почти не возвращается: за ним ходят во тьму.
@@ -587,16 +595,16 @@ impl World {
         let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
         let now = self.tick;
         let lit = self.lit_by_friend(&self.settlers[i]);
-        // На набитой траве высыпаются быстрее, чем на земле.
-        let recovery = if self.in_bed(&self.settlers[i]) { 0.11 } else { 0.08 };
+        self.toss(i);
+        let recovery = self.repose(&self.settlers[i]);
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
 
-        let asleep = s.asleep();
+        let (asleep, tiring) = (s.asleep(), s.tiring());
         let appetite = if s.is(Trait::Hungry) { 1.3 } else { 1.0 };
         let metabolism = if asleep { 0.5 } else { 1.0 };
-        rise(&mut s.hunger, metabolism * appetite * 100.0 / 2_800.0);
-        rise(&mut s.fatigue, if asleep { -recovery } else { 100.0 / 3_600.0 });
+        rise(&mut s.hunger, metabolism * appetite * 100.0 / (sleep::STARVE * sleep::HOUR));
+        rise(&mut s.fatigue, if asleep { -recovery } else { tiring });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
@@ -786,6 +794,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Make;
     use crate::act::ROPE_FIBER;
     use crate::clay::POT_CLAY;
     use crate::craft::Craft;
@@ -1336,33 +1345,141 @@ mod tests {
     }
 
     fn furnish(world: &mut World, piece: Piece, pos: Hex, owner: Option<u32>) {
-        world.furniture.push(Furniture { pos, piece, owner, done: true, fine: false });
+        world.furniture.push(Furniture { pos, piece, owner, done: true, make: Make::Cane, state: 1.0 });
     }
 
     #[test]
-    fn bed_is_framed_then_stuffed() {
+    fn a_bed_grows_from_grass_to_cane() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(1, 0);
-        *world.stock_mut(Item::Fiber) = 4;
+        *world.stock_mut(Item::Fiber) = 4 + ROPE_FIBER;
         let spot = world.spot_for(&world.settlers[0], Piece::Bed).unwrap();
         let there = format!("идти точка {}, {}", spot.q, spot.r);
-        let goal = Goal::Furnish(Piece::Bed, spot);
-        assert_eq!(
-            chain(&world, goal),
-            [
-                "взять палки ×6",
-                &there,
-                "мастерить постель",
-                "идти костёр",
-                "взять трава ×4",
-                &there,
-                "набивать постель",
-            ]
-        );
-        // Брошенный каркас доделывают, а не сколачивают заново.
+        assert_eq!(chain(&world, Goal::Furnish(Piece::Bed, spot)), ["взять трава ×4", &there, "стелить траву"]);
         furnish(&mut world, Piece::Bed, spot, Some(0));
-        world.furniture[0].done = false;
-        assert_eq!(chain(&world, goal), ["взять трава ×4", "идти постель", "набивать постель"]);
+        world.furniture[0].make = Make::Grass;
+        *world.stock_mut(Item::Cane) = 6;
+        assert_eq!(world.lowly(&world.settlers[0]), Some(spot));
+        let cane = chain(&world, Goal::Refit(Piece::Bed, spot, Make::Cane));
+        assert_eq!(cane[..2], ["взять трава ×3", "скручивать верёвку"]);
+        assert_eq!(cane.last().unwrap(), "вязать кровать из бамбука");
+        // Лежанка слёживается, а от старой кровати остаётся подстилка.
+        for make in [Make::Cane, Make::Grass] {
+            (world.furniture[0].make, world.furniture[0].done) = (make, true);
+            for _ in 0..80 {
+                world.furniture[0].done.then(|| world.wear_out(0));
+            }
+            assert!(!world.furniture[0].done && world.furniture[0].make == Make::Grass);
+            world.furniture[0].state = 1.0;
+        }
+        // Доски служат всегда.
+        (world.furniture[0].make, world.furniture[0].done) = (Make::Plank, true);
+        (0..500).for_each(|_| world.wear_out(0));
+        assert!(world.furniture[0].done);
+    }
+
+    #[test]
+    fn cane_is_cut_with_an_edge_and_grows_back() {
+        let mut world = wise(1);
+        let hex = Hex::new(2, 0);
+        let tile = world.tiles.get_mut(&hex).unwrap();
+        (tile.terrain, tile.crop, tile.logs, tile.growth) = (Terrain::Bamboo, None, 0, GROWTH_MAX);
+        world.extract(0, hex, Tool::Hand, Thing::Bamboo);
+        assert!(world.settlers[0].carry.is_none(), "руками не взять");
+        world.settlers[0].has_flake = true;
+        world.extract(0, hex, Tool::Flake, Thing::Bamboo);
+        assert_eq!(world.settlers[0].carry, Some((Item::Cane, 4)));
+        assert!(Thing::at(&world.tiles[&hex]).is_none());
+        world.lamps[0].fuel = ENDLESS;
+        world.settlers.clear();
+        run(&mut world, 12_000);
+        assert_eq!(Thing::at(&world.tiles[&hex]), Some(Thing::Bamboo));
+    }
+
+    #[test]
+    fn everyone_has_their_own_norm_of_sleep() {
+        let people: Vec<Settler> = (0..500).map(|id| Settler::new(1, id, Hex::ORIGIN)).collect();
+        let needs: Vec<f32> = people.iter().map(Settler::sleep_need).collect();
+        let mean = needs.iter().sum::<f32>() / 500.0;
+        let usual = needs.iter().filter(|n| (7.0..=9.0).contains(*n)).count();
+        assert!((7.8..8.5).contains(&mean) && needs.iter().all(|n| (6.0..=10.0).contains(n)), "{mean}");
+        assert!((280..420).contains(&usual), "в обычную норму укладываются {usual} из 500");
+
+        let mut world = pair_of([Trait::Kind, Trait::Careful], [Trait::Kind, Trait::Careful]);
+        world.settlers.truncate(1);
+        let pos = world.settlers[0].pos;
+        furnish(&mut world, Piece::Bed, pos, Some(0));
+        let s = &mut world.settlers[0];
+        (s.fatigue, s.plan, s.work) = (crate::sleep::SLEEPY, [Action::Sleep].into(), 1);
+        let need = s.sleep_need() * crate::sleep::HOUR;
+        let took = crate::sleep::SLEEPY / world.repose(&world.settlers[0]);
+        assert!((took - need).abs() < 5.0, "{took} вместо {need}");
+        world.furniture.clear();
+        assert!(crate::sleep::SLEEPY / world.repose(&world.settlers[0]) > 1.2 * need, "на земле не выспаться");
+    }
+
+    /// Первый у костра куёт, второй спит в стольких шагах от него.
+    fn smithy(steps: i32) -> World {
+        let mut world = pair_of([Trait::Kind, Trait::Careful], [Trait::Grumpy, Trait::Careful]);
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.settlers[1].pos = Hex::new(1 + steps, 0);
+        for (s, action) in world.settlers.iter_mut().zip([Action::Forge, Action::Sleep]) {
+            (s.plan, s.work, s.fatigue) = ([action].into(), 1, 60.0);
+            s.truths.retain(|t| !matches!(t.0, Truth::NoiseWakes | Truth::SleepApart | Truth::SleepTogether));
+        }
+        world
+    }
+
+    #[test]
+    fn noise_wakes_and_teaches() {
+        let mut world = smithy(2);
+        let quiet = { world.settlers[1].resting() * 0.78 };
+        assert!(world.disturbs(&world.settlers[0]) && world.repose(&world.settlers[1]) < quiet);
+        for _ in 0..2_000 {
+            world.tick += 1;
+            world.toss(1);
+        }
+        let s = &world.settlers[1];
+        assert!(!s.asleep() && s.drowsy && s.holds(Truth::NoiseWakes) && world.settlers[0].holds(Truth::NoiseWakes));
+        assert!(s.grudges.iter().any(|g| g.deed == Deed::Noise && g.by == 0), "{:?}", s.grudges);
+        assert!(world.bedtime(s) < crate::sleep::SLEEPY, "разбуженный досыпает");
+        // Теперь, пока рядом спят, первому меньше хочется греметь.
+        (world.settlers[1].plan, world.settlers[1].work) = ([Action::Sleep].into(), 1);
+        assert!(world.courtesy(&world.settlers[0], Goal::Forge) < 0.6);
+        assert_eq!(world.courtesy(&world.settlers[0], Goal::Twist), 1.0);
+        // Не слышно — не мешает.
+        let mut world = smithy(9);
+        (0..2_000).for_each(|_| {
+            world.tick += 1;
+            world.toss(1);
+        });
+        assert!(world.settlers[1].asleep() && !world.disturbs(&world.settlers[0]));
+    }
+
+    #[test]
+    fn people_learn_to_sleep_apart_or_together() {
+        let mut world = pair_of([Trait::Kind, Trait::Careful], [Trait::Kind, Trait::Careful]);
+        (world.settlers[1].plan, world.settlers[1].work) = ([Action::Sleep].into(), 1);
+        assert!(world.bedtime(&world.settlers[0]) < crate::sleep::SLEEPY);
+        world.settlers[0].truths.retain(|t| t.0 != Truth::SleepTogether);
+        assert_eq!(world.bedtime(&world.settlers[0]), crate::sleep::SLEEPY);
+
+        let bed = world.spot_for(&world.settlers[0], Piece::Bed).unwrap();
+        furnish(&mut world, Piece::Bed, bed, Some(0));
+        world.hubbub = world.tiles.keys().map(|&h| (h, 1.0 - 0.1 * h.distance(Hex::ORIGIN) as f32)).collect();
+        for _ in 0..3 {
+            let mut options = Vec::new();
+            world.weigh_shift(0, &mut options);
+            let Some(&(Goal::Shift(to), _)) = options.first() else { break };
+            let mut work = 0;
+            while world.shift_bed(0, to, &mut work) == Some(false) {}
+        }
+        assert!(world.furniture[0].pos.distance(Hex::ORIGIN) > bed.distance(Hex::ORIGIN).min(3), "постель не уехала");
+        world.settlers[0].truths.retain(|t| t.0 != Truth::SleepApart);
+        world.hubbub.values_mut().for_each(|v| *v *= 2.0);
+        let mut options = Vec::new();
+        world.weigh_shift(0, &mut options);
+        assert!(options.is_empty());
     }
 
     #[test]
@@ -2019,7 +2136,7 @@ mod tests {
         world.woodpile[Cut::Billet as usize][0] = 4;
         let table = Hex::new(3, 0);
         furnish(&mut world, Piece::Table, table, None);
-        let plan = world.plan(&world.settlers[0], Goal::Refit(Piece::Table, table)).unwrap();
+        let plan = world.plan(&world.settlers[0], Goal::Refit(Piece::Table, table, Make::Plank)).unwrap();
         let at = |want: &dyn Fn(&Action) -> bool| plan.iter().position(want).unwrap_or_else(|| panic!("{plan:?}"));
         let steps = [
             at(&|a| matches!(a, Action::Extract(Tool::Stone, Thing::Vein, _))),

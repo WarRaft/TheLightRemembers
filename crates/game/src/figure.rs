@@ -318,7 +318,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let working = s.work > 0;
     let pose = match s.doing(Slots::HANDS) {
         Some(
-            Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein, _)
+            Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein | Thing::Bamboo, _)
             | Action::Hew(_)
             | Action::Forge
             | Action::Strike(_),
@@ -457,6 +457,12 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
             for k in 0..5 {
                 let x = 0.08 + 0.05 * k as f32;
                 pen.limb(vec2(0.18, 0.58), vec2(x - 0.04, 0.98), 0.03, paint(0.50, 0.66, 0.28));
+            }
+        }
+        Some((Item::Cane, n)) => {
+            for k in 0..n.min(6) {
+                let (x, y) = (0.10 + 0.05 * (k % 3) as f32, 0.60 + 0.05 * (k / 3) as f32);
+                produce::cane(pen, vec2(x - 0.10, y - 0.10), vec2(x + 0.10, y + 0.62), 0.045, 1.0, look);
             }
         }
         Some((Item::Cube(_), _)) => soil::stack(pen, vec2(0.20, 0.72), 0.12, &s.held_cubes(), look),

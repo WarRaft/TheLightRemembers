@@ -8,8 +8,8 @@ use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Chore, Cube, Fallen, Furniture, Hex, HexMap, Matter, Piece, Settler, Shade, Tablet, Terrain, Tile, World,
-    noise, record, world,
+    Action, Chore, Cube, Fallen, Furniture, Hex, HexMap, Make, Matter, Piece, Settler, Shade, Tablet, Terrain, Tile,
+    World, noise, record, sleep, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -19,6 +19,12 @@ use crate::soil;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
+/// Путь выбранного человека и его шум; красным — когда шум мешает спать.
+const TRAIL: Color = Color::new(0.96, 0.90, 0.74, 1.0);
+const SOUND: Color = Color::new(0.72, 0.84, 0.98, 1.0);
+const HARSH: Color = Color::new(0.98, 0.40, 0.30, 1.0);
+/// Между серединами соседних гексов.
+const STEP: f32 = 1.732;
 const EMBER: Color = Color::new(0.95, 0.36, 0.10, 1.0);
 /// Гексов в секунду на плоскости: шаг симуляции занимает полсекунды.
 const WALK_SPEED: f32 = 1.732 * 2.1;
@@ -241,6 +247,11 @@ impl View {
             draw_poly_lines(at.x, at.y, 6, camera.zoom, 30.0, 1.5, WHITE.with_alpha(0.25));
         }
 
+        let chosen = world.settlers().iter().find(|s| Some(s.id) == selected);
+        if let Some(s) = chosen {
+            self.draw_route(world, camera, s);
+            self.draw_sound(world, camera, s);
+        }
         self.draw_knocks(world, camera);
         self.draw_standing(world, camera, selected);
         self.draw_sips(world, camera);
@@ -321,6 +332,65 @@ impl View {
         }
         for s in world.settlers().iter().filter(|s| s.torch > 0) {
             halo(self.body(s), 3.5 * self.flicker(s.id as f32 + 0.5), 0.30);
+        }
+    }
+
+    /// Куда идёт выбранный: дорога под ногами и остановки, намеченные дальше.
+    fn draw_route(&self, world: &World, camera: &Camera, s: &Settler) {
+        let (steps, stops) = world.route(s);
+        let at = |h: &Hex| camera.to_screen(h.to_plane());
+        let (thick, mut from) = ((camera.zoom * 0.07).max(2.0), camera.to_screen(self.body(s)));
+        // Штрихи ползут в ту сторону, куда идёт человек.
+        let dashes = |from: Vec2, to: Vec2, gone: f32, alpha: f32| {
+            let (length, dash) = (from.distance(to), camera.zoom * 0.5);
+            let along = (to - from).normalize_or_zero();
+            let mut x = -((gone - self.time * camera.zoom * 1.1).rem_euclid(dash));
+            while x < length {
+                let (a, b) = (x.max(0.0), (x + dash * 0.6).min(length));
+                if b > a {
+                    let (a, b) = (from + along * a, from + along * b);
+                    draw_line(a.x, a.y, b.x, b.y, thick, TRAIL.with_alpha(alpha));
+                }
+                x += dash;
+            }
+        };
+        let mut gone = 0.0;
+        for to in steps.iter().map(at) {
+            dashes(from, to, gone, 0.75);
+            (gone, from) = (gone + from.distance(to), to);
+        }
+        let last = stops.last().or(steps.last());
+        for to in stops.iter().map(at) {
+            dashes(from, to, gone, 0.30);
+            (gone, from) = (gone + from.distance(to), to);
+        }
+        if let Some(end) = last.map(at) {
+            let r = camera.zoom * (0.30 + 0.05 * (self.time * 4.0).sin());
+            draw_circle_lines(end.x, end.y, r, thick, TRAIL.with_alpha(0.8));
+            draw_circle(end.x, end.y, camera.zoom * 0.09, TRAIL.with_alpha(0.8));
+        }
+    }
+
+    /// Волны шума: свои, а заодно и чужие, которые до выбранного долетают.
+    fn draw_sound(&self, world: &World, camera: &Camera, s: &Settler) {
+        for o in world.settlers() {
+            let din = o.din();
+            let own = o.id == s.id;
+            if din == 0 || (!own && sleep::carries(din, o.pos.distance(s.pos)) == 0.0) {
+                continue;
+            }
+            let hurts = if own { world.disturbs(s) } else { s.asleep() };
+            let color = if hurts { HARSH } else { SOUND };
+            let at = camera.to_screen(self.body(o));
+            let reach = (din as f32 + 0.5) * STEP * camera.zoom;
+            let strength = if own { 1.0 } else { 0.6 };
+            // Кромка, за которой уже не слышно.
+            ripple(at, reach, 2.0, color.with_alpha(0.30 * strength));
+            for k in 0..3 {
+                let t = (self.time * 0.45 + k as f32 / 3.0).fract();
+                let alpha = 0.70 * (1.0 - t) * strength;
+                ripple(at, reach * (0.06 + 0.94 * t), 3.5, color.with_alpha(alpha));
+            }
         }
     }
 
@@ -500,6 +570,16 @@ impl View {
                     let middle = vec2(p.x + lean, base);
                     draw_triangle(middle, right, tip, shade(0.64 + 0.11 * k));
                 }
+            }
+            Terrain::Bamboo => {
+                let growth = tile.growth as f32 / world::GROWTH_MAX as f32;
+                let pen = Pen { at: self.camera.to_screen(hex.to_plane()), scale: z, flip: 1.0, turn: 0.0 };
+                // Как и дерево, заросль перед человеком просвечивает.
+                let hides = self.bodies.values().any(|b| {
+                    let body = self.camera.to_screen(b.at);
+                    (body.x - pen.at.x).abs() < z && (-0.2 * z..z * 2.0).contains(&(pen.at.y - body.y))
+                });
+                produce::thicket(&pen, growth, sway / z, roll, if hides { 0.4 } else { 1.0 }, look);
             }
             Terrain::Bush => {
                 shadow(p, z * 0.45);
@@ -681,30 +761,62 @@ impl View {
             let lean = x * 0.94;
             pen.shape(&[vec2(-x, bottom), vec2(x, bottom), vec2(lean, top), vec2(-lean, top)], c);
         };
-        // Пока досок нет, стол и лавка — связанные поленья, круглые и неровные.
-        let round = |x: f32, rows: &[f32], r: f32| {
+        // Бамбук вяжут жердями: свежий зелен, старый желтеет и сереет.
+        let cane = |a: Vec2, b: Vec2, r: f32| produce::cane(&pen, a, b, r, f.state, look);
+        let rods = |x: f32, rows: &[f32], r: f32| {
             for (k, &y) in rows.iter().enumerate() {
                 let lean = 0.02 * (k % 2) as f32;
-                pen.limb(vec2(-x, y + lean), vec2(x - lean, y), r, if k % 2 == 0 { plank } else { board });
-                pen.dot(vec2(x - lean, y), r * 0.42, paint(0.80, 0.63, 0.42));
+                cane(vec2(-x, y + lean), vec2(x - lean, y), r);
+            }
+            // Обвязка у ножек.
+            let (low, high) = (rows[rows.len() - 1], rows[0]);
+            for side in [-0.8, 0.8] {
+                pen.limb(vec2(side * x, low - 0.03), vec2(side * x, high + 0.03), 0.035, paint(0.80, 0.70, 0.42));
             }
         };
         match f.piece {
-            Piece::Bench if !f.fine => {
+            Piece::Bench if f.make == Make::Cane => {
                 shadow(p, z * 0.42);
-                for x in [-0.28, 0.28] {
-                    pen.limb(vec2(x, 0.20), vec2(x, 0.03), 0.12, leg);
+                for x in [-0.30, 0.30] {
+                    cane(vec2(x, 0.22), vec2(x * 1.08, 0.02), 0.06);
                 }
-                round(0.40, &[0.32, 0.23], 0.11);
+                rods(0.40, &[0.36, 0.30, 0.24], 0.07);
             }
-            Piece::Table if !f.fine => {
+            Piece::Table if f.make == Make::Cane => {
                 shadow(p, z * 0.85);
-                for x in [-0.56, 0.56] {
-                    pen.limb(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.12), 0.13, darker(leg, 0.8));
-                    pen.limb(vec2(x, 0.36), vec2(x, -0.08), 0.15, leg);
+                for x in [-0.60, 0.60] {
+                    cane(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.14), 0.07);
+                    cane(vec2(x, 0.36), vec2(x * 1.04, -0.10), 0.08);
                 }
-                round(0.76, &[0.70, 0.59, 0.48, 0.37], 0.13);
+                rods(0.78, &[0.72, 0.65, 0.58, 0.51, 0.44, 0.37], 0.08);
                 self.lay_table(world, pen, look, f.pos);
+            }
+            Piece::Bed if f.make == Make::Grass => {
+                // Охапка травы прямо на земле: свежая зелёная, потом солома, потом труха.
+                let fresh = if f.done { f.state } else { 0.0 };
+                let mix = |a: f32, b: f32| b + (a - b) * fresh;
+                let straw = |k: f32| paint(mix(0.40, 0.62) * k, mix(0.58, 0.50) * k, mix(0.22, 0.27) * k);
+                let puff = if f.done { 0.06 + 0.10 * fresh } else { 0.02 };
+                pen.oval(vec2(0.0, 0.12), vec2(0.82, 0.27), straw(0.62));
+                pen.oval(vec2(0.0, 0.12 + puff), vec2(0.76, 0.22), straw(0.90));
+                for k in 0..22 {
+                    let own = |salt| noise::hash01(salt, f.pos.q as i64, f.pos.r as i64, k);
+                    let root = vec2(1.45 * own(401) - 0.72, 0.02 + 0.26 * own(402));
+                    let tip = root + vec2(0.26 * own(403) - 0.13, puff + 0.10 * own(404));
+                    pen.limb(root, tip, 0.028, straw(0.75 + 0.5 * own(405)));
+                }
+                self.lay_blanket(world, &pen, f, look);
+            }
+            Piece::Bed if f.make == Make::Cane => {
+                shadow(p, z * 0.80);
+                for x in [-0.72, 0.72] {
+                    cane(vec2(x, 0.14), vec2(x * 1.02, -0.08), 0.07);
+                }
+                rods(0.78, &[0.34, 0.06], 0.08);
+                slab(0.70, 0.09, 0.35, paint(0.66, 0.66, 0.34));
+                cane(vec2(-0.77, 0.02), vec2(-0.75, 0.52), 0.08);
+                cane(vec2(-0.75, 0.50), vec2(-0.72, 0.30), 0.06);
+                self.lay_blanket(world, &pen, f, look);
             }
             Piece::Bench => {
                 shadow(p, z * 0.42);
@@ -733,32 +845,32 @@ impl View {
                     pen.limb(vec2(x, 0.14), vec2(x, -0.08), 0.08, leg);
                 }
                 slab(0.78, -0.02, 0.07, plank);
-                slab(0.78, 0.07, 0.34, darker(board, if f.done { 1.0 } else { 0.7 }));
+                slab(0.78, 0.07, 0.34, board);
                 pen.limb(vec2(-0.77, 0.02), vec2(-0.75, 0.50), 0.08, leg);
-                if !f.done {
-                    // Каркас с поперечинами ждёт травы.
-                    for k in 0..5 {
-                        let x = -0.52 + 0.26 * k as f32;
-                        pen.limb(vec2(x, 0.09), vec2(x, 0.32), 0.05, board);
-                    }
-                    return;
-                }
                 let straw = paint(0.78, 0.68, 0.36);
                 slab(0.70, 0.09, 0.36, straw);
                 for k in 0..7 {
                     let x = -0.66 + 0.22 * k as f32;
                     pen.limb(vec2(x, 0.10), vec2(x + 0.05, 0.03), 0.025, straw);
                 }
-                pen.oval(vec2(-0.50, 0.30), vec2(0.18, 0.11), paint(0.86, 0.80, 0.66));
-                let empty = !world.settlers().iter().any(|s| s.pos == f.pos && world.in_bed(s));
-                if empty {
-                    let cover = look.paint(f.owner.map_or(Color::new(0.5, 0.48, 0.45, 1.0), figure::blanket));
-                    let fold = [vec2(-0.22, 0.07), vec2(0.74, 0.07), vec2(0.70, 0.40), vec2(-0.20, 0.40)];
-                    pen.shape(&fold, cover);
-                    pen.limb(vec2(-0.21, 0.08), vec2(-0.20, 0.39), 0.06, darker(cover, 1.35));
-                }
+                self.lay_blanket(world, &pen, f, look);
             }
         }
+    }
+
+    /// Подушка и одеяло хозяина: по цвету видно, чья постель.
+    fn lay_blanket(&self, world: &World, pen: &Pen, f: &Furniture, look: Look) {
+        if !f.done {
+            return;
+        }
+        pen.oval(vec2(-0.50, 0.30), vec2(0.18, 0.11), look.paint(Color::new(0.86, 0.80, 0.66, 1.0)));
+        if world.settlers().iter().any(|s| s.pos == f.pos && world.in_bed(s)) {
+            return;
+        }
+        let cover = look.paint(f.owner.map_or(Color::new(0.5, 0.48, 0.45, 1.0), figure::blanket));
+        let fold = [vec2(-0.22, 0.07), vec2(0.74, 0.07), vec2(0.70, 0.40), vec2(-0.20, 0.40)];
+        pen.shape(&fold, cover);
+        pen.limb(vec2(-0.21, 0.08), vec2(-0.20, 0.39), 0.06, darker(cover, 1.35));
     }
 
     /// Столбик с кровлей и именем. Огонёк под ней виден и тогда, когда вокруг всё забыто.
@@ -1055,6 +1167,11 @@ fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
         _ => tile.top().map_or(soil::FLOOR, soil::color),
     };
     Color::new(c.r * grain, c.g * grain, c.b * grain, 1.0)
+}
+
+/// Гладкий круг: обычный у больших радиусов выходит гранёным.
+fn ripple(at: Vec2, radius: f32, width: f32, c: Color) {
+    draw_poly_lines(at.x, at.y, 72, radius, 0.0, width, c);
 }
 
 fn glow_texture() -> Texture2D {

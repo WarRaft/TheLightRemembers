@@ -20,7 +20,7 @@ use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
 use crate::world::LAMP_COST;
-use crate::{Cut, Fruit, Goal, Hex, Item, Outburst, Piece, Quest, Settler, Slots, Spell, World};
+use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Spell, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Into {
@@ -65,8 +65,12 @@ pub enum Action {
     Stoke,
     /// Насадить лезвие на палку.
     Haft,
-    /// Переделать грубый стол или лавку из досок.
-    Refit(Piece, Hex),
+    /// Связать две жерди на пробу.
+    Lash,
+    /// Переделать вещь из материала получше.
+    Refit(Piece, Hex, Make),
+    /// Оттащить свою постель на соседний гекс.
+    Shift(Hex),
     /// Укладывать кубики почвы на гекс.
     Lay(Matter, u32, Hex),
     /// Закопать плод в землю.
@@ -88,7 +92,7 @@ pub enum Action {
     Beckon,
     Build(Hex),
     Craft(Piece, Hex),
-    /// Набить постель травой.
+    /// Постелить травы.
     Stuff(Hex),
     Sew(Wear),
     PutOn(Wear),
@@ -145,8 +149,6 @@ enum Fact {
     PotFilled,
     FireStoked,
     Sewn(Wear),
-    /// Здесь уже сколочен каркас.
-    Framed(Hex),
     /// Результат самого действия: наступает, только когда оно сделано.
     Done(Action),
 }
@@ -165,7 +167,6 @@ struct Sketch<'a> {
     recipe: Option<(Item, u32)>,
     stoked: bool,
     sewn: Option<Wear>,
-    framed: Option<Hex>,
     beside: Option<Who>,
     /// Не знает, что во тьме нужен свет.
     heedless: bool,
@@ -215,7 +216,6 @@ impl Sketch<'_> {
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
             Fact::Sewn(wear) => self.sewn == Some(wear),
-            Fact::Framed(hex) => self.framed == Some(hex),
             Fact::Beside(who) => self.beside == Some(who),
             Fact::Done(_) => false,
         }
@@ -233,9 +233,9 @@ impl Sketch<'_> {
                 self.carry = None;
             }
             Action::Take(item, n) => self.carry = Some((item, n)),
-            Action::Craft(piece, hex) => {
-                self.framed = Some(hex);
-                self.spend(piece.wood().1);
+            Action::Craft(piece, _) => {
+                self.spend(piece.cost(Make::Cane).1);
+                self.rope = false;
             }
             Action::Stuff(_) => self.spend(BED_FIBER),
             Action::Carve(..) => self.spend(POST_WOOD),
@@ -251,7 +251,10 @@ impl Sketch<'_> {
             Action::Stoke => self.coal = false,
             Action::Forge => (self.nugget, self.blade) = (false, true),
             Action::Haft => (self.blade, self.stick, self.rope, self.adze) = (false, false, false, true),
-            Action::Refit(piece, _) => self.spend(piece.wood().1),
+            Action::Refit(piece, _, make) => {
+                self.spend(piece.cost(make).1);
+                self.rope &= make != Make::Cane;
+            }
             Action::Arm => self.stick = true,
             Action::Twist => {
                 self.spend(ROPE_FIBER);
@@ -319,9 +322,13 @@ impl Action {
             Action::Stoke => vec![Fact::Coal, BY_FIRE],
             Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, BY_FIRE],
             Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
-            Action::Refit(piece, hex) => {
-                vec![Fact::Holding(Item::Wood(Cut::Plank), piece.wood().1), Fact::Near(hex, 1)]
+            Action::Refit(piece, hex, make) => {
+                let (item, n) = piece.cost(make);
+                let rope = (make == Make::Cane).then_some(Fact::Roped);
+                rope.into_iter().chain([Fact::Holding(item, n), Fact::Near(hex, 1)]).collect()
             }
+            Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), BY_FIRE],
+            Action::Shift(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
@@ -350,12 +357,10 @@ impl Action {
             Action::Search(..) => vec![Fact::HandsFree, Fact::TorchLit],
             Action::Build(hex) => vec![Fact::Holding(Item::Wood(Cut::Stick), LAMP_COST), Fact::Near(hex, 1)],
             Action::Craft(piece, hex) => {
-                let (cut, n) = piece.wood();
-                vec![Fact::Holding(Item::Wood(cut), n), Fact::Near(hex, 1)]
+                let (item, n) = piece.cost(Make::Cane);
+                vec![Fact::Roped, Fact::Holding(item, n), Fact::Near(hex, 1)]
             }
-            Action::Stuff(hex) => {
-                vec![Fact::Framed(hex), Fact::Holding(Item::Fiber, BED_FIBER), Fact::Near(hex, 1)]
-            }
+            Action::Stuff(hex) => vec![Fact::Holding(Item::Fiber, BED_FIBER), Fact::Near(hex, 1)],
         }
     }
 
@@ -379,6 +384,8 @@ impl Action {
             | Action::Stoke
             | Action::Haft
             | Action::Refit(..)
+            | Action::Lash
+            | Action::Shift(_)
             | Action::Harden
             | Action::Pick(..)
             | Action::PickUp(_)
@@ -432,7 +439,9 @@ impl Action {
             Action::Forge => "ковать",
             Action::Stoke => "подбросить",
             Action::Haft => "насаживать",
-            Action::Refit(..) => "перебирать",
+            Action::Refit(_, _, Make::Plank) => "перебирать",
+            Action::Refit(..) | Action::Lash => "вязать",
+            Action::Shift(_) => "двигать",
             Action::Harden => "обжигать",
             Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
@@ -444,8 +453,8 @@ impl Action {
             Action::Search(..) => "искать",
             Action::Beckon => "звать",
             Action::Build(_) => "ставить",
-            Action::Craft(..) => "мастерить",
-            Action::Stuff(_) => "набивать",
+            Action::Craft(..) => "вязать",
+            Action::Stuff(_) => "стелить",
             Action::Sew(_) => "шить",
             Action::PutOn(_) => "надеть",
             Action::WarmUp => "греть",
@@ -504,7 +513,9 @@ impl Action {
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
             Action::Haft => "лезвие на палку".into(),
-            Action::Refit(piece, _) => format!("{} в доски", piece.object()),
+            Action::Refit(piece, _, Make::Plank) => format!("{} в доски", piece.object()),
+            Action::Refit(..) => "кровать из бамбука".into(),
+            Action::Lash => "бамбук".into(),
             Action::Arm => "палку за пояс".into(),
             // Пока не выкопан, это просто цветок.
             Action::Pick(_, hex) => match world.tile(hex).and_then(|t| t.crop).map(|c| c.place) {
@@ -523,8 +534,9 @@ impl Action {
             Action::Search(Quest::Wood, _) => "лес".into(),
             Action::Search(..) => "еду".into(),
             Action::Build(_) => "фонарь".into(),
-            Action::Craft(piece, _) => piece.object().into(),
-            Action::Stuff(_) => "постель".into(),
+            Action::Craft(piece, _) => format!("{} из бамбука", piece.object()),
+            Action::Stuff(_) => "траву".into(),
+            Action::Shift(_) => "постель".into(),
             Action::Approach(Who::Person(id)) | Action::Talk(_, id) | Action::Rouse(id) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) => "тень".into(),
             Action::PickUp(_) => "мех".into(),
@@ -568,7 +580,6 @@ impl World {
             recipe: if goal == Goal::Cook { self.pot_choice(s) } else { None },
             stoked: false,
             sewn: None,
-            framed: None,
             beside: None,
             heedless: s.heedless(),
             knows_torch: s.knows_torch(),
@@ -636,6 +647,10 @@ impl World {
                     let sharp = s.has_flake && s.holds(Truth::Yields(Tool::Flake, Thing::Grass));
                     Action::Extract(if sharp { Tool::Flake } else { Tool::Hand }, Thing::Grass, hex)
                 }
+                Item::Cane => {
+                    let axe = s.has_axe && s.holds(Truth::Yields(Tool::Axe, Thing::Bamboo));
+                    Action::Extract(if axe { Tool::Axe } else { Tool::Flake }, Thing::Bamboo, hex)
+                }
                 Item::Pelt => Action::PickUp(hex),
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
@@ -643,6 +658,8 @@ impl World {
                 Item::Stew(_) => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
+            Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
+            Goal::Shift(hex) => vec![Fact::Done(Action::Shift(hex))],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Lay(hex) => {
@@ -657,7 +674,7 @@ impl World {
             Goal::Forge => vec![Fact::Done(Action::Forge)],
             Goal::Stoke => vec![Fact::Done(Action::Stoke)],
             Goal::Haft => vec![Fact::Done(Action::Haft)],
-            Goal::Refit(piece, hex) => vec![Fact::Done(Action::Refit(piece, hex))],
+            Goal::Refit(piece, hex, make) => vec![Fact::Done(Action::Refit(piece, hex, make))],
             Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
@@ -736,7 +753,6 @@ impl World {
     fn satisfy(&self, fact: Fact, sketch: &mut Sketch) -> Option<()> {
         let already = match fact {
             Fact::Sewn(wear) => self.has_sewn(wear),
-            Fact::Framed(hex) => self.furniture_at(hex).is_some(),
             Fact::Beside(who) => {
                 let at = self.whereabouts(who)?;
                 // Через стол разговаривают не вставая.
@@ -820,7 +836,6 @@ impl World {
                 Action::Put(Item::Wood(cut), 1, Into::Lamp(Hex::ORIGIN))
             }
             Fact::Sewn(wear) => Action::Sew(wear),
-            Fact::Framed(hex) => Action::Craft(Piece::Bed, hex),
             Fact::Beside(who) => Action::Approach(who),
             Fact::Done(action) => action,
         })

@@ -58,6 +58,7 @@ impl World {
 
     pub(crate) fn bear(&mut self, i: usize) {
         let safe = self.is_safe(self.settlers[i].pos);
+        let racket = self.annoyance(&self.settlers[i]);
         // Пока опасно, люди держатся: срываются потом.
         let holding = !safe || self.is_high() || self.lamps[0].fuel < 6.0;
         let s = &mut self.settlers[i];
@@ -66,6 +67,7 @@ impl World {
         let sore: f32 = s.grudges.iter().map(|g| g.hurt).sum();
         // Сама жизнь у кромки понемногу тянет силы, и это никогда не прекращается.
         let load = 0.006
+            + racket
             + over(s.fatigue, 0.022)
             + over(s.hunger, 0.026)
             + over(s.chill, 0.012)

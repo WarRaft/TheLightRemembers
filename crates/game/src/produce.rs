@@ -5,7 +5,7 @@ use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Place, Shape, Size};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
-use tlr_sim::{Aspect, Breed, Cube, Cut, Fruit, Fuel, Kind, Matter, Note, Settler, Thing, Tool, Truth};
+use tlr_sim::{Aspect, Breed, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Settler, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -483,6 +483,12 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Thing::Billet => piece(left, Cut::Billet),
                 Thing::Fiber => blades(pen, c, paint(0.62, 0.55, 0.25)),
                 Thing::Grass => blades(pen, c, paint(0.20, 0.48, 0.18)),
+                Thing::Bamboo => {
+                    for x in [-0.045, 0.0, 0.045] {
+                        cane(pen, c + vec2(x, -0.075), c + vec2(x, 0.075), 0.024, 1.0, look);
+                    }
+                }
+                Thing::Cane => cane(pen, c - vec2(0.075, 0.0), c + vec2(0.075, 0.0), 0.034, 1.0, look),
                 Thing::Rock => stone(pen, c, 0.075, look),
                 Thing::Vein => {
                     stone(pen, c, 0.075, look);
@@ -505,6 +511,19 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             }
             match (tool, thing) {
                 (_, Thing::Tree) => piece(right, Cut::Stick),
+                (Tool::Flake | Tool::Axe, Thing::Bamboo) => {
+                    let c = at + vec2(right, 0.0);
+                    for y in [-0.025, 0.025] {
+                        cane(pen, c + vec2(-0.07, y), c + vec2(0.07, y), 0.03, 1.0, look);
+                    }
+                }
+                // Жерди крест-накрест и верёвка.
+                (Tool::Hand, Thing::Cane) => {
+                    let c = at + vec2(right, 0.0);
+                    cane(pen, c + vec2(-0.06, -0.06), c + vec2(0.06, 0.06), 0.03, 1.0, look);
+                    cane(pen, c + vec2(-0.06, 0.06), c + vec2(0.06, -0.06), 0.03, 1.0, look);
+                    rope(pen, c, 0.028, look);
+                }
                 (Tool::Axe, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
                 (Tool::Axe, Thing::Log) => piece(right, Cut::Billet),
                 (Tool::Adze, Thing::Billet) => piece(right, Cut::Plank),
@@ -582,6 +601,38 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             }
             shards(pen, at + vec2(left + 0.065, -0.01), 0.035, look);
             crock(pen, at + vec2(right, -0.06), 0.07, fired(2), look);
+        }
+        // Дуги шума и то, чем всё кончается: нет сна, постель в стороне, спят все.
+        Note::Truth(rule @ (Truth::NoiseWakes | Truth::SleepApart | Truth::SleepTogether)) => {
+            let sleeper = |c: Vec2| {
+                pen.limb(c + vec2(-0.035, -0.02), c + vec2(0.055, -0.02), 0.030, brown);
+                pen.dot(c + vec2(-0.06, 0.0), 0.024, brown);
+            };
+            let waves = |c: Vec2| {
+                pen.dot(c, 0.016, brown);
+                for r in [0.04, 0.07] {
+                    let arc = [-0.9f32, -0.3, 0.3, 0.9].map(|a| c + Vec2::from_angle(a) * r);
+                    for ends in arc.windows(2) {
+                        pen.limb(ends[0], ends[1], 0.012, brown);
+                    }
+                }
+            };
+            let end = at + vec2(right, 0.0);
+            if *rule == Truth::SleepTogether {
+                for (x, y) in [(left, 0.035), (left + 0.02, -0.035), (0.03, 0.035), (0.05, -0.035), (right, 0.0)] {
+                    sleeper(at + vec2(x, y));
+                }
+                return;
+            }
+            waves(at + vec2(left - 0.02, 0.0));
+            if *rule == Truth::NoiseWakes {
+                let red = paint(0.72, 0.12, 0.10);
+                sleeper(end);
+                pen.limb(end + vec2(-0.05, -0.06), end + vec2(0.05, 0.06), 0.022, red);
+            } else {
+                pen.limb(at + vec2(-0.02, 0.0), at + vec2(0.07, 0.0), 0.014, brown);
+                sleeper(end + vec2(0.01, 0.0));
+            }
         }
         Note::Truth(Truth::WetCracks | Truth::DryHardens) => {
             let wet = matches!(note, Note::Truth(Truth::WetCracks));
@@ -668,4 +719,71 @@ fn blaze(pen: &Pen, at: Vec2, look: Look) {
     let tongue = |k: f32| [vec2(-0.055, -0.06), vec2(0.055, -0.06), vec2(0.0, 0.085)].map(|p| at + p * k);
     pen.shape(&tongue(1.0), look.paint(Color::new(0.90, 0.32, 0.08, 1.0)));
     pen.shape(&tongue(0.55), look.paint(Color::new(1.0, 0.76, 0.25, 1.0)));
+}
+
+/// Бамбуковая жердь с узлами: свежая зелёная, старая жёлтая и серая.
+pub fn cane(pen: &Pen, a: Vec2, b: Vec2, r: f32, fresh: f32, look: Look) {
+    let mix = |new: f32, old: f32| old + (new - old) * fresh.clamp(0.0, 1.0);
+    let tone = |k: f32| look.paint(Color::new(mix(0.52, 0.66) * k, mix(0.68, 0.56) * k, mix(0.28, 0.36) * k, 1.0));
+    pen.limb(a, b, r, tone(0.82));
+    let up = (b - a).perp().normalize_or_zero() * r * 0.18;
+    let up = if up.y < 0.0 { -up } else { up };
+    pen.limb(a + up, b + up, r * 0.45, tone(1.08));
+    let knots = (a.distance(b) / (3.4 * r)).floor().min(6.0) as u32;
+    for k in 1..=knots {
+        pen.dot(a.lerp(b, k as f32 / (knots + 1) as f32), r * 0.58, tone(0.60));
+    }
+}
+
+/// Заросль бамбука. Срезанная торчит пеньками и поднимается снова.
+pub fn thicket(pen: &Pen, growth: f32, sway: f32, roll: impl Fn(u64) -> f32, alpha: f32, look: Look) {
+    let tone = |k: f32| look.paint(Color::new(0.36 * k, 0.60 * k, 0.22 * k, 1.0)).with_alpha(alpha);
+    // Дальние стебли темнее и рисуются первыми.
+    for k in 0..7u64 {
+        let depth = k as f32 / 6.0;
+        let x = -0.62 + 1.24 * ((k * 3 % 7) as f32 / 6.0) + 0.12 * (roll(20 + k) - 0.5);
+        let root = vec2(x, 0.42 - 0.80 * depth);
+        let height = 0.12 + (1.45 + 0.55 * roll(30 + k)) * growth;
+        let top = root + vec2((x * 0.10 + sway * 2.0) * growth, height);
+        let light = 0.70 + 0.35 * depth;
+        pen.limb(root, top, 0.085, tone(light));
+        let knots = (height / 0.28) as u32;
+        for n in 1..=knots {
+            pen.dot(root.lerp(top, n as f32 / (knots + 1) as f32), 0.052, tone(light * 0.68));
+        }
+        if growth < 0.35 {
+            pen.dot(top, 0.036, look.paint(Color::new(0.82, 0.84, 0.56, 1.0)).with_alpha(alpha));
+            continue;
+        }
+        for (n, side) in [(0.62, 1.0), (0.80, -1.0), (0.98, 1.0), (0.98, -1.0)] {
+            let from = root.lerp(top, n);
+            let tip = from + vec2(side * (0.30 + sway), -0.10) * (0.6 + 0.4 * growth);
+            let middle = from.lerp(tip, 0.45);
+            pen.shape(&[from, middle + vec2(0.0, 0.055), tip, middle - vec2(0.0, 0.035)], tone(light * 1.25));
+        }
+    }
+}
+
+/// Значок запаса: пучок травы, связка бамбука, шкурка.
+pub fn tuft(pen: &Pen, item: Item, size: f32, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    match item {
+        Item::Fiber => {
+            for k in 0..5 {
+                let x = 0.22 * (k as f32 - 2.0);
+                let green = if k % 2 == 0 { paint(0.50, 0.70, 0.30) } else { paint(0.38, 0.58, 0.24) };
+                pen.limb(vec2(x * 0.4, -0.7) * size, vec2(x * 2.0, 0.7) * size, 0.20 * size, green);
+            }
+        }
+        Item::Cane => {
+            for k in 0..3 {
+                let y = 0.45 * (k as f32 - 1.0);
+                cane(pen, vec2(-1.0, y - 0.1) * size, vec2(1.0, y + 0.1) * size, 0.36 * size, 1.0, look);
+            }
+        }
+        _ => {
+            pen.oval(Vec2::ZERO, vec2(0.95, 0.62) * size, paint(0.34, 0.28, 0.48));
+            pen.oval(vec2(-0.1, 0.15) * size, vec2(0.65, 0.34) * size, paint(0.52, 0.45, 0.72));
+        }
+    }
 }

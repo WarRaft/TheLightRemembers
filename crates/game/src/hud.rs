@@ -7,8 +7,8 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Hex, Item, Matter, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World,
-    world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear,
+    World, world,
 };
 
 use crate::figure;
@@ -25,8 +25,9 @@ const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
 const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
 const PANEL: f32 = 330.0;
-/// Строки вкладки «Мир»: знаний много, а влезть должны все.
+/// Строки вкладки «Мир»: знаний много, а влезть должны все, поэтому они умеют сжиматься.
 const TRUTH_ROW: f32 = 16.0;
+const TIGHT_ROW: f32 = 10.0;
 const VAIN_ROW: f32 = 16.0;
 const WOOD_ROW: f32 = 20.0;
 /// Ширина кнопок скорости вместе с зазором.
@@ -153,13 +154,10 @@ impl Hud {
     fn stock(&mut self, world: &World) -> f32 {
         let fire = &world.lamps()[0];
         let level = fire.fuel / fire.capacity();
-        let dots = [
-            (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
-            (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
-        ];
-        let labels: Vec<(String, Color)> =
-            dots.into_iter().map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color)).collect();
-        let total: f32 = labels.iter().map(|l| self.width(&l.0, 16.0) + 30.0).sum();
+        // Трава, бамбук и мех узнаются по рисунку, как и всё остальное.
+        let soft: Vec<(Item, u32)> = [Item::Fiber, Item::Cane, Item::Pelt].map(|i| (i, world.stock(i))).to_vec();
+        let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
+        let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
         let count =
             |food: Food| -> u32 { Item::foods().filter(|i| i.food() == Some(food)).map(|i| world.stock(i)).sum() };
@@ -226,10 +224,11 @@ impl Hud {
             self.text(&n, x + 23.0, y, 16.0, PALE);
             x += self.width(&n, 16.0) + 46.0;
         }
-        for (label, color) in &labels {
-            draw_circle(x, y - 5.0, 5.0, *color);
-            self.text(label, x + 11.0, y, 16.0, PALE);
-            x += self.width(label, 16.0) + 30.0;
+        for (item, n) in soft {
+            produce::tuft(&Pen { at: vec2(x + 4.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 }, item, 11.0, BRIGHT);
+            let n = n.to_string();
+            self.text(&n, x + 21.0, y, 16.0, PALE);
+            x += self.width(&n, 16.0) + 42.0;
         }
         for (food, n) in larder {
             food_icon(food, vec2(x + 4.0, y - 5.0), 9.0);
@@ -445,12 +444,9 @@ impl Hud {
                 let people = world.settlers().len().saturating_sub(1);
                 370.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
-            Tab::Things => 430.0,
+            Tab::Things => 452.0,
             Tab::World => {
-                142.0
-                    + part(s.truths.iter().filter(|t| !t.0.futile() && !t.0.of_craft()).count(), TRUTH_ROW)
-                    + part(vain(s).len(), VAIN_ROW)
-                    + part(s.embers.len(), WOOD_ROW)
+                142.0 + part(worldly(s), truth_row(s)) + part(vain(s).len(), VAIN_ROW) + part(s.embers.len(), WOOD_ROW)
             }
             Tab::Crafts => {
                 let known = s.truths.iter().filter(|t| t.0.of_craft()).count();
@@ -644,21 +640,23 @@ impl Hud {
     /// Что человек знает о мире. Чужих знаний здесь нет, а чего не знает никто,
     /// того не узнает и игрок.
     fn tab_world(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
+        let row = truth_row(s);
+        let (big, small) = (13.0 * row / TRUTH_ROW, 11.0 * row / TRUTH_ROW);
         if !s.truths.is_empty() {
             self.text("Знает о мире", x, y, 14.0, DIM);
             y += 22.0;
             for (truth, from) in s.truths.iter().filter(|t| !t.0.futile() && !t.0.of_craft()) {
                 let (what, how) = truth.label();
                 let line = format!("{what} = {how}");
-                self.text(&line, x, y, 13.0, PALE);
+                self.text(&line, x, y, big, PALE);
                 let from = match from {
                     Source::Before => "с самого начала".into(),
                     Source::Seen => "свой опыт".into(),
                     Source::Told(id) => source(world, Some(*id)),
                     Source::Carved(id) => carved_by(world, *id),
                 };
-                self.text(&from, x + self.width(&line, 13.0) + 10.0, y, 11.0, DIM);
-                y += TRUTH_ROW;
+                self.text(&from, x + self.width(&line, big) + 10.0, y, small, DIM);
+                y += row;
             }
             y += 11.0;
         }
@@ -871,10 +869,29 @@ impl Hud {
         self.text(&belt, x, y + 74.0, 15.0, PALE);
         self.text(&carry, x, y + 52.0, 15.0, PALE);
         let bed = match world.owned(s.id, Piece::Bed) {
-            Some(bed) if bed.done => "Постель: своя",
-            Some(_) => "Постель: нужна трава на набивку",
+            Some(bed) if bed.make == Make::Grass && bed.done => "Постель: лежанка из травы",
+            Some(bed) if bed.make == Make::Cane => "Постель: кровать из бамбука",
+            Some(bed) if bed.done => "Постель: кровать из досок",
+            Some(_) => "Постель: трава слежалась, нужна свежая",
             None => "Постель: спит на земле",
         };
+        // Часов в мире нет, поэтому норму сна сравнивают с чужой.
+        let norm = match s.sleep_need() {
+            n if n < 7.0 => "Сон: хватает малого",
+            n if n > 9.0 => "Сон: нужно намного больше обычного",
+            n if n > 8.4 => "Сон: нужно больше обычного",
+            _ => "Сон: как у большинства",
+        };
+        let tired = s.fatigue / 100.0;
+        let light = s.light_sleeper() / (1.3 - tired);
+        let light = if light < 0.75 {
+            ", крепкий"
+        } else if light > 1.25 {
+            ", чуткий"
+        } else {
+            ""
+        };
+        self.text(&format!("{norm}{light}"), x, y + 140.0, 15.0, PALE);
         let seat = match world.owned(s.id, Piece::Bench) {
             Some(_) => "За столом: своё место",
             None => "За столом: своего места нет",
@@ -911,6 +928,18 @@ fn verdict_mark(at: Vec2, likes: bool) {
             draw_line(at.x - x, at.y - 5.0, at.x + x, at.y + 5.0, 2.6, ink);
         }
     }
+}
+
+/// Сколько человек знает о мире, не считая ремёсел и тщетного.
+fn worldly(s: &Settler) -> usize {
+    s.truths.iter().filter(|t| !t.0.futile() && !t.0.of_craft()).count()
+}
+
+/// Высота строки, при которой вкладка «Мир» влезает в экран целиком.
+fn truth_row(s: &Settler) -> f32 {
+    let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
+    let rest = 2.0 * MARGIN + 142.0 + 33.0 + part(vain(s).len(), VAIN_ROW) + part(s.embers.len(), WOOD_ROW);
+    ((screen_height() - rest) / worldly(s).max(1) as f32).clamp(TIGHT_ROW, TRUTH_ROW)
 }
 
 /// Сколько знаний о еде поместится на экране под вкусами и догадками.

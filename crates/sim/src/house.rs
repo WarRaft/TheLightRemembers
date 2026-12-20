@@ -1,7 +1,12 @@
 //! Дом: мебель, которую люди сами мастерят, сами расставляют и считают своей.
+//!
+//! Спят сперва на охапке травы, потом в кровати из бамбука, а когда есть металл — из досок.
+//! Из чего вещь, видно сразу, и одинаковые на вид одинаковы и на деле.
 
+use crate::act::ROPE_FIBER;
+use crate::lore::{Thing, Tool};
 use crate::plan::Action;
-use crate::{Cut, Hex, Item, Settler, Slots, World, noise};
+use crate::{Cut, Hex, Item, Settler, Slots, Truth, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -10,15 +15,35 @@ pub enum Piece {
     Bench,
 }
 
-impl Piece {
-    /// Сколько дров уходит на саму вещь.
-    /// Каркас постели вяжут из палок, а стол и лавку сбивают из поленьев.
-    /// Когда появятся доски, столько же их уйдёт, чтобы перебрать грубое.
-    pub fn wood(self) -> (Cut, u32) {
+/// Из чего вещь сделана: от простого к лучшему.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Make {
+    Grass,
+    Cane,
+    Plank,
+}
+
+impl Make {
+    pub fn label(self) -> &'static str {
         match self {
-            Piece::Bed => (Cut::Stick, 6),
-            Piece::Table => (Cut::Billet, 4),
-            Piece::Bench => (Cut::Billet, 2),
+            Make::Grass => "из травы",
+            Make::Cane => "из бамбука",
+            Make::Plank => "из досок",
+        }
+    }
+}
+
+impl Piece {
+    /// Что уходит на вещь. На бамбук нужна ещё и верёвка.
+    pub fn cost(self, make: Make) -> (Item, u32) {
+        let n = match self {
+            Piece::Bed | Piece::Table => 6,
+            Piece::Bench => 3,
+        };
+        match make {
+            Make::Grass => (Item::Fiber, BED_FIBER),
+            Make::Cane => (Item::Cane, n),
+            Make::Plank => (Item::Wood(Cut::Plank), if self == Piece::Bench { 2 } else { 4 }),
         }
     }
 
@@ -40,8 +65,6 @@ impl Piece {
 pub(crate) const HOME_RADIUS: u32 = 4;
 /// Травы на набивку одной постели.
 pub const BED_FIBER: u32 = 4;
-/// Дрова, которые мастера не трогают: они для костра.
-const WOOD_RESERVE: u32 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Furniture {
@@ -49,10 +72,11 @@ pub struct Furniture {
     pub piece: Piece,
     /// Чьё это; стол общий.
     pub owner: Option<u32>,
-    /// Постель без набивки — ещё не постель.
+    /// Слежавшаяся лежанка — уже не постель, пока не постелют свежей травы.
     pub done: bool,
-    /// Из ровных досок, а не из поленьев: и видно, и сидеть приятнее.
-    pub fine: bool,
+    pub make: Make,
+    /// 1 — новая вещь, 0 — развалилась. Доски не изнашиваются.
+    pub state: f32,
 }
 
 impl World {
@@ -139,21 +163,58 @@ impl World {
         }
     }
 
-    /// Что ещё грубое: у кого тесло, тот перебирает для всех, начиная со стола.
+    /// Что ещё не из досок: у кого тесло, тот перебирает для всех, начиная со стола.
     pub(crate) fn rough(&self) -> Option<(Piece, Hex)> {
-        let rough = self.furniture.iter().filter(|f| f.piece != Piece::Bed && !f.fine);
-        rough.min_by_key(|f| f.piece != Piece::Table).map(|f| (f.piece, f.pos))
+        let rough = self.furniture.iter().filter(|f| f.make != Make::Plank && f.done);
+        let order = |p| [Piece::Table, Piece::Bench, Piece::Bed].iter().position(|&x| x == p);
+        rough.min_by_key(|f| order(f.piece)).map(|f| (f.piece, f.pos))
+    }
+
+    /// Чья лежанка просится на бамбук: сперва своя, потом чужие.
+    pub(crate) fn lowly(&self, s: &Settler) -> Option<Hex> {
+        let beds = self.furniture.iter().filter(|f| f.piece == Piece::Bed && f.make == Make::Grass && f.done);
+        let key = |f: &&Furniture| (f.owner != Some(s.id), f.pos.q, f.pos.r);
+        beds.filter(|f| !self.occupied(f.pos, s.id)).min_by_key(key).map(|f| f.pos)
     }
 
     /// Хватает ли запасов, чтобы взяться и закончить.
-    pub(crate) fn can_furnish(&self, piece: Piece, hex: Hex) -> bool {
-        let framed = self.furniture_at(hex).is_some();
-        let have = |cut| self.stock(Item::Wood(cut));
-        let enough = match piece.wood() {
-            (Cut::Billet, n) => have(Cut::Billet) >= n,
-            (cut, n) => have(cut) >= n + WOOD_RESERVE,
+    pub(crate) fn can_furnish(&self, s: &Settler, piece: Piece) -> bool {
+        if piece == Piece::Bed {
+            return self.stock(Item::Fiber) >= BED_FIBER;
+        }
+        self.can_lash(s, piece)
+    }
+
+    /// Знает ли человек, как вязать бамбук, и есть ли из чего.
+    pub(crate) fn can_lash(&self, s: &Settler, piece: Piece) -> bool {
+        let (item, n) = piece.cost(Make::Cane);
+        let twist = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= ROPE_FIBER;
+        self.lashes(s) && self.stock(item) + s.carried(item) >= n && (s.has_rope || twist)
+    }
+
+    /// Вещью попользовались ещё раз. Сколько она служит, решает сама трава и сам бамбук этого мира.
+    pub(crate) fn wear_out(&mut self, k: usize) {
+        let roll = |salt| noise::hash01(self.seed ^ 317, salt, 0, 0);
+        let uses = match self.furniture[k].make {
+            Make::Grass => 4.0 + 5.0 * roll(0),
+            Make::Cane => 30.0 + 40.0 * roll(1),
+            Make::Plank => return,
         };
-        (framed || enough) && (piece != Piece::Bed || self.stock(Item::Fiber) >= BED_FIBER)
+        let f = &mut self.furniture[k];
+        f.state = (f.state - 1.0 / uses).max(0.0);
+        if f.state > 0.0 {
+            return;
+        }
+        let (piece, make) = (f.piece, f.make);
+        if piece == Piece::Bed {
+            // От кровати остаётся старая подстилка.
+            (f.make, f.done) = (Make::Grass, false);
+        } else {
+            self.furniture.remove(k);
+        }
+        if make == Make::Cane {
+            self.log(format!("{} {} — больше не держится", piece.label(), make.label()));
+        }
     }
 
     /// Где человек поставил бы эту вещь.
@@ -204,7 +265,9 @@ impl World {
                 _ => -3.0,
             };
             let taste = noise::hash01(self.seed ^ 61, s.id as i64, h.q as i64, h.r as i64);
-            company + quiet + 0.4 * taste
+            // Кто знает, что шум будит, выбирает место потише.
+            let hush = if s.holds(Truth::SleepApart) { 8.0 * self.hubbub_at(h) } else { 0.0 };
+            company + quiet + 0.4 * taste - hush
         };
         ring(2)
             .chain(ring(3))

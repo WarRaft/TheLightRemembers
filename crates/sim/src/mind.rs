@@ -18,7 +18,7 @@ use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
 use crate::soil::{LAYER, Matter};
 use crate::world::{LAMP_COST, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Goal, Hex, Item, Piece, Quest, Settler, Slots, Terrain, Tide, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Slots, Terrain, Tide, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -69,6 +69,10 @@ impl World {
             matches!(goal, Goal::Idle | Goal::Flee | Goal::Rouse(_)) || given_up.iter().all(|g| !g.0.same_kind(*goal))
         });
         for (goal, score) in &mut options {
+            // Пока рядом спят, шумное откладывают. Начатое доделывают, а спасение ждать не может.
+            if *score < 1.0 && !goal.same_kind(current) {
+                *score *= self.courtesy(&self.settlers[i], *goal);
+            }
             if goal.same_kind(current) {
                 *goal = current;
                 *score *= STUBBORNNESS;
@@ -223,8 +227,8 @@ impl World {
         if safe {
             let sleeping = s.goal == Goal::Sleep;
             let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
-            // Общего часа для сна нет: у каждого свой порог, и спят кто когда.
-            let own = 0.58 + 0.16 * noise::hash01(s.face, 5, 0, 0) - if s.is(Trait::Sleepy) { 0.1 } else { 0.0 };
+            // Общего часа для сна нет: у каждого своя норма, и спят кто когда, пока не договорятся.
+            let own = self.bedtime(s) / 100.0;
             let limit = match self.on_watch(s.id) {
                 // На посту держатся до последнего, но не все одинаково.
                 true => {
@@ -244,7 +248,7 @@ impl World {
             }
             if sleeping || fatigue > limit {
                 // Начав спать, досыпает, а не вскакивает на полпути.
-                let depth = if sleeping { fatigue.max(0.7) } else { fatigue };
+                let depth = if sleeping || own < 0.6 { fatigue.max(0.7) } else { fatigue };
                 let pull = depth.powf(1.3);
                 options.push((Goal::Sleep, pull * sleepy));
             }
@@ -269,6 +273,7 @@ impl World {
             self.weigh_dressing(i, &mut options);
             self.weigh_company(i, &mut options);
             self.weigh_home(i, &mut options);
+            self.weigh_shift(i, &mut options);
             self.weigh_memory(i, &mut options);
             self.weigh_records(i, &mut options);
             self.weigh_crafts(i, &mut options);
@@ -381,6 +386,10 @@ impl World {
         }
         if s.holds(Truth::Yields(Tool::Hand, Thing::Turf)) {
             push(Item::Cube(Matter::Turf), around[Thing::Turf as usize], false);
+        }
+        let rock = around[Thing::Rock as usize].is_some();
+        if s.holds(Truth::Yields(Tool::Flake, Thing::Bamboo)) && self.can_arm(s, Tool::Flake, rock) {
+            push(Item::Cane, around[Thing::Bamboo as usize], true);
         }
         if need(Item::Pelt) > 0.0 {
             let dist = self.reachable(s.pos, s.torch > 0 || s.heedless());
@@ -736,16 +745,24 @@ impl World {
         if let Goal::Refit(..) = s.goal {
             return options.push((s.goal, 0.6));
         }
+        // Кто умеет вязать бамбук, тот долго на земле не лежит, а потом делает и другим.
+        if let Some(hex) = self.lowly(s).filter(|_| s.carry.is_none() && self.can_lash(s, Piece::Bed)) {
+            let own = self.owned(s.id, Piece::Bed).is_some_and(|b| b.pos == hex);
+            let busy = self.others_after(i, |g| matches!(g, Goal::Refit(_, h, _) if h == hex)) > 0.0;
+            if !busy {
+                options.push((Goal::Refit(Piece::Bed, hex, Make::Cane), if own { 0.46 } else { 0.35 }));
+            }
+        }
         let Some(piece) = self.lacks_at_home(s.id) else {
-            // Всё есть, но грубое: у кого есть тесло, тот берётся перебирать.
+            // Всё есть, но не из досок: у кого есть тесло, тот берётся перебирать.
             let joiner = s.holds(Truth::Yields(Tool::Adze, Thing::Billet));
             if let Some((piece, hex)) = self.rough().filter(|_| joiner && s.carry.is_none()) {
-                let n = piece.wood().1;
+                let n = piece.cost(Make::Plank).1;
                 let wood = self.stock(Item::Wood(Cut::Billet)) >= n && self.can_arm(s, Tool::Adze, true);
                 let busy =
-                    self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Refit(p, _) if p == piece));
+                    self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Refit(p, ..) if p == piece));
                 if !busy && (wood || self.stock(Item::Wood(Cut::Plank)) >= n) {
-                    options.push((Goal::Refit(piece, hex), 0.36));
+                    options.push((Goal::Refit(piece, hex, Make::Plank), 0.36));
                 }
             }
             return;
@@ -755,7 +772,7 @@ impl World {
         if piece == Piece::Table && self.settlers.iter().any(shared) {
             return;
         }
-        if let Some(hex) = self.spot_for(s, piece).filter(|&h| self.can_furnish(piece, h)) {
+        if let Some(hex) = self.spot_for(s, piece).filter(|_| self.can_furnish(s, piece)) {
             options.push((Goal::Furnish(piece, hex), weight(piece)));
         }
     }
@@ -855,7 +872,8 @@ impl World {
     fn would_disturb(&self, s: &Settler) -> bool {
         self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6).any(|o| {
             let deed = if o.asleep() { Deed::Noise } else { Deed::Song };
-            s.promises.contains(&(o.id, deed)) || (o.asleep() && s.cares(Value::Quiet) > 0.9)
+            let mindful = s.holds(Truth::NoiseWakes) && s.cares(Value::Quiet) > 0.5;
+            s.promises.contains(&(o.id, deed)) || (o.asleep() && mindful)
         })
     }
 
@@ -878,28 +896,38 @@ impl World {
         (1.0 - self.firewood() / (15.0 + 8.0 * self.lamps.len() as f32)).max(0.0)
     }
 
-    /// Палки нужны на факелы, каркасы и фонари.
+    /// Палки нужны на факелы и фонари.
     fn stick_need(&self) -> f32 {
-        let beds = self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(Piece::Bed));
-        let want = 8.0 + if beds { 6.0 } else { 0.0 } + self.sites.len() as f32 * LAMP_COST as f32;
+        let want = 8.0 + self.sites.len() as f32 * LAMP_COST as f32;
         0.8 * (1.0 - self.stock(Item::Wood(Cut::Stick)) as f32 / want).max(0.0)
     }
 
     /// Сколько досок не хватает дому и сколько есть, считая нетёсаные поленья.
     fn boards(&self) -> (u32, u32) {
-        let lacks = |piece| self.settlers.iter().any(|s| self.lacks_at_home(s.id) == Some(piece));
-        let missing = [Piece::Table, Piece::Bench].into_iter().find(|&p| lacks(p));
-        // С теслом нужны поленья и на доски.
+        // Доски нужны, только когда есть чем их тесать.
         let adze = self.settlers.iter().any(|s| s.adze.is_some());
-        let missing = missing.or_else(|| self.rough().map(|r| r.0).filter(|_| adze));
+        let missing = self.rough().map(|r| r.0).filter(|_| adze);
         let ready = self.stock(Item::Wood(Cut::Billet)).max(self.stock(Item::Wood(Cut::Plank)));
-        (missing.map_or(0, |p| p.wood().1), ready)
+        (missing.map_or(0, |p| p.cost(Make::Plank).1), ready)
     }
 
     /// Не хватает ли поленьев на доски для стола и лавок.
     fn board_need(&self) -> f32 {
         let (missing, ready) = self.boards();
         if ready < missing { 0.45 } else { 0.0 }
+    }
+
+    /// Бамбук нужен на мебель, а пока никто не знает, на что он годен, — на пробу.
+    fn cane_need(&self) -> f32 {
+        let wise = self.settlers.iter().any(|s| self.lashes(s));
+        let rough = |f: &crate::Furniture| f.piece == Piece::Bed && f.make == Make::Grass;
+        let bare = self.settlers.iter().any(|s| self.lacks_at_home(s.id).is_some());
+        let want = match () {
+            _ if !wise => 4.0,
+            _ if bare || self.furniture.iter().any(rough) => 12.0,
+            _ => return 0.0,
+        };
+        0.45 * (1.0 - self.stock(Item::Cane) as f32 / want).max(0.0)
     }
 
     /// Насколько поселению не хватает ресурса, 0..1.
@@ -914,7 +942,9 @@ impl World {
         let twister = |s: &Settler| !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber));
         let ropeless = self.settlers.iter().any(twister);
         match item {
-            Item::Fiber if bare(item) || lacks(Piece::Bed) || ropeless => 0.4 * lack(self.stock(item), 6.0),
+            Item::Fiber if lacks(Piece::Bed) => 0.5 * lack(self.stock(item), 8.0),
+            Item::Fiber if bare(item) || ropeless => 0.4 * lack(self.stock(item), 6.0),
+            Item::Cane => self.cane_need(),
             Item::Cube(Matter::Clay) => self.clay_need(),
             // Не видно глины — копают глубже: под травой она бывает почти всегда.
             Item::Cube(Matter::Turf) if self.stock(item) < 4 * LAYER => self.turf_need().max(0.7 * self.clay_need()),
