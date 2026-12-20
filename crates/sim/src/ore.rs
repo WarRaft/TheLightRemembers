@@ -256,7 +256,7 @@ impl World {
         let Some(ore) = self.settlers[i].ore else { return false };
         let Fate::Burns(fire) = self.ores.nature(ore) else { return false };
         self.settlers[i].ore = None;
-        self.lamps[0].fuel = (self.lamps[0].fuel + fire).min(self.lamps[0].capacity());
+        self.lamps[0].feed(fire);
         self.stats.smouldered += 1;
         // Чем жарче руда, тем дольше костёр раскалён.
         self.swelter_until = self.tick + (fire * 60.0) as u64;

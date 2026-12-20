@@ -284,6 +284,13 @@ pub enum Goal {
     /// Обзавестись мебелью.
     Furnish(Piece, Hex),
     Fight(u32),
+    /// Поймать тень и вытащить её на свет.
+    Catch(u32),
+    Haul(u32),
+    /// Вырваться из её хватки.
+    Struggle,
+    /// Раздуть погашенный факел.
+    Fan,
     Help(u32),
     Shout,
     /// Обойти кромку света, пока тьма давит.
@@ -351,7 +358,7 @@ impl Goal {
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
-            (Goal::Fight(_), Goal::Fight(_)) => true,
+            (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
             (Goal::Drive(_), Goal::Drive(_)) => true,
@@ -456,6 +463,10 @@ impl Goal {
             Goal::Furnish(Piece::Table, _) => "сделать общий стол",
             Goal::Furnish(Piece::Bench, _) => "сделать себе лавку",
             Goal::Fight(_) => "прогнать тень",
+            Goal::Catch(_) => "поймать тень",
+            Goal::Haul(_) => "вытащить тень на свет",
+            Goal::Struggle => "вырваться",
+            Goal::Fan => "раздуть факел",
             Goal::Help(_) => "прийти на помощь",
             Goal::Shout => "позвать на помощь",
             Goal::Watch(_) => "стеречь кромку",
@@ -515,6 +526,8 @@ pub struct Settler {
     pub garments: Vec<Garment>,
     /// Сколько тиков ещё горит факел; 0 — факела нет.
     pub torch: u32,
+    /// Сколько ещё прогорит погашенный тенью факел, если его раздуть, и до какого тика он тлеет.
+    pub smoulder: Option<(u32, u64)>,
     pub carry: Option<(Item, u32)>,
     /// Что человек знает сам и что ему рассказали.
     pub lore: Vec<Belief>,
@@ -621,6 +634,7 @@ impl Settler {
             moodlets: Vec::new(),
             garments: vec![garment(Wear::Shirt, 1), garment(extra, 2)],
             torch: 0,
+            smoulder: None,
             carry: None,
             lore: Vec::new(),
             truths: Truth::INBORN.map(|t| (t, Source::Before)).to_vec(),
@@ -730,6 +744,11 @@ impl Settler {
     }
 
     /// Готовность рисковать, около 1.
+    /// Сила: у каждого своя, в среднем 1. Видна по ширине плеч.
+    pub fn might(&self) -> f32 {
+        (1.0 + 0.2 * noise::normal(self.face ^ 331, 0, 0, 0)).clamp(0.6, 1.5)
+    }
+
     pub fn courage(&self) -> f32 {
         let nature = if self.is(Trait::Brave) {
             1.3

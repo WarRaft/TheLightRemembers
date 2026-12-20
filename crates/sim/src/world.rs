@@ -83,6 +83,26 @@ impl Tile {
     }
 }
 
+/// Каким огонь видно издалека. Других сведений о костре нет ни у людей, ни у игрока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Blaze {
+    Out,
+    /// Одни головешки: вот-вот потухнет.
+    Embers,
+    /// Огонь поддерживают, но варить на нём нельзя.
+    Low,
+    /// На таком варят, обжигают и куют.
+    Steady,
+    /// Переложили дров или бросили горючего. Жарче, но и сгорает вдвое быстрее.
+    High,
+}
+
+/// С какого запаса от головешек занимается пламя и с какого на нём можно работать.
+const EMBERS: f32 = 5.0;
+pub(crate) const STEADY: f32 = 24.0;
+/// Во сколько раз больше обычного влезает в костёр, если перестараться.
+const BRIM: f32 = 1.5;
+
 /// Костёр или фонарь. Чем меньше дров, тем теснее круг света.
 #[derive(Clone, Debug)]
 pub struct Lamp {
@@ -101,7 +121,14 @@ impl Lamp {
     }
 
     fn burn_per_tick(&self) -> f32 {
-        if self.is_fire() { 1.0 / 130.0 } else { 1.0 / 450.0 }
+        let blazing = if self.fuel > self.capacity() { 2.0 } else { 1.0 };
+        if self.is_fire() { blazing / 130.0 } else { 1.0 / 450.0 }
+    }
+
+    /// Подбросить: в костёр можно и лишнего.
+    pub(crate) fn feed(&mut self, fire: f32) {
+        let brim = self.capacity() * if self.is_fire() { BRIM } else { 1.0 };
+        self.fuel = (self.fuel + fire).min(brim.max(self.fuel));
     }
 
     /// `None` — погас. В прилив тьма давит, и даже сытый огонь светит ближе.
@@ -119,7 +146,13 @@ pub struct Stats {
     pub trips: u32,
     pub talks: u32,
     pub sewn: u32,
-    pub bites: u32,
+    /// Погашенные тенями факелы; схваченные, вырвавшиеся; отогнанные и пойманные тени.
+    pub doused: u32,
+    pub rekindled: u32,
+    pub seized: u32,
+    pub freed: u32,
+    pub repelled: u32,
+    pub caught: u32,
     pub kills: u32,
     /// Удержанные на краю и всё-таки ушедшие во тьму под чарами.
     pub saved: u32,
@@ -225,6 +258,9 @@ pub struct World {
     /// Насколько шумно бывает у костра, по местам.
     pub(crate) hubbub: HexMap<f32>,
     pub(crate) shades: Vec<Shade>,
+    /// Сколько тьма недавно съела гексов и где: на это и сходятся тени.
+    pub(crate) bait: f32,
+    pub(crate) crumbs: Vec<Hex>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
     pub(crate) tablets: Vec<Tablet>,
@@ -309,6 +345,8 @@ impl World {
             furniture: Vec::new(),
             hubbub: HexMap::default(),
             shades: Vec::new(),
+            bait: 0.0,
+            crumbs: Vec::new(),
             watch: None,
             fallen: Vec::new(),
             tablets: Vec::new(),
@@ -404,7 +442,26 @@ impl World {
 
     // --- свет и память ---
 
+    /// Каков сейчас костёр.
+    pub fn blaze(&self) -> Blaze {
+        let fire = &self.lamps[0];
+        match fire.fuel {
+            f if f <= 0.0 => Blaze::Out,
+            f if f < EMBERS => Blaze::Embers,
+            _ if self.sweltering() => Blaze::High,
+            f if f < STEADY => Blaze::Low,
+            f if f <= fire.capacity() => Blaze::Steady,
+            _ => Blaze::High,
+        }
+    }
+
+    /// Годится ли костёр для дела.
+    pub(crate) fn hot(&self) -> bool {
+        self.blaze() >= Blaze::Steady
+    }
+
     fn burn(&mut self) {
+        let before = self.blaze();
         let mut died = None;
         let appetite = self.appetite();
         for lamp in &mut self.lamps {
@@ -419,6 +476,9 @@ impl World {
             Some(true) => self.log("Костёр погас".into()),
             Some(false) => self.log("Погас фонарь".into()),
             None => {}
+        }
+        if before > Blaze::Embers && self.blaze() == Blaze::Embers {
+            self.log("От костра остались головешки".into());
         }
     }
 
@@ -544,7 +604,15 @@ impl World {
         // Гекс с именем тьма стереть не может.
         let named: HexSet =
             self.fallen.iter().filter_map(|f| f.grave).chain(self.tablets.iter().map(|t| t.pos)).collect();
-        self.tiles.retain(|h, t| named.contains(h) || t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS));
+        let mut eaten = Vec::new();
+        self.tiles.retain(|&h, t| {
+            let kept = named.contains(&h) || t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS);
+            if !kept && t.terrain != Terrain::Rock {
+                eaten.push(h);
+            }
+            kept
+        });
+        self.feast(eaten);
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
@@ -630,6 +698,10 @@ impl World {
             s.fear = s.fear.saturating_sub(2);
         } else {
             s.fear += 1;
+        }
+        if matches!(s.goal, crate::Goal::Catch(_)) && s.fear >= crate::settler::FEAR_MAX / 3 {
+            // Не вышло: отдышаться и заняться чем-нибудь другим.
+            s.given_up.push((s.goal, now + crate::shade::REST));
         }
         let dawning = s.heedless() && s.spell.is_none() && s.fear >= s.alarm() && s.holds(Truth::Vanishing);
 
@@ -794,7 +866,6 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Make;
     use crate::act::ROPE_FIBER;
     use crate::clay::POT_CLAY;
     use crate::craft::Craft;
@@ -803,6 +874,7 @@ mod tests {
     use crate::settler::{FEAR_MAX, Trait};
     use crate::{Action, Belief, Deed, Food, Fuel, Goal, Note, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
     use crate::{Fate, Ore};
+    use crate::{Ilk, Make};
 
     const ENDLESS: f32 = 1e6;
     const RED_ROUND: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
@@ -1510,17 +1582,172 @@ mod tests {
         assert!(world.furniture[0].owner.is_some_and(|id| id != 0));
     }
 
-    #[test]
-    fn shades_never_enter_lamp_light() {
-        let mut world = wise(3);
-        for _ in 0..12_000 {
-            let lit = world.safe.clone();
-            world.tick();
-            for s in &world.shades {
-                // Край света дрожит вместе с огнём: задеть его можно, войти нельзя.
-                assert!(!lit.contains(&s.pos) || s.health < crate::shade::SHADE_HEALTH);
+    /// Ровная поляна во тьме: костёр, дорога в `far` гексов и человек на её конце.
+    fn wilds(far: i32) -> World {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        for q in -far - 8..=far + 8 {
+            for r in -far - 8..=far + 8 {
+                let hex = Hex::new(q, r);
+                if hex.distance(Hex::ORIGIN) <= far as u32 + 8 {
+                    world.remember(hex);
+                    let tile = world.tiles.get_mut(&hex).unwrap();
+                    (tile.terrain, tile.crop, tile.logs, tile.heap) = (Terrain::Grass, None, 0, Vec::new());
+                }
             }
         }
+        world.settlers[0].pos = Hex::new(far, 0);
+        world.relight();
+        world
+    }
+
+    fn mighty(might: impl Fn(f32) -> bool) -> u64 {
+        (0..).find(|&face| might(Settler { face, ..Settler::new(1, 0, Hex::ORIGIN) }.might())).unwrap()
+    }
+
+    #[test]
+    fn shades_value_their_lives() {
+        let mut world = wise(3);
+        for _ in 0..12_000 {
+            world.tick();
+            for s in world.shades.iter().filter(|s| s.held.is_none() && s.stun == 0) {
+                assert!(s.melt < crate::shade::MELT_MAX, "сама на свет не полезет: {s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn darkness_eating_the_land_lures_shades() {
+        let mut world = wise(1);
+        world.lamps[0].fuel = ENDLESS;
+        let hex = Hex::new(14, 0);
+        world.settlers.iter_mut().for_each(|s| s.pos = Hex::new(1, 0));
+        (0..10).for_each(|_| {
+            world.tick = (world.tick / 80 + 1) * 80;
+            world.haunt();
+        });
+        assert!(world.shades.is_empty(), "у костра тихо");
+        world.feast(vec![hex; 300]);
+        world.tick = (world.tick / 80 + 1) * 80;
+        world.haunt();
+        assert_eq!(world.shades.len(), 1);
+        assert!(world.shades[0].pos.distance(hex) <= 1);
+    }
+
+    #[test]
+    fn one_shade_snuffs_and_another_drags() {
+        let mut world = wilds(16);
+        let at = world.settlers[0].pos;
+        world.settlers[0].torch = 400;
+        world.relight();
+        // Пока факел горит, хватать некого, а гасить есть что.
+        world.shades.push(Shade { nerve: 100.0, ilk: Ilk::Snatcher, might: 1.5, ..Shade::new(98, Hex::new(22, 0)) });
+        world.shades.push(Shade { nerve: 100.0, ilk: Ilk::Snuffer, might: 1.5, ..Shade::new(99, Hex::new(21, 0)) });
+        for _ in 0..200 {
+            world.haunt();
+            world.relight();
+            world.tick += 1;
+            if world.shades.iter().any(|s| s.grip.is_some()) {
+                break;
+            }
+            // Промахнулись — пробуют снова.
+            for s in &mut world.shades {
+                s.nerve = 100.0;
+            }
+        }
+        assert_eq!((world.settlers[0].torch, world.stats.doused, world.stats.seized), (0, 1, 1));
+        for _ in 0..60 {
+            world.haunt();
+            world.relight();
+            world.tick += 1;
+        }
+        let gone = world.settlers[0].pos;
+        assert!(gone.distance(Hex::ORIGIN) >= at.distance(Hex::ORIGIN) + 4, "{gone:?}");
+        assert_eq!(world.weigh(0), [(Goal::Struggle, 10.0)]);
+        // Вырвавшегося тень какое-то время не трогает.
+        (0..4_000).any(|_| {
+            world.tick += 1;
+            world.wrest(0)
+        });
+        assert!(world.gripped(world.settlers[0].id).is_none() && world.threat_to(0).is_none());
+    }
+
+    #[test]
+    fn only_light_kills_a_shade() {
+        let mut world = wilds(14);
+        world.settlers[0].face = mighty(|m| m > 1.4);
+        world.shades.push(Shade { might: 0.6, ..Shade::new(99, Hex::new(15, 0)) });
+        for _ in 0..5 {
+            assert!(world.strike(0, 99));
+        }
+        assert_eq!((world.stats.kills, world.shades.len()), (0, 1));
+        until(&mut world, 1, "хватка", |_| true);
+        while !world.seize(0, 99) {
+            world.tick += 1;
+            world.shades[0].pos = Hex::new(15, 0);
+        }
+        (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Haul(99), [Action::Haul(99)].into());
+        world.shades[0].might = 0.01;
+        until(&mut world, 400, "тень на свету", |w| w.stats.kills == 1);
+        assert!(world.is_safe(world.settlers[0].pos) && world.settlers[0].fear < FEAR_MAX);
+        assert_eq!(world.tiles.values().map(|t| t.pelts).sum::<u32>(), 4);
+    }
+
+    #[test]
+    fn a_friend_with_a_torch_makes_up_for_strength() {
+        let mut world = wilds(16);
+        world.settlers[0].face = mighty(|m| (0.95..1.0).contains(&m));
+        let shade = Shade { stun: 5, ..Shade::new(99, Hex::new(17, 0)) };
+        assert_eq!(world.hunts(&world.settlers[0], &shade), None);
+        world.spawn(Hex::new(15, 0));
+        world.settlers[1].torch = 500;
+        assert!(world.hunts(&world.settlers[0], &shade).is_some());
+        world.settlers[0].truths.retain(|t| t.0 != Truth::LightMelts);
+        assert_eq!(world.hunts(&world.settlers[0], &shade), None);
+    }
+
+    #[test]
+    fn stone_stops_sound_but_not_around_the_corner() {
+        let mut world = wilds(6);
+        let (here, behind) = (Hex::new(-2, 0), Hex::new(2, 0));
+        let open = world.loudness(6, here, behind);
+        // Стена из трёх камней: обойти можно, но звук слабее.
+        for h in [Hex::new(0, 0), Hex::new(0, 1), Hex::new(1, -1)] {
+            world.tiles.get_mut(&h).unwrap().terrain = Terrain::Rock;
+        }
+        let bent = world.loudness(6, here, behind);
+        assert!(bent > 0.0 && bent < open, "{bent} {open}");
+        assert!(!world.wave(here, 6.5).ears.contains_key(&Hex::new(0, 0)));
+        // Каменный мешок не пропускает ничего.
+        for h in behind.neighbors() {
+            world.tiles.get_mut(&h).unwrap().terrain = Terrain::Rock;
+        }
+        assert_eq!(world.loudness(8, here, behind), 0.0);
+    }
+
+    #[test]
+    fn the_fire_speaks_for_itself() {
+        let mut world = wise(1);
+        let mut at = |fuel| {
+            world.lamps[0].fuel = fuel;
+            world.blaze()
+        };
+        assert_eq!(
+            [0.0, 3.0, 10.0, 30.0, 45.0].map(&mut at),
+            [Blaze::Out, Blaze::Embers, Blaze::Low, Blaze::Steady, Blaze::High]
+        );
+        // Лишнее влезает, но не без предела.
+        world.lamps[0].feed(1_000.0);
+        assert_eq!(world.lamps[0].fuel, 60.0);
+        // На слабом огне не варят: сперва подбрасывают.
+        world.lamps[0].fuel = 8.0;
+        world.woodpile[Cut::Billet as usize][0] += 20;
+        assert!(!world.hot());
+        let plan = world.plan(&world.settlers[0], Goal::Harden).unwrap();
+        assert!(matches!(
+            plan.iter().find(|a| matches!(a, Action::Put(..))),
+            Some(Action::Put(_, _, crate::plan::Into::Lamp(_)))
+        ));
     }
 
     #[test]
@@ -1676,8 +1903,8 @@ mod tests {
         world.fallen[0].mourned = true;
         assert!(world.restless().is_some());
         let pos = world.settlers[0].pos;
-        world.shades.push(Shade { health: 1.0, ..Shade::new(99, pos) });
-        assert!(world.strike(0, 99));
+        world.shades.push(Shade { melt: crate::shade::MELT_MAX, ..Shade::new(99, pos) });
+        world.haunt();
         assert!(world.restless().is_none());
         assert!(world.settlers.iter().any(|s| s.garments.iter().any(|g| g.memory.is_some())));
     }

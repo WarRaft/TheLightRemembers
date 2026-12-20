@@ -19,7 +19,7 @@ use crate::memory::POST_WOOD;
 use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
-use crate::world::LAMP_COST;
+use crate::world::{LAMP_COST, STEADY};
 use crate::{Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Spell, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +104,14 @@ pub enum Action {
     /// Сидеть со всеми, пока не разойдутся: заняты только ноги, есть и болтать не мешает.
     Linger,
     Strike(u32),
+    /// Схватить тень голыми руками.
+    Seize(u32),
+    /// Тащить пойманную тень на свет.
+    Haul(u32),
+    /// Вырываться из хватки тени.
+    Struggle,
+    /// Раздувать тлеющий факел.
+    Fan,
     Shout,
     /// Вглядываться во тьму.
     Peer,
@@ -148,6 +156,8 @@ enum Fact {
     TorchOut,
     PotFilled,
     FireStoked,
+    /// Костёр горит так, что на нём можно работать.
+    Hot,
     Sewn(Wear),
     /// Результат самого действия: наступает, только когда оно сделано.
     Done(Action),
@@ -166,6 +176,7 @@ struct Sketch<'a> {
     /// Чем наполнить горшок, если он пуст.
     recipe: Option<(Item, u32)>,
     stoked: bool,
+    hot: bool,
     sewn: Option<Wear>,
     beside: Option<Who>,
     /// Не знает, что во тьме нужен свет.
@@ -215,6 +226,7 @@ impl Sketch<'_> {
             Fact::Roped => self.rope,
             Fact::PotFilled => self.pot,
             Fact::FireStoked => self.stoked,
+            Fact::Hot => self.hot || self.stoked,
             Fact::Sewn(wear) => self.sewn == Some(wear),
             Fact::Beside(who) => self.beside == Some(who),
             Fact::Done(_) => false,
@@ -290,6 +302,9 @@ impl Action {
             | Action::Linger
             | Action::Peer
             | Action::Beckon
+            | Action::Haul(_)
+            | Action::Struggle
+            | Action::Fan
             | Action::Stray(..) => {
                 vec![]
             }
@@ -320,7 +335,7 @@ impl Action {
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Stoke => vec![Fact::Coal, BY_FIRE],
-            Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, BY_FIRE],
+            Action::Forge => vec![Fact::Hot, Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, BY_FIRE],
             Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Refit(piece, hex, make) => {
                 let (item, n) = piece.cost(make);
@@ -332,8 +347,8 @@ impl Action {
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
-            Action::Bake(n) => vec![Fact::Holding(CLAY, n), BY_FIRE],
-            Action::Harden => vec![Fact::HandsFree, BY_FIRE],
+            Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), BY_FIRE],
+            Action::Harden => vec![Fact::Hot, Fact::HandsFree, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
@@ -345,7 +360,7 @@ impl Action {
             Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
-            Action::Strike(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
+            Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
                 vec![Fact::Near(Hex::ORIGIN, 2)]
             }
@@ -399,6 +414,7 @@ impl Action {
             | Action::PutOn(_)
             | Action::WarmUp
             | Action::Drink(_)
+            | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
             Action::Talk(t, _) => TALKS[t as usize].slots,
             Action::Pastime(p) => PASTIMES[p as usize].slots,
@@ -408,6 +424,7 @@ impl Action {
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) => Slots::ALL,
+            Action::Haul(_) | Action::Struggle | Action::Fan => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
@@ -463,6 +480,10 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].verb,
             Action::Linger => "сидеть",
             Action::Strike(_) => "бить",
+            Action::Seize(_) => "хватать",
+            Action::Haul(_) => "тащить",
+            Action::Struggle => "вырываться",
+            Action::Fan => "раздувать",
             Action::Shout => "кричать",
             Action::Peer => "вглядываться",
             Action::Knock => "стучать",
@@ -530,7 +551,7 @@ impl Action {
             Action::Eat(item) => item.label(),
             Action::Sleep => "себя".into(),
             Action::Cook => "похлёбку".into(),
-            Action::LightTorch | Action::DouseTorch => "факел".into(),
+            Action::LightTorch | Action::DouseTorch | Action::Fan => "факел".into(),
             Action::Search(Quest::Wood, _) => "лес".into(),
             Action::Search(..) => "еду".into(),
             Action::Build(_) => "фонарь".into(),
@@ -538,13 +559,15 @@ impl Action {
             Action::Stuff(_) => "траву".into(),
             Action::Shift(_) => "постель".into(),
             Action::Approach(Who::Person(id)) | Action::Talk(_, id) | Action::Rouse(id) => name(id),
-            Action::Approach(Who::Shade(_)) | Action::Strike(_) => "тень".into(),
+            Action::Approach(Who::Shade(_)) | Action::Strike(_) | Action::Seize(_) => "тень".into(),
             Action::PickUp(_) => "мех".into(),
             Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
             Action::Drink(_) => "воду".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "со всеми".into(),
+            Action::Haul(_) => "тень на свет".into(),
+            Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
@@ -579,6 +602,7 @@ impl World {
             pot: self.pot.is_some(),
             recipe: if goal == Goal::Cook { self.pot_choice(s) } else { None },
             stoked: false,
+            hot: self.hot(),
             sewn: None,
             beside: None,
             heedless: s.heedless(),
@@ -695,6 +719,10 @@ impl World {
                 vec![place, Fact::Done(Action::Linger)]
             }
             Goal::Fight(id) => vec![Fact::Done(Action::Strike(id))],
+            Goal::Catch(id) => vec![Fact::Done(Action::Seize(id))],
+            Goal::Haul(id) => vec![Fact::Done(Action::Haul(id))],
+            Goal::Fan => vec![Fact::Done(Action::Fan)],
+            Goal::Struggle => vec![Fact::Done(Action::Struggle)],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
@@ -830,7 +858,13 @@ impl World {
                 let (item, n) = sketch.recipe?;
                 Action::Put(item, n, Into::Pot)
             }
-            Fact::FireStoked => {
+            Fact::FireStoked | Fact::Hot => {
+                // На слабом огне не сваришь: сперва его раздувают.
+                if !sketch.hot {
+                    let lack = STEADY + 3.0 - self.lamps[0].fuel;
+                    let (cut, n) = self.fuel_for(sketch.who, lack)?;
+                    return Some(Action::Put(Item::Wood(cut), n, Into::Lamp(Hex::ORIGIN)));
+                }
                 let have = |cut: &Cut| self.stock(Item::Wood(*cut)) > 0;
                 let cut = [Cut::Stick, Cut::Billet].into_iter().find(have)?;
                 Action::Put(Item::Wood(cut), 1, Into::Lamp(Hex::ORIGIN))

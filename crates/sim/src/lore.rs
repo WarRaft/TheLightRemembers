@@ -297,13 +297,15 @@ pub enum Truth {
     SleepApart,
     /// Когда спят все, шуметь некому.
     SleepTogether,
+    /// Тень на свету исчезает, как человек во тьме.
+    LightMelts,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 32] = [
+    pub const VITAL: [Truth; 33] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -322,6 +324,7 @@ impl Truth {
         Truth::Yields(Tool::Hand, Thing::Clay),
         Truth::Yields(Tool::Flake, Thing::Bamboo),
         Truth::Yields(Tool::Hand, Thing::Cane),
+        Truth::LightMelts,
         Truth::NoiseWakes,
         Truth::SleepApart,
         Truth::SleepTogether,
@@ -378,6 +381,7 @@ impl Truth {
             Truth::Sprouts => ("плод в земле", "росток"),
             Truth::RichSoil => ("тёмная земля", "растёт быстрее"),
             Truth::DenseClay => ("тёмная глина", "крепче"),
+            Truth::LightMelts => ("тень на свету", "тает"),
             Truth::NoiseWakes => ("шум", "будит спящих"),
             Truth::SleepApart => ("постель в стороне", "крепкий сон"),
             Truth::SleepTogether => ("сон всем разом", "никто не шумит"),

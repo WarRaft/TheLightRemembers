@@ -30,14 +30,30 @@ const TRUTH_ROW: f32 = 16.0;
 const TIGHT_ROW: f32 = 10.0;
 const VAIN_ROW: f32 = 16.0;
 const WOOD_ROW: f32 = 20.0;
-/// Ширина кнопок скорости вместе с зазором.
-const SPEEDS: f32 = 190.0;
+/// Нижняя полоса: запасы, скорость и подсказка.
+const BAR: f32 = 44.0;
+const BUTTON: f32 = 34.0;
+/// Четыре скорости и вопрос вместе с зазорами.
+const BUTTONS: f32 = 5.0 * (BUTTON + 6.0) + 10.0;
+/// Высота карточек с портретами.
+const CARD: f32 = 62.0;
+/// Чем управляет игрок.
+const KEYS: [(&str, &str); 8] = [
+    ("левая кнопка", "выбрать человека"),
+    ("правая кнопка", "попросить фонарь"),
+    ("Q", "попросить выкопать"),
+    ("E", "попросить замостить"),
+    ("WASD, колесо", "камера"),
+    ("C", "к костру"),
+    ("пробел", "пауза"),
+    ("1, 2, 3", "скорость"),
+];
 /// Сколько последних впечатлений помещается в досье.
 const SOUL_LINES: usize = 5;
 const LORE_LINES: usize = 9;
 const GUESS_LINES: usize = 5;
 /// Сколько видов еды видно в запасе сразу.
-const LARDER: usize = 5;
+const LARDER: usize = 12;
 const MARGIN: f32 = 14.0;
 
 pub enum Command {
@@ -58,6 +74,8 @@ enum Tab {
 pub struct Hud {
     font: Font,
     tab: Tab,
+    /// Открыта ли подсказка по управлению.
+    help: bool,
     /// Занятые интерфейсом места: клики по ним не достаются миру.
     taken: Vec<Rect>,
     clicked: Option<Vec2>,
@@ -67,7 +85,7 @@ impl Hud {
     pub fn new() -> Self {
         let bytes = include_bytes!("../../../assets/fonts/PTSans-Regular.ttf");
         let font = load_ttf_font_from_bytes(bytes).expect("шрифт вшит в программу");
-        Self { font, tab: Tab::Now, taken: Vec::new(), clicked: None }
+        Self { font, tab: Tab::Now, help: false, taken: Vec::new(), clicked: None }
     }
 
     /// Находится ли точка на интерфейсе (по прошлому кадру).
@@ -90,11 +108,12 @@ impl Hud {
         self.whose(world, camera);
         self.epitaph(world, camera);
         self.carvings(world, camera);
-        let edge = self.stock(world);
-        let mut command = self.speeds(speed, edge + 10.0);
+        self.chronicle(world);
+        self.stock(world);
+        let mut command = self.buttons(speed);
         command = self.people(world, selected).or(command);
         self.guard(world);
-        self.chronicle(world);
+        self.keys();
         match selected {
             Some(s) => self.dossier(world, s),
             None if world.settlers().is_empty() => self.ending(world),
@@ -150,10 +169,30 @@ impl Hud {
 
     // --- части ---
 
-    /// Возвращает правый край полосы.
-    fn stock(&mut self, world: &World) -> f32 {
-        let fire = &world.lamps()[0];
-        let level = fire.fuel / fire.capacity();
+    /// Верх нижней полосы.
+    fn floor(&self) -> f32 {
+        screen_height() - MARGIN - BAR
+    }
+
+    /// Текст, который влезает в эту ширину; хвост заменяет многоточие.
+    fn clip(&self, text: &str, size: f32, width: f32) -> String {
+        let mut line = text.to_string();
+        while self.width(&line, size) > width && line.pop().is_some() {
+            line.truncate(line.trim_end_matches(['…', ' ']).len());
+            line.push('…');
+            if line == "…" {
+                break;
+            }
+            let tail = line.trim_end_matches('…').len();
+            if self.width(&line, size) > width {
+                line.truncate(tail);
+            }
+        }
+        line
+    }
+
+    /// Запасы во всю ширину экрана. О костре здесь ни слова: он сам всё показывает.
+    fn stock(&mut self, world: &World) {
         // Трава, бамбук и мех узнаются по рисунку, как и всё остальное.
         let soft: Vec<(Item, u32)> = [Item::Fiber, Item::Cane, Item::Pelt].map(|i| (i, world.stock(i))).to_vec();
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
@@ -171,27 +210,24 @@ impl Hud {
         let earth: Vec<_> = earth.into_iter().filter(|e| e.1 > 0).collect();
         let soils: f32 = earth.iter().map(|e| self.width(&e.1.to_string(), 16.0) + 46.0).sum();
         let woods: f32 = timber.iter().map(|t| self.width(&t.1.to_string(), 16.0) + 42.0).sum();
-        // Справа нужно место для кнопок скорости и карточки: что не влезло, уходит в «ещё».
+        // Что не влезло, уходит в «ещё».
         let kinds = larder.len();
         larder.truncate(LARDER);
-        let room = screen_width() - PANEL - SPEEDS - 3.0 * MARGIN;
-        let (width, more) = loop {
+        let room = screen_width() - BUTTONS - 2.0 * MARGIN;
+        let more = loop {
             let rest = kinds - larder.len();
             let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
             let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
             let tail = if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
-            let width = 172.0 + woods + soils + total + foods + tail;
+            let width = 20.0 + woods + soils + total + foods + tail;
             if width <= room || larder.pop().is_none() {
-                break (width, more);
+                break more;
             }
         };
-        self.card(Rect::new(MARGIN, MARGIN, width, 40.0), FLAME.with_alpha(0.25));
-        let y = MARGIN + 26.0;
-        self.text("Костёр", MARGIN + 16.0, y, 16.0, FLAME);
-        let bar = Rect::new(MARGIN + 72.0, y - 10.0, 80.0, 9.0);
-        rounded(bar, 4.5, WHITE.with_alpha(0.10));
-        rounded(Rect::new(bar.x, bar.y, (bar.w * level).max(9.0), bar.h), 4.5, grade(level));
-        let mut x = MARGIN + 176.0;
+        let top = self.floor();
+        self.card(Rect::new(MARGIN, top, screen_width() - 2.0 * MARGIN, BAR), FLAME.with_alpha(0.25));
+        let y = top + 28.0;
+        let mut x = MARGIN + 24.0;
         for (cut, n) in timber {
             let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
             // В кучке видны все породы, какие в ней есть.
@@ -237,22 +273,41 @@ impl Hud {
             x += self.width(&n, 16.0) + 34.0;
         }
         self.text(&more, x - 4.0, y, 13.0, DIM);
-        MARGIN + width
     }
 
-    fn speeds(&mut self, speed: u32, left: f32) -> Option<Command> {
+    /// Скорость и подсказка: правый край полосы.
+    fn buttons(&mut self, speed: u32) -> Option<Command> {
+        let (top, left) = (self.floor() + (BAR - BUTTON) / 2.0, screen_width() - MARGIN - BUTTONS);
         let mut command = None;
-        for (k, (label, value)) in [("II", 0), ("×1", 1), ("×3", 3), ("×10", 10)].iter().enumerate() {
-            let r = Rect::new(left + 46.0 * k as f32, MARGIN, 40.0, 40.0);
-            let on = speed == *value;
+        let buttons = [("II", Some(0)), ("×1", Some(1)), ("×3", Some(3)), ("×10", Some(10)), ("?", None)];
+        for (k, (label, value)) in buttons.into_iter().enumerate() {
+            let r = Rect::new(left + (BUTTON + 6.0) * k as f32 + 6.0, top, BUTTON, BUTTON);
+            let on = value.map_or(self.help, |v| v == speed);
             let edge = if on || self.hovered(r) { FLAME } else { FLAME.with_alpha(0.25) };
             self.card(r, edge);
-            self.centered(label, r.x + 20.0, r.y + 26.0, 16.0, if on { FLAME } else { DIM });
+            self.centered(label, r.x + BUTTON / 2.0, r.y + 22.0, 15.0, if on { FLAME } else { DIM });
             if self.pressed(r) {
-                command = Some(Command::Speed(*value));
+                match value {
+                    Some(v) => command = Some(Command::Speed(v)),
+                    None => self.help = !self.help,
+                }
             }
         }
         command
+    }
+
+    fn keys(&mut self) {
+        if !self.help {
+            return;
+        }
+        let (w, h) = (330.0, 24.0 + 24.0 * KEYS.len() as f32);
+        let r = Rect::new(screen_width() - MARGIN - w, self.floor() - 10.0 - h, w, h);
+        self.card(r, FLAME.with_alpha(0.25));
+        for (k, (key, what)) in KEYS.into_iter().enumerate() {
+            let y = r.y + 29.0 + 24.0 * k as f32;
+            self.text(key, r.x + 18.0, y, 15.0, FLAME);
+            self.text(what, r.x + 150.0, y, 15.0, PALE);
+        }
     }
 
     /// Кто стережёт. Времени здесь нет: его ещё не изобрели.
@@ -265,16 +320,20 @@ impl Hud {
         } else {
             (format!("В дозоре: {}", s.name), PALE)
         };
-        let r = Rect::new(MARGIN + 222.0, 68.0, self.width(&line, 15.0) + 28.0, 32.0);
+        let r = Rect::new(MARGIN, MARGIN + CARD + 10.0, self.width(&line, 15.0) + 28.0, 32.0);
         self.card(r, FLAME.with_alpha(0.25));
         self.text(&line, r.x + 14.0, r.y + 21.0, 15.0, color);
     }
 
-    /// Портреты слева: кто здесь живёт, как настроение и что делает.
+    /// Портреты вверху: кто здесь живёт, как настроение и что делает.
     fn people(&mut self, world: &World, selected: Option<&Settler>) -> Option<Command> {
         let mut command = None;
+        // Справа всегда оставлено место для карточки, чтобы портреты не прыгали.
+        let count = world.settlers().len().max(1) as f32;
+        let room = screen_width() - PANEL - 3.0 * MARGIN;
+        let wide = ((room - 8.0 * (count - 1.0)) / count).min(212.0);
         for (k, s) in world.settlers().iter().enumerate() {
-            let r = Rect::new(MARGIN, 68.0 + 70.0 * k as f32, 212.0, 62.0);
+            let r = Rect::new(MARGIN + (wide + 8.0) * k as f32, MARGIN, wide, CARD);
             let on = selected.is_some_and(|x| x.id == s.id);
             let in_dark = !world.is_safe(s.pos);
             let edge = if on || self.hovered(r) {
@@ -287,11 +346,13 @@ impl Hud {
             self.card(r, edge);
             portrait(s, vec2(r.x + 32.0, r.y + 33.0), 60.0);
             let x = r.x + 66.0;
-            self.text(s.name, x, r.y + 20.0, 17.0, if on { FLAME } else { PALE });
-            self.text(s.dabbling().map_or(s.goal.label(), |p| p.idling()), x, r.y + 38.0, 14.0, DIM);
+            let line = wide - 76.0;
+            self.text(&self.clip(s.name, 17.0, line), x, r.y + 20.0, 17.0, if on { FLAME } else { PALE });
+            let doing = s.dabbling().map_or(s.goal.label(), |p| p.idling());
+            self.text(&self.clip(doing, 14.0, line), x, r.y + 38.0, 14.0, DIM);
             let mood = s.mood() / 100.0;
-            rounded(Rect::new(x, r.y + 47.0, 132.0, 6.0), 3.0, WHITE.with_alpha(0.10));
-            rounded(Rect::new(x, r.y + 47.0, (132.0 * mood).max(6.0), 6.0), 3.0, grade(mood));
+            rounded(Rect::new(x, r.y + 47.0, line, 6.0), 3.0, WHITE.with_alpha(0.10));
+            rounded(Rect::new(x, r.y + 47.0, (line * mood).max(6.0), 6.0), 3.0, grade(mood));
             if self.pressed(r) {
                 command = Some(Command::Select(s.id));
             }
@@ -303,14 +364,10 @@ impl Hud {
         for (k, (tick, line)) in world.events().rev().take(6).enumerate() {
             let age = (world.now() - tick) as f32 / world::TICKS_PER_SECOND as f32;
             let alpha = (1.0 - age / 60.0).clamp(0.0, 1.0);
-            let y = screen_height() - 44.0 - 21.0 * k as f32;
+            let y = self.floor() - 14.0 - 21.0 * k as f32;
             self.text(line, MARGIN + 1.0, y + 1.0, 16.0, BLACK.with_alpha(alpha));
             self.text(line, MARGIN, y, 16.0, PALE.with_alpha(alpha));
         }
-        let keys = "ЛКМ выбрать    ПКМ попросить фонарь    Q копать    E мостить    WASD, колесо камера    Пробел пауза    C к костру";
-        let y = screen_height() - 14.0;
-        self.text(keys, MARGIN + 1.0, y + 1.0, 14.0, BLACK);
-        self.text(keys, MARGIN, y, 14.0, PALE.with_alpha(0.8));
     }
 
     fn bubbles(&self, world: &World, view: &View, camera: &Camera) {
@@ -424,7 +481,7 @@ impl Hud {
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
         let stats = world.stats();
         let line = format!(
-            "Сожжено дров: {}.  Разговоров: {}.  Вылазок: {}.  Рассеяно теней: {}.  Удержано на краю: {}.",
+            "Сожжено дров: {}.  Разговоров: {}.  Вылазок: {}.  Растаяло теней: {}.  Удержано на краю: {}.",
             stats.burnt, stats.talks, stats.trips, stats.kills, stats.saved
         );
         self.centered(&line, x, 162.0, 18.0, DIM);
@@ -444,10 +501,8 @@ impl Hud {
                 let people = world.settlers().len().saturating_sub(1);
                 370.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
             }
-            Tab::Things => 452.0,
-            Tab::World => {
-                142.0 + part(worldly(s), truth_row(s)) + part(vain(s).len(), VAIN_ROW) + part(s.embers.len(), WOOD_ROW)
-            }
+            Tab::Things => 468.0 + part(s.embers.len(), WOOD_ROW),
+            Tab::World => 142.0 + part(worldly(s), truth_row(s)) + part(vain(s).len(), VAIN_ROW),
             Tab::Crafts => {
                 let known = s.truths.iter().filter(|t| t.0.of_craft()).count();
                 148.0
@@ -668,8 +723,10 @@ impl Hud {
                 self.text(&line, x, y, 12.0, DIM);
                 y += VAIN_ROW;
             }
-            y += 11.0;
         }
+    }
+
+    fn woods(&self, world: &World, s: &Settler, x: f32, mut y: f32) {
         if !s.embers.is_empty() {
             self.text("Знает о дровах", x, y, 14.0, DIM);
             y += 22.0;
@@ -892,6 +949,15 @@ impl Hud {
             ""
         };
         self.text(&format!("{norm}{light}"), x, y + 140.0, 15.0, PALE);
+        let might = match s.might() {
+            m if m > 1.25 => "Сила: намного больше обычного",
+            m if m > 1.1 => "Сила: больше обычного",
+            m if m < 0.75 => "Сила: намного меньше обычного",
+            m if m < 0.9 => "Сила: меньше обычного",
+            _ => "Сила: как у большинства",
+        };
+        self.text(might, x, y + 162.0, 15.0, PALE);
+        self.woods(world, s, x, y + 195.0);
         let seat = match world.owned(s.id, Piece::Bench) {
             Some(_) => "За столом: своё место",
             None => "За столом: своего места нет",
@@ -938,7 +1004,7 @@ fn worldly(s: &Settler) -> usize {
 /// Высота строки, при которой вкладка «Мир» влезает в экран целиком.
 fn truth_row(s: &Settler) -> f32 {
     let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
-    let rest = 2.0 * MARGIN + 142.0 + 33.0 + part(vain(s).len(), VAIN_ROW) + part(s.embers.len(), WOOD_ROW);
+    let rest = 3.0 * MARGIN + BAR + 142.0 + 33.0 + part(vain(s).len(), VAIN_ROW);
     ((screen_height() - rest) / worldly(s).max(1) as f32).clamp(TIGHT_ROW, TRUTH_ROW)
 }
 

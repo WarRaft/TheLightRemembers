@@ -8,6 +8,7 @@ use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::plan::{Into, Who};
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
+use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
 use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
@@ -43,6 +44,8 @@ const SEW_TICKS: u32 = 90;
 const CRAFT_TICKS: u32 = 80;
 const STUFF_TICKS: u32 = 40;
 const STRIKE_TICKS: u32 = 8;
+const SEIZE_TICKS: u32 = 6;
+const FAN_TICKS: u32 = 40;
 const PEER_TICKS: u32 = 35;
 const CARVE_TICKS: u32 = 90;
 /// На один знак.
@@ -253,7 +256,7 @@ impl World {
                 if self.twist(i) { Done } else { Failed }
             }
             Action::Forge => {
-                if self.settlers[i].ore.is_none() || self.lamps[0].fuel < 4.0 {
+                if self.settlers[i].ore.is_none() || !self.hot() {
                     return Failed;
                 }
                 if !labour(work, FORGE_TICKS) {
@@ -331,7 +334,7 @@ impl World {
                 if self.sow(i, fruit, hex) { Done } else { Failed }
             }
             Action::Bake(_) => {
-                if self.settlers[i].carried(CLAY) == 0 || self.lamps[0].fuel <= 2.0 {
+                if self.settlers[i].carried(CLAY) == 0 || !self.hot() {
                     return Failed;
                 }
                 if !labour(work, BAKE_TICKS) {
@@ -349,7 +352,7 @@ impl World {
                 if self.mould(i) { Done } else { Failed }
             }
             Action::Harden => {
-                if self.drying().is_none() || self.lamps[0].fuel <= 0.0 {
+                if self.drying().is_none() || !self.hot() {
                     return Failed;
                 }
                 if !labour(work, HARDEN_TICKS) {
@@ -431,7 +434,7 @@ impl World {
                 Done
             }
             Action::Cook => {
-                let Some(kind) = self.pot.filter(|_| self.lamps[0].fuel > 0.0 && self.crock().is_some()) else {
+                let Some(kind) = self.pot.filter(|_| self.hot() && self.crock().is_some()) else {
                     return Failed;
                 };
                 if !labour(work, COOK_TICKS) {
@@ -583,6 +586,66 @@ impl World {
                     return Going;
                 }
                 if self.strike(i, id) { Done } else { Failed }
+            }
+            Action::Seize(id) => {
+                let near = self.whereabouts(Who::Shade(id));
+                if near.is_none_or(|at| at.distance(self.settlers[i].pos) > 1) {
+                    return Failed;
+                }
+                if !labour(work, SEIZE_TICKS) {
+                    return Going;
+                }
+                if self.seize(i, id) { Done } else { Failed }
+            }
+            Action::Haul(id) => {
+                let me = self.settlers[i].id;
+                let Some(at) = self.captive(me).filter(|s| s.id == id).map(|s| s.pos) else {
+                    return Done;
+                };
+                if work.is_multiple_of(60) && !self.is_safe(self.settlers[i].pos) {
+                    let now = self.tick;
+                    let s = &mut self.settlers[i];
+                    (s.called_at, s.speech) = (Some(now), Some(("Держу! Посветите!", now + 30)));
+                }
+                *work += 1;
+                // Под чужим факелом или у костра держат на месте, пока не растает.
+                let bright = self.glare(at) > 1.5;
+                if !bright && (self.tick / STEP_TICKS).is_multiple_of(2) {
+                    let pos = self.settlers[i].pos;
+                    // Кромки мало: втащить на свет надо саму тень.
+                    let home = (Hex::ORIGIN, 2);
+                    let (to, reach) = if self.is_safe(pos) { home } else { self.haven(pos).map_or(home, |h| (h, 0)) };
+                    if let Stuck = self.go(i, to, reach) {
+                        return Stuck;
+                    }
+                }
+                Going
+            }
+            Action::Fan => {
+                let s = &mut self.settlers[i];
+                let Some((left, until)) = s.smoulder else { return Failed };
+                if until <= self.tick {
+                    s.smoulder = None;
+                    return Failed;
+                }
+                if !labour(work, FAN_TICKS) {
+                    return Going;
+                }
+                let until = self.tick + 25;
+                let s = &mut self.settlers[i];
+                (s.torch, s.has_stick, s.smoulder) = (left, false, None);
+                s.speech = Some(("Гори, гори…", until));
+                self.stats.rekindled += 1;
+                Done
+            }
+            Action::Struggle => {
+                let now = self.tick;
+                let s = &mut self.settlers[i];
+                if work.is_multiple_of(40) {
+                    (s.called_at, s.speech) = (Some(now), Some(("Помогите!", now + 25)));
+                }
+                *work += 1;
+                if work.is_multiple_of(WRESTLE_TICKS) && self.wrest(i) { Done } else { Going }
             }
             Action::Shout => {
                 let now = self.tick;
@@ -1082,7 +1145,7 @@ impl World {
                     (_, None) => return Failed,
                 };
                 let lamp = &mut self.lamps[k];
-                lamp.fuel = (lamp.fuel + fire).min(lamp.capacity());
+                lamp.feed(fire);
             }
         }
         self.settlers[i].carry = (have > n).then_some((item, have - n));
@@ -1240,7 +1303,10 @@ impl World {
             return Going;
         }
         let s = &self.settlers[i];
-        let bold = s.torch > 0 || s.heedless() || !self.is_safe(pos) || matches!(s.goal, Goal::Flee | Goal::Stray(_));
+        let bold = s.torch > 0
+            || s.heedless()
+            || !self.is_safe(pos)
+            || matches!(s.goal, Goal::Flee | Goal::Stray(_) | Goal::Haul(_) | Goal::Catch(_));
         let mut path = std::mem::take(&mut self.settlers[i].path);
         // Во тьме карта меняется на ходу, поэтому там путь ищется каждый шаг.
         if path.is_empty() || bold {

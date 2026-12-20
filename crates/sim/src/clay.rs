@@ -143,9 +143,7 @@ impl World {
         };
         match self.drying() {
             Some(dryness) if dryness >= 1.0 || !self.patient(s) => {
-                if self.lamps[0].fuel > 12.0 {
-                    options.push((Goal::Harden, eager));
-                }
+                options.push((Goal::Harden, eager));
             }
             Some(_) => {}
             None => {

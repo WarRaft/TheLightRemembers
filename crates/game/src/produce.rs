@@ -602,6 +602,24 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             shards(pen, at + vec2(left + 0.065, -0.01), 0.035, look);
             crock(pen, at + vec2(right, -0.06), 0.07, fired(2), look);
         }
+        // Тень, огонь и то, что от неё остаётся.
+        Note::Truth(Truth::LightMelts) => {
+            let gloom = paint(0.14, 0.10, 0.22);
+            let ghost = |c: Vec2, k: f32| {
+                pen.oval(c + vec2(0.0, 0.015), vec2(0.045, 0.055) * k, gloom);
+                for x in [-0.03, 0.0, 0.03] {
+                    pen.limb(c + vec2(x, 0.0) * k, c + vec2(x * 1.4, -0.065) * k, 0.02 * k, gloom);
+                }
+            };
+            ghost(at + vec2(left, 0.0), 1.0);
+            for x in [-0.016, 0.016] {
+                pen.dot(at + vec2(left + x, 0.025), 0.010, paint(0.95, 0.90, 1.0));
+            }
+            blaze(pen, at + vec2(0.04, 0.0), look);
+            for (x, y, r) in [(-0.03, -0.04, 0.020), (0.01, 0.0, 0.015), (0.03, 0.05, 0.010), (-0.01, 0.07, 0.007)] {
+                pen.dot(at + vec2(right + x, y), r, gloom);
+            }
+        }
         // Дуги шума и то, чем всё кончается: нет сна, постель в стороне, спят все.
         Note::Truth(rule @ (Truth::NoiseWakes | Truth::SleepApart | Truth::SleepTogether)) => {
             let sleeper = |c: Vec2| {

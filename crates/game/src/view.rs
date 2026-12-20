@@ -6,10 +6,12 @@ use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
+use tlr_sim::shade::MELT_MAX;
+use tlr_sim::sound::Wave;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Chore, Cube, Fallen, Furniture, Hex, HexMap, Make, Matter, Piece, Settler, Shade, Tablet, Terrain, Tile,
-    World, noise, record, sleep, world,
+    Action, Blaze, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Make, Matter, Piece, Settler, Shade, Tablet,
+    Terrain, Tile, World, noise, record, sleep, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -209,7 +211,14 @@ impl View {
             spark.speed.x += (self.time * 5.0 + spark.life * 40.0).sin() * dt * 1.5;
         }
         self.sparks.retain(|s| s.age < s.life);
-        if world.lamps()[0].fuel > 0.0 && gen_range(0.0, 1.0) < dt * 14.0 {
+        let sparks = match world.blaze() {
+            Blaze::Out => 0.0,
+            Blaze::Embers => 1.5,
+            Blaze::Low => 5.0,
+            Blaze::Steady => 14.0,
+            Blaze::High => 60.0,
+        };
+        if gen_range(0.0, 1.0) < dt * sparks {
             self.sparks.push(Spark {
                 at: vec2(gen_range(-0.25, 0.25), -0.3),
                 speed: vec2(gen_range(-0.4, 0.4), gen_range(-2.4, -1.2)),
@@ -376,20 +385,27 @@ impl View {
         for o in world.settlers() {
             let din = o.din();
             let own = o.id == s.id;
-            if din == 0 || (!own && sleep::carries(din, o.pos.distance(s.pos)) == 0.0) {
+            if din == 0 {
+                continue;
+            }
+            let reach = din as f32 + 0.5;
+            if !own && o.pos.distance(s.pos) > din + 2 {
+                continue;
+            }
+            // С запасом: кромка лежит на гексах, чьи середины уже чуть дальше.
+            let wave = world.wave(o.pos, reach + 1.0);
+            if !own && wave.ears.get(&s.pos).is_none_or(|e| sleep::carries(din, e.0) == 0.0) {
                 continue;
             }
             let hurts = if own { world.disturbs(s) } else { s.asleep() };
             let color = if hurts { HARSH } else { SOUND };
-            let at = camera.to_screen(self.body(o));
-            let reach = (din as f32 + 0.5) * STEP * camera.zoom;
             let strength = if own { 1.0 } else { 0.6 };
             // Кромка, за которой уже не слышно.
-            ripple(at, reach, 2.0, color.with_alpha(0.30 * strength));
+            front(camera, &wave, reach, 2.0, color.with_alpha(0.30 * strength));
             for k in 0..3 {
                 let t = (self.time * 0.45 + k as f32 / 3.0).fract();
                 let alpha = 0.70 * (1.0 - t) * strength;
-                ripple(at, reach * (0.06 + 0.94 * t), 3.5, color.with_alpha(alpha));
+                front(camera, &wave, reach * (0.06 + 0.94 * t), 3.5, color.with_alpha(alpha));
             }
         }
     }
@@ -478,14 +494,15 @@ impl View {
                 Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
-                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.sweltering(), world.hearth());
+                    let level = lamp.fuel / lamp.capacity();
+                    self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
-                Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
+                Thing::Shade(s) => self.draw_shade(world, p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
         }
@@ -672,7 +689,7 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, level: f32, sweltering: bool, hearth: &[Cube]) {
+    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
@@ -687,12 +704,54 @@ impl View {
                 None => pen.dot(at, 0.13, Color::new(0.42, 0.34, 0.30, 1.0)),
             }
         }
+        // Чем больше огонь, тем больше под ним дров; без огня остаётся зола.
+        pen.oval(vec2(0.0, 0.0), vec2(0.44, 0.26), Color::new(0.17, 0.15, 0.15, 1.0));
         let log = Color::new(0.30, 0.17, 0.09, 1.0);
-        draw_line(p.x - z * 0.4, p.y + z * 0.12, p.x + z * 0.4, p.y - z * 0.1, z * 0.16, log);
-        draw_line(p.x - z * 0.4, p.y - z * 0.1, p.x + z * 0.4, p.y + z * 0.12, z * 0.16, log);
-        if level > 0.0 {
-            let size = z * (0.45 + 0.6 * level.min(1.0));
+        let char = Color::new(0.13, 0.10, 0.10, 1.0);
+        let wood = if blaze <= Blaze::Embers { char } else { log };
+        let logs = match blaze {
+            Blaze::Out | Blaze::Embers => 2,
+            Blaze::Low => 2,
+            Blaze::Steady => 4,
+            Blaze::High => 6,
+        };
+        for k in 0..logs {
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let up = 0.07 * (k / 2) as f32;
+            let long = if blaze <= Blaze::Embers { 0.26 } else { 0.40 };
+            pen.limb(vec2(-long, (-0.11 * side) + up), vec2(long, (0.11 * side) + up), 0.14, wood);
+        }
+        if blaze == Blaze::Embers {
+            // Головешки: пламени нет, угли то разгораются, то темнеют.
+            for k in 0..9 {
+                let own = |salt: i64| noise::hash01(733, k, salt, 0);
+                let at = vec2((own(0) - 0.5) * 0.62, (own(1) - 0.5) * 0.30);
+                let breath = 0.5 + 0.5 * (self.time * (1.2 + own(2)) + 6.0 * own(3)).sin();
+                let glow = Color::new(0.55 + 0.45 * breath, 0.12 + 0.30 * breath, 0.05, 1.0);
+                pen.oval(at, vec2(0.13, 0.10), glow.with_alpha(0.22));
+                pen.dot(at, 0.05 + 0.02 * breath, glow);
+            }
+        }
+        if blaze <= Blaze::Embers {
+            // Дымок над золой.
+            for k in 0..4 {
+                let rise = (self.time * 0.22 + k as f32 / 4.0).fract();
+                let at = vec2((self.time + 2.0 * k as f32).sin() * 0.10 * rise, 0.10 + 1.1 * rise);
+                pen.dot(at, 0.05 + 0.09 * rise, Color::new(0.55, 0.53, 0.55, 0.28 * (1.0 - rise)));
+            }
+        } else {
+            let size = z * match blaze {
+                Blaze::Low => 0.40,
+                Blaze::High => 1.35,
+                _ => 0.72 + 0.20 * level.min(1.0),
+            };
             self.flame(p, size, 0.0);
+            if blaze == Blaze::High {
+                // Перестарались: языки рвутся в стороны.
+                for side in [-1.0, 1.0] {
+                    self.flame(p + vec2(side * 0.34 * z, 0.06 * z), size * 0.55, side);
+                }
+            }
             if sweltering {
                 // Горючая руда раскаляет костёр добела.
                 for (k, c) in [(0.62, Color::new(1.0, 0.97, 0.86, 1.0)), (0.34, Color::new(0.62, 0.82, 1.0, 1.0))] {
@@ -1068,7 +1127,7 @@ impl View {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;
                 Some(camera.to_screen(grave.to_plane()).x)
             }
-            Action::Strike(id) => {
+            Action::Strike(id) | Action::Seize(id) | Action::Haul(id) => {
                 let shade = world.shades().iter().find(|x| x.id == id)?;
                 Some(camera.to_screen(shade.pos.to_plane()).x)
             }
@@ -1085,48 +1144,78 @@ impl View {
     }
 
     /// Тень — клок тьмы с глазами. Вдали от света видны одни глаза.
-    fn draw_shade(&self, p: Vec2, z: f32, shade: &Shade) {
+    fn draw_shade(&self, world: &World, p: Vec2, z: f32, shade: &Shade) {
         let t = self.time + shade.id as f32 * 3.1;
-        let rage = shade.nerve / 100.0;
+        let rage = if shade.held.is_some() { 0.8 } else { shade.nerve / 100.0 };
         let near = self.look(shade.pos).brightness.min(1.0);
-        let body = Color::new(0.07 + 0.10 * near, 0.05 + 0.05 * near, 0.12 + 0.13 * near, 1.0);
-        let pen = Pen { at: p, scale: z * (1.0 + 0.25 * rage), flip: 1.0, turn: 0.0 };
+        // Свет стирает тень, как тьма человека: она бледнеет, худеет и расползается клочьями.
+        let gone = (shade.melt / MELT_MAX).clamp(0.0, 1.0);
+        let pale = |dark: f32, lit: f32| (dark + lit * near) * (1.0 - gone) + (0.42 + 0.14 * near) * gone;
+        let body = Color::new(pale(0.07, 0.10), pale(0.05, 0.05), pale(0.12, 0.13) + 0.06 * gone, 1.0);
+        // Рост говорит о силе, а сложение — о том, чего от неё ждать.
+        let size = z * (0.55 + 0.50 * shade.might) * (1.0 + 0.20 * rage) * (1.0 - 0.30 * gone);
+        let snuffer = shade.ilk == Ilk::Snuffer;
+        let (wide, tall) = if snuffer { (1.35, 0.72) } else { (0.78, 1.30) };
+        let jerk = if shade.held.is_some() || shade.stun > 0 { (t * 31.0).sin() * 0.05 } else { 0.0 };
+        let pen = Pen { at: p + vec2(jerk * z, 0.0), scale: size, flip: 1.0, turn: 0.0 };
+        let v = |x: f32, y: f32| vec2(x * wide, y * tall);
         for k in 0..7 {
             // Лохмотья, стелющиеся по земле.
             let x = (k as f32 - 3.0) * 0.13;
             let sway = (t * 2.3 + k as f32).sin() * 0.07;
-            let tip = vec2(x * 1.7 + sway, -0.05 + 0.05 * (t * 3.0 + k as f32 * 2.0).sin());
-            pen.shape(&[vec2(x - 0.12, 0.55), vec2(x + 0.12, 0.55), tip], body);
+            let tip = v(x * 1.7 + sway, -0.05 + 0.05 * (t * 3.0 + k as f32 * 2.0).sin());
+            pen.shape(&[v(x - 0.12, 0.55), v(x + 0.12, 0.55), tip], body);
         }
-        pen.oval(vec2(0.0, 0.78), vec2(0.36, 0.44), body);
-        let reach = 0.35 + 0.35 * rage;
+        pen.oval(v(0.0, 0.78), v(0.36, 0.44), body);
+        // Схваченного держат обеими руками.
+        let prey = shade.grip.and_then(|id| world.person(id)).map(|s| self.camera.to_screen(self.body(s)));
         for side in [-1.0, 1.0] {
             let wave = (t * 2.0 + side).sin() * 0.06;
-            let hand = vec2(side * reach, 0.62 + 0.45 * rage + wave);
-            pen.limb(vec2(side * 0.25, 0.80), hand, 0.09, body);
+            let hand = match prey {
+                Some(at) => (at - pen.at) * vec2(1.0, -1.0) / size + vec2(0.10 * side, 0.62 + 0.14 * side),
+                None if snuffer => v(side * (0.42 + 0.20 * rage), 0.80 + 0.50 * rage + wave),
+                None => v(side * (0.45 + 0.50 * rage), 0.50 + 0.40 * rage + wave),
+            };
+            pen.limb(v(side * 0.25, 0.84), hand, if snuffer { 0.12 } else { 0.07 }, body);
+            if snuffer {
+                // Широкие ладони: ими накрывают пламя.
+                pen.oval(hand, vec2(0.17, 0.14), body);
+                continue;
+            }
             for claw in [-0.5, 0.0, 0.5] {
-                let dir = Vec2::from_angle(claw + if side > 0.0 { 0.4 } else { 2.74 });
-                pen.limb(hand, hand + dir * 0.17, 0.03, body);
+                let dir = Vec2::from_angle(claw + if side > 0.0 { 0.2 } else { 2.94 });
+                pen.limb(hand, hand + dir * 0.24, 0.03, body);
             }
         }
         if (t * 0.7).fract() > 0.04 {
             let glow = Color::new(0.85, 0.80 - 0.55 * rage, 1.0 - 0.75 * rage, 1.0);
             for side in [-1.0, 1.0] {
-                let eye = vec2(side * 0.13, 0.88);
-                pen.oval(eye, vec2(0.10, 0.10), glow.with_alpha(0.18));
-                pen.oval(eye, vec2(0.055, 0.045 + 0.025 * rage), glow);
+                let eye = v(side * 0.13, 0.90);
+                // У гасящей глаза круглые, у хватающей — щели.
+                let lid = if snuffer { vec2(0.075, 0.075) } else { vec2(0.065, 0.028 + 0.02 * rage) };
+                pen.oval(eye, lid * 1.8, glow.with_alpha(0.18));
+                pen.oval(eye, lid, glow);
             }
         }
-        if rage > 0.6 {
-            let grin = vec2(0.0, 0.66);
+        if snuffer {
+            // Рот трубочкой: задувает.
+            let puff = 0.05 + 0.06 * rage + 0.01 * (t * 5.0).sin();
+            pen.oval(v(0.0, 0.62), vec2(puff, puff), Color::new(0.02, 0.01, 0.04, 1.0));
+        } else if rage > 0.6 || shade.grip.is_some() {
+            let grin = v(0.0, 0.68);
             for k in -3i32..=3 {
-                let x = k as f32 * 0.055;
+                let x = k as f32 * 0.05;
                 let y = x * x * 2.0;
-                pen.shape(
-                    &[grin + vec2(x - 0.025, y), grin + vec2(x + 0.025, y), grin + vec2(x, y - 0.08)],
-                    Color::new(0.85, 0.80, 0.90, 1.0),
-                );
+                let fang = [grin + vec2(x - 0.022, y), grin + vec2(x + 0.022, y), grin + vec2(x, y - 0.09)];
+                pen.shape(&fang, Color::new(0.85, 0.80, 0.90, 1.0));
             }
+        }
+        for k in 0..(gone * 30.0) as usize {
+            let own = |salt: i64| noise::hash01(shade.id as u64, k as i64, salt, 5);
+            let rise = (self.time * (0.5 + 0.5 * own(0)) + own(1)).fract();
+            let from = v((own(2) - 0.5) * 0.9, 0.15 + own(3));
+            let at = from + vec2((self.time * 1.7 + k as f32).sin() * 0.08, rise * 0.8);
+            pen.dot(at, 0.07 * (1.0 - rise), Color::new(0.16, 0.11, 0.24, 0.9 * (1.0 - rise)));
         }
     }
 }
@@ -1169,9 +1258,24 @@ fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
     Color::new(c.r * grain, c.g * grain, c.b * grain, 1.0)
 }
 
-/// Гладкий круг: обычный у больших радиусов выходит гранёным.
-fn ripple(at: Vec2, radius: f32, width: f32, c: Color) {
-    draw_poly_lines(at.x, at.y, 72, radius, 0.0, width, c);
+/// Фронт волны, прошедшей столько шагов. От источника он круглый, у камня обрывается,
+/// а обогнув угол, расходится дугой уже от него.
+fn front(camera: &Camera, wave: &Wave, steps: f32, width: f32, c: Color) {
+    const PIECES: u32 = 96;
+    let mut corners: Vec<(Hex, f32)> = wave.ears.values().map(|e| (e.1, wave.ears[&e.1].0)).collect();
+    corners.sort_by_key(|c| (c.0.q, c.0.r));
+    corners.dedup_by_key(|c| c.0);
+    for (corner, behind) in corners.into_iter().filter(|c| c.1 < steps) {
+        let (at, radius) = (Vec2::from(corner.to_plane()), (steps - behind) * STEP);
+        let point = |k: f32| at + Vec2::from_angle(k / PIECES as f32 * std::f32::consts::TAU) * radius;
+        for k in 0..PIECES {
+            let middle = point(k as f32 + 0.5);
+            if wave.ears.get(&Hex::from_plane(middle.x, middle.y)).is_some_and(|e| e.1 == corner) {
+                let (a, b) = (camera.to_screen(point(k as f32)), camera.to_screen(point(k as f32 + 1.0)));
+                draw_line(a.x, a.y, b.x, b.y, width, c);
+            }
+        }
+    }
 }
 
 fn glow_texture() -> Texture2D {

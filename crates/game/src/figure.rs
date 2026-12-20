@@ -144,13 +144,15 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     let hands = hands(s, motion, t);
     let sleeve = darker(shirt, 0.82);
     // Дальняя рука прячется за телом.
-    arm(&pen, vec2(-0.17, 0.93), hands.0, sleeve, skin);
+    // Сильного видно по плечам.
+    let build = 1.0 + 0.75 * (s.might() - 1.0);
+    arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, skin, build);
 
-    let chest = breath + 0.19;
+    let chest = breath + 0.19 * build;
     let torso = [
         vec2(-chest, 0.95),
-        vec2(-0.12, 1.03),
-        vec2(0.12, 1.03),
+        vec2(-0.12 * build, 1.03),
+        vec2(0.12 * build, 1.03),
         vec2(chest, 0.95),
         vec2(0.20, 0.42),
         vec2(-0.20, 0.42),
@@ -178,7 +180,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
 
     produce::belt(&pen, s, look);
     held_behind(&pen, s, look);
-    arm(&pen, vec2(0.17, 0.93), hands.1, darker(shirt, 0.92), skin);
+    arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
     held(&pen, s, look, hands.1, motion.pace < 0.2, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
@@ -302,11 +304,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     }
 }
 
-fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color) {
+fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build: f32) {
     // Локоть чуть отведён вниз и наружу.
     let elbow = (shoulder + hand) / 2.0 + vec2(shoulder.x.signum() * 0.05, -0.05);
-    pen.limb(shoulder, elbow, 0.105, sleeve);
-    pen.limb(elbow, hand, 0.09, sleeve);
+    pen.limb(shoulder, elbow, 0.105 * build, sleeve);
+    pen.limb(elbow, hand, 0.09 * build, sleeve);
     pen.dot(hand, 0.055, skin);
 }
 
@@ -363,6 +365,18 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         }
         // Тянется к тому, кто зовёт.
         Some(Action::Stray(Spell::Voice(_), _)) => (idle.0, vec2(0.48, 0.98 + (t * 2.5).sin() * 0.05)),
+        // Тень тащат обеими руками, упираясь.
+        Some(Action::Haul(_)) => {
+            let jerk = (t * 7.0).sin() * 0.05;
+            (vec2(0.40 + jerk, 0.78), vec2(0.48 + jerk, 0.88))
+        }
+        Some(Action::Seize(_)) if working => (vec2(0.42, 0.92), vec2(0.52, 1.00)),
+        Some(Action::Struggle) => {
+            let (a, b) = ((t * 11.0).sin() * 0.16, (t * 13.0).cos() * 0.16);
+            (vec2(-0.36, 1.05 + a), vec2(0.38, 1.05 + b))
+        }
+        // Факел держат у самых губ и дуют.
+        Some(Action::Fan) => (vec2(0.14, 0.84), vec2(0.24, 0.88 + (t * 5.0).sin() * 0.02)),
         Some(Action::Knock) if working => (vec2(0.24, 0.80), vec2(0.40, 0.86 + (t * 16.0).sin() * 0.10)),
         Some(Action::Rouse(_)) if working => (vec2(0.38, 0.84), vec2(0.46 + (t * 14.0).sin() * 0.04, 0.90)),
         Some(Action::Carve(..) | Action::Inscribe(_)) if working => {
@@ -523,6 +537,12 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     let flint = look.paint(Color::new(0.58, 0.58, 0.64, 1.0));
     if s.torch > 0 {
         pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood);
+    }
+    if matches!(s.plan.front(), Some(Action::Fan)) {
+        // Огонёк на конце то ярче, то тише.
+        let tip = hand + vec2(0.07, 0.24);
+        pen.limb(hand - vec2(0.02, 0.08), tip, 0.05, wood);
+        pen.dot(tip, 0.045 + 0.015 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
     }
     if let Some(p) = s.dabbling().filter(|_| still) {
         return trinket(pen, p, look, hand, t);

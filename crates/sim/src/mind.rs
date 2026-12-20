@@ -13,12 +13,12 @@ use crate::craft::Craft;
 use crate::fruit::{Place as Grows, Size};
 use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
-use crate::settler::{Side, Trait, Wear};
+use crate::settler::{FEAR_MAX, Side, Trait, Wear};
 use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
 use crate::soil::{LAYER, Matter};
 use crate::world::{LAMP_COST, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Slots, Terrain, Tide, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Shade, Slots, Terrain, Tide, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -148,14 +148,40 @@ impl World {
         let safe = self.is_safe(s.pos);
         let mut options = Vec::new();
 
+        if self.gripped(s.id).is_some() {
+            return vec![(Goal::Struggle, 10.0)];
+        }
+        if let Some(shade) = self.captive(s.id) {
+            // Держат, пока самого не начнёт забирать тьма.
+            if s.fear < FEAR_MAX * 3 / 5 || safe {
+                return vec![(Goal::Haul(shade.id), 10.0)];
+            }
+        }
         let threat = self.threat_to(i);
         let can_call = s.called_at.is_none_or(|at| self.tick - at > CALL_TICKS);
         if threat.is_some() && can_call && self.settlers.len() > 1 {
             options.push((Goal::Shout, 0.9));
         }
+        // Охотник знает, на что вышел, но и свой срок во тьме помнит.
+        if let Goal::Catch(id) = s.goal
+            && !safe
+            && s.fear < FEAR_MAX / 3
+            && let Some(shade) = self.shades.iter().find(|x| x.id == id && x.held.is_none() && !x.burnt)
+            && shade.pos.distance(s.pos) <= 6
+            && self.hunts(s, shade).is_some()
+        {
+            return vec![(s.goal, 10.0)];
+        }
         if !safe && s.torch == 0 && !s.heedless() {
             // С чужим светом рядом можно нести и обеими руками.
-            let goal = if self.lit_by_friend(s) { Goal::Return } else { Goal::Flee };
+            // До света не добежать — остаётся раздуть тлеющий факел.
+            let time = FEAR_MAX.saturating_sub(s.fear) * 3 / 4 / STEP_TICKS as u32;
+            let far = || self.haven(s.pos).is_none_or(|h| h.distance(s.pos) > time);
+            let goal = match () {
+                _ if self.lit_by_friend(s) => Goal::Return,
+                _ if s.smoulder.is_some_and(|m| m.1 > self.tick) && (s.goal == Goal::Fan || far()) => Goal::Fan,
+                _ => Goal::Flee,
+            };
             options.push((goal, 10.0));
             return options;
         }
@@ -186,7 +212,10 @@ impl World {
             let health = s.health / 100.0;
             options.push((Goal::Return, 1.5 * (1.5 - s.courage()) + (1.0 - health) * 2.5));
             // Победа не в радость, если факел догорит раньше, чем покажется дом.
-            if health > 0.35 && s.torch > way_home * 8 / 5 {
+            if let Some(eager) = self.hunts(s, shade) {
+                options.push((Goal::Catch(shade.id), eager * s.courage() * health));
+            }
+            if health > 0.35 && (safe || s.torch > way_home * 8 / 5) {
                 options.push((Goal::Fight(shade.id), 1.5 * s.courage() * health + 0.4 * allies));
             }
             return options;
@@ -269,6 +298,7 @@ impl World {
                 }
             }
             self.weigh_lights(i, &mut options);
+            self.weigh_hunt(i, &mut options);
             self.weigh_cooking(i, &mut options);
             self.weigh_dressing(i, &mut options);
             self.weigh_company(i, &mut options);
@@ -292,6 +322,48 @@ impl World {
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
         options
+    }
+
+    /// Стоит ли ловить эту тень голыми руками. Сильный управится сам, если свет недалеко,
+    /// а слабому нужен кто-то с факелом рядом. Кто не видел, как тени тают, о таком не думает.
+    pub(crate) fn hunts(&self, s: &Settler, shade: &Shade) -> Option<f32> {
+        if !s.holds(Truth::LightMelts) || s.carry.is_some() {
+            return None;
+        }
+        let edge = s.might() / shade.might;
+        let lit = self.lit_by_friend(s);
+        // Вдвое медленнее обычного шага, и надо успеть, пока тьма не забрала самого.
+        let steps = self.haven(s.pos).map_or(u32::MAX, |h| h.distance(s.pos));
+        let close = steps < 10;
+        // Далеко в черноту за тенью не гонятся: она там дома.
+        if steps > 14 {
+            return None;
+        }
+        if !(lit || (close && edge > 1.0)) {
+            return None;
+        }
+        let pelts = if self.stock(Item::Pelt) < 4 { 0.5 } else { 0.0 };
+        let busy = if shade.grip.is_some() || shade.stun > 0 { 0.3 } else { 0.0 };
+        Some((1.2 + pelts + busy) * edge.min(1.4))
+    }
+
+    /// Сильный выходит за тенью, что бродит у самой кромки: до света её потом рукой подать.
+    fn weigh_hunt(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        let fit = s.health > 70.0 && s.hunger < 65.0 && s.fatigue < 60.0 && s.torch == 0;
+        let others = self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Catch(_) | Goal::Haul(_)));
+        // Выходят за мехом, а не ради славы.
+        let wanted = self.stock(Item::Pelt) < 4 && self.settlers.iter().any(|o| o.wears(Wear::Cloak).is_none());
+        if !fit || others || !wanted || s.heedless() || self.on_watch(s.id) {
+            return;
+        }
+        let rim = |x: &Shade| self.safe.iter().map(|h| h.distance(x.pos)).min().unwrap_or(u32::MAX);
+        let calm = |x: &&Shade| x.held.is_none() && x.scare == 0 && !x.burnt && x.pos.distance(s.pos) <= 10;
+        for shade in self.shades.iter().filter(calm).filter(|x| rim(x) <= 4) {
+            if let Some(eager) = self.hunts(s, shade) {
+                options.push((Goal::Catch(shade.id), 0.3 * eager * s.courage()));
+            }
+        }
     }
 
     fn weigh_help(&self, i: usize, options: &mut Vec<(Goal, f32)>) {

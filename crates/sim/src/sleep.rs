@@ -35,8 +35,8 @@ const FAME: f32 = 0.000_4;
 const FAME_EVERY: u64 = 10;
 
 /// Насколько громко это в стольких шагах, 0..1.
-pub fn carries(din: u32, steps: u32) -> f32 {
-    if din == 0 { 0.0 } else { (1.0 - steps as f32 / (din + 1) as f32).max(0.0) }
+pub fn carries(din: u32, steps: f32) -> f32 {
+    if din == 0 || steps > din as f32 + 0.5 { 0.0 } else { 1.0 - steps / (din + 1) as f32 }
 }
 
 impl Action {
@@ -49,11 +49,12 @@ impl Action {
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
             Action::Craft(..) | Action::Refit(..) | Action::Build(_) | Action::Strike(_) | Action::Confront(_) => 5,
+            Action::Seize(_) | Action::Struggle => 5,
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
             Action::Talk(..) | Action::Bind | Action::Carve(..) | Action::Inscribe(_) | Action::Shift(_) => 3,
             Action::Extract(..) | Action::Cook | Action::Apologize(_) | Action::Rouse(_) => 2,
             Action::Pastime(p) if PASTIMES[p as usize].line.is_some() => 2,
-            Action::Go { .. } | Action::Approach(_) | Action::Search(..) | Action::Stray(..) => 1,
+            Action::Go { .. } | Action::Approach(_) | Action::Search(..) | Action::Stray(..) | Action::Haul(_) => 1,
             Action::Take(..) | Action::Put(..) | Action::Lay(..) | Action::Stuff(_) => 1,
             _ => 0,
         }
@@ -63,7 +64,15 @@ impl Action {
     fn thoughtless(self) -> bool {
         !matches!(
             self,
-            Action::Shout | Action::Beckon | Action::Strike(_) | Action::Knock | Action::Rouse(_) | Action::Stray(..)
+            Action::Struggle
+                | Action::Seize(_)
+                | Action::Haul(_)
+                | Action::Shout
+                | Action::Beckon
+                | Action::Strike(_)
+                | Action::Knock
+                | Action::Rouse(_)
+                | Action::Stray(..)
         )
     }
 }
@@ -135,14 +144,14 @@ impl World {
     /// Кого лучше всего слышно в этом месте и насколько громко.
     pub fn heard(&self, hex: Hex, me: u32) -> Option<(u32, f32)> {
         let all = self.settlers.iter().filter(|o| o.id != me);
-        let level = all.map(|o| (o.id, carries(o.din(), o.pos.distance(hex)))).filter(|l| l.1 > 0.0);
+        let level = all.map(|o| (o.id, self.loudness(o.din(), o.pos, hex))).filter(|l| l.1 > 0.0);
         level.max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Кому из спящих мешает этот человек.
     pub fn disturbs(&self, s: &Settler) -> bool {
         let din = s.din();
-        self.settlers.iter().any(|o| o.id != s.id && o.asleep() && carries(din, o.pos.distance(s.pos)) > 0.0)
+        self.settlers.iter().any(|o| o.id != s.id && o.asleep() && self.loudness(din, s.pos, o.pos) > 0.0)
     }
 
     /// Насколько здесь хорошо лежать. На земле высыпаются дольше.
@@ -255,7 +264,7 @@ impl World {
             return 0.0;
         }
         let loud = self.settlers.iter().filter(|o| o.id != s.id && o.din() >= RACKET);
-        let level = loud.map(|o| carries(o.din(), o.pos.distance(s.pos))).fold(0.0, f32::max);
+        let level = loud.map(|o| self.loudness(o.din(), o.pos, s.pos)).fold(0.0, f32::max);
         0.02 * level * s.cares(Value::Quiet)
     }
 
@@ -270,7 +279,7 @@ impl World {
             _ => goal.target().unwrap_or(Hex::ORIGIN),
         };
         let care = |o: &Settler| {
-            let level = carries(din, o.pos.distance(place));
+            let level = self.loudness(din, place, o.pos);
             let promised = s.promises.contains(&(o.id, Deed::Noise));
             let heed = 0.5 + 0.35 * s.cares(Value::Quiet) + self.regard(s.id, o.id).liking / 200.0;
             (1.6 * level).min(1.0) * if promised { 1.0 } else { heed.clamp(0.0, 0.95) }
@@ -285,6 +294,7 @@ impl World {
             return;
         }
         let sources: Vec<(Hex, u32)> = self.settlers.iter().map(|s| (s.pos, s.din())).filter(|s| s.1 > 1).collect();
+        let waves: Vec<_> = sources.iter().map(|&(at, din)| (din, self.wave(at, din as f32 + 0.5))).collect();
         let home = crate::house::HOME_RADIUS as i32;
         for q in -home..=home {
             for r in -home..=home {
@@ -292,7 +302,8 @@ impl World {
                 if hex.distance(Hex::ORIGIN) > home as u32 {
                     continue;
                 }
-                let level = sources.iter().map(|s| carries(s.1, s.0.distance(hex))).fold(0.0, f32::max);
+                let reached = waves.iter().filter_map(|(din, w)| w.ears.get(&hex).map(|e| carries(*din, e.0)));
+                let level = reached.fold(0.0, f32::max);
                 let fame = self.hubbub.entry(hex).or_insert(0.0);
                 *fame += (level - *fame) * FAME * FAME_EVERY as f32;
             }
