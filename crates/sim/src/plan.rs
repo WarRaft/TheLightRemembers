@@ -65,6 +65,8 @@ pub enum Action {
     Twist,
     /// Привязать скол к палке.
     Bind,
+    /// Выстрогать клин и подсушить остриё.
+    Whittle,
     /// Ковать руду.
     Forge,
     /// Бросить горючую руду в костёр.
@@ -213,6 +215,9 @@ struct Sketch<'a> {
     flake: bool,
     rope: bool,
     axe: bool,
+    wedge: bool,
+    /// Сделает ли клин сам.
+    carver: bool,
     /// Знает, где взять руду, что из неё куют и куда потом лезвие.
     prospector: bool,
     smith: bool,
@@ -238,6 +243,7 @@ impl Sketch<'_> {
             Fact::Armed(Tool::Flake) => self.flake,
             Fact::Armed(Tool::Axe) => self.axe,
             Fact::Armed(Tool::Adze) => self.adze,
+            Fact::Armed(Tool::Wedge) => self.wedge,
             Fact::Nugget => self.nugget,
             Fact::Coal => self.coal,
             Fact::Bladed => self.blade,
@@ -304,6 +310,7 @@ impl Sketch<'_> {
             Action::Lay(_, n, _) => self.spend(n),
             Action::Sow(..) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
+            Action::Whittle => (self.wedge, self.stick) = (true, false),
             Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
             Action::LightTorch => (self.torch, self.fresh_torch) = (true, true),
@@ -356,11 +363,15 @@ impl Action {
                 let place = if let Into::Lamp(hex) | Into::Kiln(hex) = into { hex } else { Hex::ORIGIN };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
+            Action::Extract(Tool::Wedge, thing, hex) => {
+                vec![Fact::Armed(Tool::Wedge), Fact::Armed(Tool::Stone), Fact::Near(hex, thing.reach())]
+            }
             Action::Extract(tool, thing, hex) => vec![Fact::Armed(tool), Fact::Near(hex, thing.reach())],
             // Сперва тесло, потом поленья: за рудой с охапкой не ходят.
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
             Action::Arm => vec![BY_FIRE],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
+            Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
             Action::Stoke => vec![Fact::Coal, Fact::ByStoke],
             // Топят в последнюю очередь: пока ходят за рудой, печь прогорела бы впустую.
@@ -422,6 +433,7 @@ impl Action {
             | Action::Hew(_)
             | Action::Twist
             | Action::Bind
+            | Action::Whittle
             | Action::Mould
             | Action::Lay(..)
             | Action::Sow(..)
@@ -482,6 +494,7 @@ impl Action {
             Action::Arm => "заткнуть",
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
+            Action::Whittle => "строгать",
             Action::Mould => "лепить",
             Action::Lay(..) => "укладывать",
             Action::Sow(..) => "сажать",
@@ -568,6 +581,7 @@ impl Action {
             Action::Hew(_) => "доски теслом".into(),
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
+            Action::Whittle => "клин".into(),
             Action::Mould | Action::Harden => "горшок".into(),
             Action::Forge | Action::Stoke => "руду".into(),
             Action::Haft => "лезвие на палку".into(),
@@ -669,6 +683,8 @@ impl World {
             flake: s.has_flake,
             rope: s.has_rope,
             axe: s.has_axe,
+            wedge: s.has_wedge,
+            carver: s.holds(Truth::Wedge) && self.makes(s, Craft::Wedging),
             plan: VecDeque::new(),
         };
         for fact in self.wanted(s, goal)? {
@@ -707,7 +723,10 @@ impl World {
             Goal::Gather(item, hex) => vec![Fact::Done(match item {
                 Item::Wood(Cut::Stick) => Action::Extract(self.stick_tool(s), Thing::Tree, hex),
                 Item::Wood(Cut::Log) => Action::Extract(Tool::Hand, Thing::Log, hex),
-                Item::Wood(Cut::Billet) => Action::Extract(Tool::Axe, Thing::Log, hex),
+                Item::Wood(Cut::Billet) => {
+                    let rock = self.nearest_rock(s.pos).is_some();
+                    Action::Extract(self.splitter(s, true, rock)?, Thing::Log, hex)
+                }
                 Item::Wood(Cut::Bark) => Action::Extract(Tool::Flake, Thing::Trunk, hex),
                 Item::Wood(Cut::Plank) => return None,
                 Item::Fruit(fruit) => Action::Pick(fruit, hex),
@@ -730,6 +749,7 @@ impl World {
             Goal::Shift(hex) => vec![Fact::Done(Action::Shift(hex))],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
+            Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;
                 vec![Fact::Done(Action::Lay(matter, n, hex))]
@@ -899,6 +919,7 @@ impl World {
             }
             Fact::Armed(Tool::Axe) if sketch.binder => Action::Bind,
             Fact::Armed(Tool::Adze) if sketch.hafter => Action::Haft,
+            Fact::Armed(Tool::Wedge) if sketch.carver => Action::Whittle,
             Fact::Bladed if sketch.smith => Action::Forge,
             Fact::Bladed => return None,
             Fact::Nugget if sketch.prospector => {
@@ -955,7 +976,13 @@ impl World {
         let open = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && !self.blocked(**h);
         // Считают шаги, а не расстояние: по прямой ближе может быть берег за озером.
         let steps = self.reachable(from, true);
-        let walk = |h: &Hex| steps.get(h).copied().unwrap_or(2 * h.distance(from) + ISLAND_PENALTY);
+        // Виденной дороги к костру нет, но между островком и домом может лежать одна чернота: через неё и пришли.
+        let blind =
+            if home.iter().any(|h| steps.contains_key(h)) { crate::HexMap::default() } else { self.gropable(from, 16) };
+        let walk = |h: &Hex| {
+            let unseen = || blind.get(h).copied().unwrap_or(2 * h.distance(from) + ISLAND_PENALTY);
+            steps.get(h).copied().unwrap_or_else(unseen)
+        };
         let cost = |h: &Hex| walk(h) + if home.contains(h) { 0 } else { ISLAND_PENALTY };
         self.safe.iter().filter(open).min_by_key(|h| (cost(h), h.q, h.r)).copied()
     }

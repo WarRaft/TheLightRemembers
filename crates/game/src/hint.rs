@@ -1,6 +1,7 @@
 //! Подсказки под курсором: что это такое и что об этом знают люди.
 //!
 //! Тайного здесь нет. Если свойство вещи ещё не открыл никто из живых, игрок его не узнает.
+//! Не выдаёт подсказка и того, что здесь вообще есть что открывать.
 
 use macroquad::prelude::*;
 use tlr_sim::fruit::Place;
@@ -74,7 +75,7 @@ pub fn someone(world: &World, s: &Settler) -> Lines {
 
 fn shade(world: &World, s: &Shade) -> Lines {
     let (name, does) = match s.ilk {
-        Ilk::Snuffer => ("Гасящая тень", "Задувает факелы и пьёт свет ламп"),
+        Ilk::Snuffer => ("Гасящая тень", "Задувает огонь"),
         Ilk::Snatcher => ("Хватающая тень", "Тащит во тьму тех, кто остался без света"),
     };
     let might = match s.might {
@@ -161,8 +162,9 @@ fn fire(world: &World) -> Lines {
     let (name, state) = match world.blaze() {
         Blaze::Out => ("Костёр погас", "Тьма вот-вот заберёт всё"),
         Blaze::Embers => ("Головешки", "Костёр вот-вот потухнет"),
-        Blaze::Low => ("Маленький огонь", "Его поддерживают, но для дела он слаб"),
-        Blaze::Steady => ("Костёр", "На таком варят и обжигают"),
+        Blaze::Low => ("Маленький огонь", "Света хватает, а жара мало"),
+        Blaze::Steady if knows(world, Truth::DryHardens) => ("Костёр", "На таком варят и обжигают"),
+        Blaze::Steady => ("Костёр", "Горит ровно"),
         Blaze::High if world.sweltering() => ("Костёр раскалён добела", "В нём горючая руда"),
         Blaze::High => ("Большой огонь", "Дров лишку: они сгорают вдвое быстрее"),
     };
@@ -227,9 +229,9 @@ fn land(world: &World, tile: &Tile) -> Lines {
             }
         };
         lines = vec![name];
-        match food {
-            Some(food) => lines.extend(taste(world, food)),
-            None => lines.push("Что под ним в земле, не видно".into()),
+        // О том, что под цветком есть плод, рассказывать рано: пусть выкопают.
+        if let Some(food) = food {
+            lines.extend(taste(world, food));
         }
         if tile.harvest().is_none() {
             lines.push("Ещё не созрело".into());
@@ -251,7 +253,8 @@ fn land(world: &World, tile: &Tile) -> Lines {
 
 fn wood(world: &World, tile: &Tile) -> Lines {
     let name = if tile.sticks > 0 { "Дерево" } else { "Голый ствол" };
-    let mut lines = vec![name.into(), capital(&tile.breed.label()), heat(world, tile.breed)];
+    let mut lines = vec![name.into(), capital(&tile.breed.label())];
+    lines.extend(heat(world, tile.breed));
     if tile.sticks == 0 {
         lines.extend(facts(world, &[Truth::Yields(Tool::Axe, Thing::Trunk)]));
         if tile.bare {
@@ -261,9 +264,13 @@ fn wood(world: &World, tile: &Tile) -> Lines {
     lines
 }
 
-fn heat(world: &World, breed: Breed) -> String {
+/// Пока никто не видел, как дерево горит, о жаре не говорят вовсе.
+fn heat(world: &World, breed: Breed) -> Option<String> {
+    if !knows(world, Truth::Burns(Fuel::Wood)) {
+        return None;
+    }
     let known = world.settlers().iter().find_map(|s| s.ember(breed));
-    known.map_or("Как горит, ещё никто не знает".into(), |e| capital(e.heat.label()))
+    Some(known.map_or("Как горит, ещё никто не знает".into(), |e| capital(e.heat.label())))
 }
 
 fn ore(world: &World, ore: Ore) -> String {
@@ -302,24 +309,28 @@ pub fn stocked(world: &World, item: Item) -> Lines {
     let mut lines = vec![capital(&item.label())];
     let hand = |thing| Truth::Yields(Tool::Hand, thing);
     let truths: &[Truth] = match item {
-        Item::Wood(Cut::Stick) => &[Truth::Burns(Fuel::Wood), Truth::Axe, Truth::Adze],
+        Item::Wood(Cut::Stick) => &[Truth::Burns(Fuel::Wood), Truth::Wedge, Truth::Axe, Truth::Adze],
         Item::Wood(Cut::Billet) => &[Truth::Burns(Fuel::Wood), Truth::Yields(Tool::Adze, Thing::Billet)],
-        Item::Wood(Cut::Log) => &[Truth::Burns(Fuel::Wood), Truth::Yields(Tool::Axe, Thing::Log)],
+        Item::Wood(Cut::Log) => {
+            &[Truth::Burns(Fuel::Wood), Truth::Yields(Tool::Wedge, Thing::Log), Truth::Yields(Tool::Axe, Thing::Log)]
+        }
         Item::Wood(Cut::Plank) => {
             lines.push("Из досок перебирают стол, лавки и кровати".into());
             &[]
         }
         Item::Wood(Cut::Bark) => {
-            lines.push("На коре вырезают знаки".into());
+            if !world.tablets().is_empty() {
+                lines.push("На коре вырезают знаки".into());
+            }
             &[]
         }
         Item::Fiber => {
-            lines.push("Идёт на одежду и лежанки".into());
+            lines.extend(worn(world, item).then(|| "Идёт на одежду".into()));
             &[hand(Thing::Fiber), Truth::Burns(Fuel::Fiber)]
         }
         Item::Cane => &[hand(Thing::Cane), Truth::Burns(Fuel::Cane)],
         Item::Pelt => {
-            lines.push("Идёт на шапки и плащи".into());
+            lines.extend(worn(world, item).then(|| "Идёт на одежду".into()));
             &[Truth::Burns(Fuel::Pelt)]
         }
         Item::Cube(Matter::Clay) => &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay],
@@ -338,7 +349,8 @@ pub fn stocked(world: &World, item: Item) -> Lines {
     lines.extend(facts(world, truths));
     if let Item::Wood(cut) = item {
         for breed in world.stocked_breeds(cut, 3) {
-            let line = format!("{}: {}", capital(&breed.label()), heat(world, breed).to_lowercase());
+            let Some(heat) = heat(world, breed) else { continue };
+            let line = format!("{}: {}", capital(&breed.label()), heat.to_lowercase());
             if !lines.contains(&line) {
                 lines.push(line);
             }
@@ -364,7 +376,7 @@ pub fn larder(world: &World, food: Food, n: u32) -> Lines {
 /// Что значит полоска в карточке.
 pub fn gauge(name: &str) -> Option<&'static str> {
     Some(match name {
-        "Здоровье" => "Убывает от голода, холода и теней",
+        "Здоровье" => "Убывает от голода, холода и ран",
         "Сытость" => "Убывает сама, пополняется едой",
         "Бодрость" => "Восстанавливается сном, а шум ему мешает",
         "Тепло" => "Убывает во тьме. Помогают огонь и одежда",
@@ -373,9 +385,14 @@ pub fn gauge(name: &str) -> Option<&'static str> {
         "Общение" => "Пополняется разговорами",
         "Интерес" => "Пополняется отдыхом и новыми затеями",
         "Греет" => "Сколько холода не пропускает одежда",
-        "Защищает" => "Насколько одежда спасает от теней",
+        "Защищает" => "Насколько одежда спасает от ударов",
         _ => return None,
     })
+}
+
+/// Ходит ли кто-нибудь в сшитом из этого.
+fn worn(world: &World, item: Item) -> bool {
+    world.settlers().iter().flat_map(|s| &s.garments).any(|g| g.kind.cost().0 == item)
 }
 
 fn knows(world: &World, truth: Truth) -> bool {

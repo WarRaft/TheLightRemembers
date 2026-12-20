@@ -564,7 +564,7 @@ impl Hud {
             (Tab::Now, "Сейчас", "Чем занят, чего хочет и что нужно телу"),
             (Tab::Soul, "Душа", "Характер, настроение и отношения"),
             (Tab::World, "Мир", "Что узнал о мире и от кого"),
-            (Tab::Crafts, "Дело", "Секреты ремёсел и руды"),
+            (Tab::Crafts, "Дело", "Что умеют руки"),
             (Tab::Food, "Еда", "Вкусы, догадки и что пробовал"),
             (Tab::Things, "Вещи", "Одежда, инструменты, постель и дрова"),
         ];
@@ -810,21 +810,21 @@ impl Hud {
                 let known = s.knacks.iter().find(|k| k.aspect == aspect && k.right());
                 let wrong: Vec<_> = s.knacks.iter().filter(|k| k.aspect == aspect && !k.right()).collect();
                 let (line, color, from) = match (known, wrong.first()) {
-                    (Some(k), _) => (format!("{}: {}", aspect.label(), aspect.way(0).0), PALE, Some(k.from)),
+                    (Some(k), _) => (format!("{}: {}", aspect.label(), aspect.way(0).0), PALE, k.from),
                     (None, Some(k)) => {
                         let not: Vec<_> = wrong.iter().map(|k| format!("не {}", aspect.way(k.choice).0)).collect();
-                        (format!("{}: {}", aspect.label(), not.join(", ")), FAIR, Some(k.from))
+                        (format!("{}: {}", aspect.label(), not.join(", ")), FAIR, k.from)
                     }
-                    _ => (format!("{}: ?", aspect.label()), DIM, None),
+                    // О тонкости, на которой ещё не споткнулись, не подозревают.
+                    _ => continue,
                 };
                 let room = width - 60.0;
                 self.text(&self.clip(&line, 13.0, room), x, y, 13.0, color);
                 self.tip(Rect::new(x, y - 13.0, width, SECRET_ROW), || {
                     let from = match from {
-                        Some(Source::Told(id)) => source(world, Some(id)),
-                        Some(Source::Carved(id)) => carved_by(world, id),
-                        Some(_) => "свой опыт".into(),
-                        None => "никто не подсказал, узнают на деле".into(),
+                        Source::Told(id) => source(world, Some(id)),
+                        Source::Carved(id) => carved_by(world, id),
+                        _ => "свой опыт".into(),
                     };
                     let mut lines = vec![line.clone(), format!("Откуда: {from}")];
                     lines.extend(known.map(|_| format!("Что выходит: {}", aspect.way(0).1)));
@@ -950,6 +950,8 @@ impl Hud {
                     rounded(bar, 4.5, WHITE.with_alpha(0.10));
                     rounded(Rect::new(bar.x, bar.y, (bar.w * g.state).max(9.0), bar.h), 4.5, grade(g.state));
                 }
+                // Чего ещё никто не шил, о том игрок не знает.
+                None if !world.settlers().iter().any(|o| o.wears(wear).is_some()) => continue,
                 None => {
                     draw_circle_lines(x + 6.0, y - 5.0, 5.0, 1.0, DIM.with_alpha(0.6));
                     let (item, n) = wear.cost();
@@ -970,6 +972,7 @@ impl Hud {
         };
         let things = [
             (s.has_axe, "топор"),
+            (s.has_wedge, "клин"),
             (s.adze.is_some(), "тесло"),
             (s.blade.is_some(), "лезвие"),
             (s.ore.is_some(), "руда"),

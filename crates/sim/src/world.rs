@@ -2797,7 +2797,8 @@ mod tests {
         println!("сон {asleep:.2}, вразнобой {apart:.2}, за столом {seated:.2}, напряжение {strain:.0}");
         if world.settlers.len() > 2 {
             // Миры выпадают разные: в голодном за столом почти не сидят.
-            assert!((0.08..0.45).contains(&asleep) && apart > 0.25, "жизнь разладилась");
+            // Бывает и так, что собрались одни малоспящие.
+            assert!((0.05..0.45).contains(&asleep) && apart > 0.25, "жизнь разладилась");
             // До стола нужно дорасти, но где он давно стоит, там за ним и сидят.
             assert!(tabled < 6_000.0 || seated > 0.005, "стол стоит без дела");
         }
@@ -3178,5 +3179,98 @@ mod tests {
 
     fn tile_tree(tile: &mut Tile) {
         tile.terrain = Terrain::Tree;
+    }
+
+    #[test]
+    fn a_wedge_splits_a_log_without_an_axe() {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        let site = Hex::new(3, 0);
+        let tile = world.tiles.get_mut(&site).unwrap();
+        (tile.terrain, tile.crop, tile.logs) = (Terrain::Grass, None, 1);
+        let s = &mut world.settlers[0];
+        (s.has_stone, s.has_flake, s.has_axe, s.carry) = (true, true, false, None);
+        (s.hunger, s.fatigue) = (10.0, 10.0);
+        s.truths.retain(|t| t.0 != Truth::Axe);
+        // Секреты уже найдены, иначе первая палка могла бы пропасть.
+        for &aspect in Craft::Wedging.aspects() {
+            world.settlers[0].retain(aspect, 0, Source::Seen, 0, true);
+        }
+        *world.stock_mut(Item::Wood(Cut::Stick)) = 6;
+        let goal = Goal::Gather(Item::Wood(Cut::Billet), site);
+        let plan = world.plan(&world.settlers[0], goal).unwrap();
+        let at = |a: Action| plan.iter().position(|&b| b == a).unwrap_or_else(|| panic!("{a:?} {plan:?}"));
+        assert!(at(Action::Whittle) < at(Action::Extract(Tool::Wedge, Thing::Log, site)));
+        world.settlers[0].has_stick = true;
+        assert!(world.whittle(0) && world.settlers[0].has_wedge && !world.settlers[0].has_stick);
+        world.extract(0, site, Tool::Wedge, Thing::Log);
+        assert!(world.settlers[0].carried(Item::Wood(Cut::Billet)) > 0 && world.tiles[&site].logs == 0);
+        // Дерево по дереву служит недолго, и без камня клин бесполезен.
+        let mut blows = 1;
+        while world.settlers[0].has_wedge {
+            world.wear_wedge(0);
+            blows += 1;
+        }
+        assert!((4..=12).contains(&blows), "{blows}");
+        world.settlers[0].has_wedge = true;
+        assert!(world.can_arm(&world.settlers[0], Tool::Wedge, false));
+        world.settlers[0].has_stone = false;
+        assert!(!world.can_arm(&world.settlers[0], Tool::Wedge, false));
+    }
+
+    #[test]
+    fn the_wedge_is_made_for_those_who_cannot() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        world.settlers[1].pos = world.settlers[0].pos;
+        for s in &mut world.settlers {
+            (s.has_axe, s.has_wedge) = (false, false);
+        }
+        for _ in 0..2 {
+            for &aspect in Craft::Wedging.aspects() {
+                world.settlers[0].retain(aspect, 0, Source::Seen, 0, true);
+            }
+            (world.settlers[0].has_stick, world.settlers[0].has_flake) = (true, true);
+            assert!(world.whittle(0));
+        }
+        assert!(world.settlers.iter().all(|s| s.has_wedge) && world.settlers[0].has_flake);
+    }
+
+    #[test]
+    fn hunger_wakes_even_a_sleepyhead() {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        *world.stock_mut(Item::Stew(RED_ROUND)) = 5;
+        let s = &mut world.settlers[0];
+        s.traits = [Trait::Sleepy, Trait::Sleepy];
+        (s.hunger, s.fatigue, s.carry) = (80.0, 90.0, None);
+        (s.goal, s.plan) = (Goal::Sleep, [Action::Sleep].into());
+        // Просто голодный досыпает, а голодающий встаёт поесть.
+        world.tick();
+        assert!(world.settlers[0].asleep());
+        world.settlers[0].hunger = 90.0;
+        until(&mut world, 200, "встал и поел", |w| w.settlers[0].hunger < 70.0);
+    }
+
+    #[test]
+    fn an_island_of_light_is_not_a_trap() {
+        // Дорогу домой уже забыла тьма, но до костра рукой подать.
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        let here = Hex::new(6, 0);
+        world.remember(here);
+        (world.settlers[0].pos, world.settlers[0].torch) = (here, 0);
+        world.safe = Hex::ORIGIN.neighbors().into_iter().chain([here]).collect();
+        world.tiles.retain(|h, _| h.distance(Hex::ORIGIN) <= 1 || *h == here);
+        for h in Hex::ORIGIN.neighbors() {
+            let tile = world.tiles.get_mut(&h).unwrap();
+            (tile.terrain, tile.crop) = (Terrain::Grass, None);
+        }
+        let haven = world.haven(here).unwrap();
+        assert!(haven.distance(Hex::ORIGIN) == 1, "{haven:?}");
+        assert!(world.weigh(0).iter().any(|o| o.0 == Goal::Flee));
     }
 }

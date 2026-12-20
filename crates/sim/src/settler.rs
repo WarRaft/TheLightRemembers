@@ -290,6 +290,8 @@ pub enum Goal {
     Harden,
     /// Связать палку, скол и верёвку и посмотреть, что выйдет.
     Bind,
+    /// Выстрогать клин и подсушить остриё.
+    Whittle,
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -405,6 +407,7 @@ impl Goal {
                 | Goal::Fell(_)
                 | Goal::Twist
                 | Goal::Bind
+                | Goal::Whittle
                 | Goal::Mould
                 | Goal::Lay(_)
                 | Goal::Sow(_)
@@ -440,6 +443,7 @@ impl Goal {
             Goal::Fell(_) => "повалить ствол",
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
+            Goal::Whittle => "выстрогать клин",
             Goal::Mould => "слепить горшок",
             Goal::Lay(_) => "замостить землю",
             Goal::Sow(_) => "посадить плод",
@@ -465,6 +469,7 @@ impl Goal {
             Goal::Probe(Tool::Flake, ..) => "пустить в дело скол",
             Goal::Probe(Tool::Axe, ..) => "испытать топор",
             Goal::Probe(Tool::Adze, ..) => "испытать тесло",
+            Goal::Probe(Tool::Wedge, ..) => "испытать клин",
             Goal::Probe(_, Thing::Fiber, _) => "скрутить волокно",
             Goal::Probe(_, Thing::Cane, _) => "связать бамбук",
             Goal::Probe(_, Thing::Bamboo, _) => "потрогать бамбук",
@@ -575,12 +580,14 @@ pub struct Settler {
     pub has_flake: bool,
     pub has_rope: bool,
     pub has_axe: bool,
+    pub has_wedge: bool,
     /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
     pub ore: Option<Ore>,
     pub blade: Option<Ore>,
     pub adze: Option<Ore>,
     /// Износ, 0..1. Новый ещё надо суметь сделать.
     pub axe_wear: f32,
+    pub wedge_wear: f32,
     pub adze_wear: f32,
     /// Секреты ремёсел, которые человек помнит.
     pub knacks: Vec<Knack>,
@@ -677,10 +684,12 @@ impl Settler {
             has_flake: false,
             has_rope: false,
             has_axe: false,
+            has_wedge: false,
             ore: None,
             blade: None,
             adze: None,
             axe_wear: 0.0,
+            wedge_wear: 0.0,
             adze_wear: 0.0,
             knacks: Vec::new(),
             goal: Goal::Idle,
@@ -762,6 +771,7 @@ impl Settler {
             Tool::Flake => self.has_flake,
             Tool::Axe => self.has_axe,
             Tool::Adze => self.adze.is_some(),
+            Tool::Wedge => self.has_wedge,
         }
     }
 

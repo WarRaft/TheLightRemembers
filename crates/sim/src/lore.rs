@@ -41,10 +41,12 @@ pub enum Tool {
     Axe,
     /// Тесло: металлическое лезвие на палке.
     Adze,
+    /// Деревянный клин: его вгоняют в трещину камнем.
+    Wedge,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [Tool::Hand, Tool::Stick, Tool::Stone, Tool::Flake, Tool::Axe, Tool::Adze];
+    pub const ALL: [Tool; 7] = [Tool::Hand, Tool::Stick, Tool::Stone, Tool::Flake, Tool::Axe, Tool::Adze, Tool::Wedge];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -54,6 +56,7 @@ impl Tool {
             Tool::Flake => "сколом",
             Tool::Axe => "топором",
             Tool::Adze => "теслом",
+            Tool::Wedge => "клином",
         }
     }
 
@@ -63,6 +66,7 @@ impl Tool {
             // Жилу из скалы руками не выковырять, это видно сразу.
             _ if thing == Thing::Vein => self == Tool::Stone,
             Tool::Adze => false,
+            Tool::Wedge => thing == Thing::Log,
             Tool::Flake => matches!(thing, Thing::Trunk | Thing::Log | Thing::Grass | Thing::Bamboo),
             Tool::Axe => matches!(thing, Thing::Trunk | Thing::Log | Thing::Bamboo),
             Tool::Stick | Tool::Stone => !matches!(thing, Thing::Clay | Thing::Turf),
@@ -152,6 +156,7 @@ impl Thing {
                 | (Tool::Flake, Thing::Trunk | Thing::Grass | Thing::Bamboo)
                 | (Tool::Axe, Thing::Trunk | Thing::Log | Thing::Bamboo)
                 | (Tool::Adze, Thing::Billet)
+                | (Tool::Wedge, Thing::Log)
         )
     }
 
@@ -161,7 +166,7 @@ impl Thing {
             (Tool::Hand, Thing::Tree) => (Item::Wood(Cut::Stick), 3),
             (Tool::Stick, Thing::Tree) => (Item::Wood(Cut::Stick), 6),
             (Tool::Hand, Thing::Log) => (Item::Wood(Cut::Log), 1),
-            (Tool::Axe, Thing::Log) => (Item::Wood(Cut::Billet), BILLETS_PER_LOG),
+            (Tool::Axe | Tool::Wedge, Thing::Log) => (Item::Wood(Cut::Billet), BILLETS_PER_LOG),
             (Tool::Flake, Thing::Trunk) => (Item::Wood(Cut::Bark), 3),
             (Tool::Hand, Thing::Grass) => (Item::Fiber, 2),
             (Tool::Flake, Thing::Grass) => (Item::Fiber, 4),
@@ -181,7 +186,8 @@ impl Thing {
     pub(crate) fn effort(self, tool: Tool) -> u32 {
         match (tool, self) {
             (Tool::Stone, Thing::Vein) => 120,
-            (Tool::Axe, Thing::Trunk) => 90,
+            // Клин вгоняют понемногу, вдвое дольше топора.
+            (Tool::Axe, Thing::Trunk) | (Tool::Wedge, Thing::Log) => 90,
             (Tool::Stone, Thing::Rock) => 60,
             (Tool::Axe, Thing::Log) | (Tool::Flake, Thing::Bamboo) => 45,
             (Tool::Hand, Thing::Rock) => 45,
@@ -275,6 +281,8 @@ pub enum Truth {
     Yields(Tool, Thing),
     /// Палка, скол и верёвка, связанные вместе.
     Axe,
+    /// Палка, заострённая сколом и обожжённая.
+    Wedge,
     /// Руда, огонь и камень.
     Blade,
     /// Лезвие, палка и верёвка.
@@ -313,7 +321,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 37] = [
+    pub const VITAL: [Truth; 39] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -325,6 +333,8 @@ impl Truth {
         Truth::Yields(Tool::Stone, Thing::Rock),
         Truth::Yields(Tool::Hand, Thing::Fiber),
         Truth::Yields(Tool::Flake, Thing::Trunk),
+        Truth::Wedge,
+        Truth::Yields(Tool::Wedge, Thing::Log),
         Truth::Axe,
         Truth::Yields(Tool::Axe, Thing::Trunk),
         Truth::Yields(Tool::Axe, Thing::Log),
@@ -367,6 +377,7 @@ impl Truth {
         matches!(
             self,
             Truth::Axe
+                | Truth::Wedge
                 | Truth::Blade
                 | Truth::Adze
                 | Truth::WetCracks
@@ -388,6 +399,7 @@ impl Truth {
             Truth::DarkTakes => ("тьма", "исчезновение"),
             Truth::Yields(Tool::Hand, Thing::Tree) => ("дерево", "даёт палки"),
             Truth::Axe => ("палка, скол, верёвка", "топор"),
+            Truth::Wedge => ("палка, скол, огонь", "клин"),
             Truth::Blade => ("руда, огонь, камень", "лезвие"),
             Truth::Adze => ("лезвие, палка, верёвка", "тесло"),
             Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
@@ -418,7 +430,7 @@ impl Truth {
                     (Tool::Flake, Thing::Grass) => "больше волокна",
                     (Tool::Flake | Tool::Axe, Thing::Bamboo) => "лёгкие жерди",
                     (Tool::Axe, Thing::Trunk) => "брёвна",
-                    (Tool::Axe, Thing::Log) => "поленья",
+                    (Tool::Axe | Tool::Wedge, Thing::Log) => "поленья",
                     (Tool::Adze, Thing::Billet) => "доска",
                     (Tool::Stone, Thing::Vein) => "кусок руды",
                     _ => "ничего не выходит",

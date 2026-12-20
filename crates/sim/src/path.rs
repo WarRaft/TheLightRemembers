@@ -154,6 +154,22 @@ impl World {
         seen
     }
 
+    /// То же через черноту: что в ней, неизвестно, но преграды там никто не видел.
+    pub(crate) fn gropable(&self, from: Hex, limit: u32) -> HexMap<u32> {
+        let mut dist = HexMap::from_iter([(from, 0)]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(hex) = queue.pop_front() {
+            let d = dist[&hex] + 1;
+            for next in hex.neighbors() {
+                if d <= limit && self.walkable(next, true) && !dist.contains_key(&next) {
+                    dist.insert(next, d);
+                    queue.push_back(next);
+                }
+            }
+        }
+        dist
+    }
+
     /// Расстояния до всех известных гексов, куда можно дойти.
     pub(crate) fn reachable(&self, from: Hex, bold: bool) -> HexMap<u32> {
         let mut dist = HexMap::from_iter([(from, 0)]);

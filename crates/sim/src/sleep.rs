@@ -45,14 +45,19 @@ impl Action {
         match self {
             Action::Shout | Action::Beckon | Action::Forge => 8,
             Action::Extract(Tool::Axe, ..) | Action::Break(Outburst::Rage) => 7,
-            Action::Extract(Tool::Stone | Tool::Adze, ..) | Action::Hew(_) => 6,
+            Action::Extract(Tool::Stone | Tool::Adze | Tool::Wedge, ..) | Action::Hew(_) => 6,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
             Action::Craft(..) | Action::Refit(..) | Action::Build(..) | Action::Strike(_) | Action::Confront(_) => 5,
             Action::Seize(_) | Action::Struggle => 5,
             Action::Press(..) => 4,
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
-            Action::Talk(..) | Action::Bind | Action::Carve(..) | Action::Inscribe(_) | Action::Shift(_) => 3,
+            Action::Talk(..)
+            | Action::Bind
+            | Action::Whittle
+            | Action::Carve(..)
+            | Action::Inscribe(_)
+            | Action::Shift(_) => 3,
             Action::Extract(..) | Action::Cook | Action::Apologize(_) | Action::Rouse(_) => 2,
             Action::Pastime(p) if PASTIMES[p as usize].line.is_some() => 2,
             Action::Go { .. } | Action::Approach(_) | Action::Search(..) | Action::Stray(..) | Action::Haul(_) => 1,
@@ -84,13 +89,13 @@ impl Goal {
         match self {
             Goal::Forge => 8,
             Goal::Fell(_) | Goal::Probe(Tool::Axe, ..) => 7,
-            Goal::Probe(Tool::Stone | Tool::Adze, ..) => 6,
+            Goal::Probe(Tool::Stone | Tool::Adze | Tool::Wedge, ..) => 6,
             Goal::Pastime(p) => Action::Pastime(p).din(),
             Goal::Talk(t, _) => Action::Talk(t, 0).din(),
             Goal::Refit(..) | Goal::Build(_) | Goal::Quarrel(_) => 5,
             Goal::Furnish(piece, _) if piece != Piece::Bed => 5,
             Goal::Probe(Tool::Stick, ..) | Goal::Press => 4,
-            Goal::Bind | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,
+            Goal::Bind | Goal::Whittle | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,
             _ => 0,
         }
     }

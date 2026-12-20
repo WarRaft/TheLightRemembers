@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use crate::act::{PICK_TICKS, ROPE_FIBER};
 use crate::clay::CLAY;
 use crate::craft::Craft;
-use crate::fruit::{Place as Grows, Size};
+use crate::fruit::{Place as Grows, STARVING, Size};
 use crate::house::BED_FIBER;
 use crate::lore::{Fuel, Thing, Tool, Truth};
 use crate::settler::{FEAR_MAX, Side, Trait, Wear};
@@ -296,7 +296,9 @@ impl World {
                 // Начав спать, досыпает, а не вскакивает на полпути.
                 let depth = if sleeping || own < 0.6 { fatigue.max(0.7) } else { fatigue };
                 let pull = depth.powf(1.3);
-                options.push((Goal::Sleep, pull * sleepy));
+                // Сильный голод будит даже соню, если дома есть что съесть.
+                let hungry = s.hunger > STARVING && self.meals_for(s) > 0.0;
+                options.push((Goal::Sleep, if hungry { 0.4 * pull } else { pull * sleepy }));
             }
             if self.tick < self.table_until {
                 options.push((Goal::Gathering, 0.42));
@@ -508,7 +510,9 @@ impl World {
         let fuel = if burns { self.fuel_need() * share } else { 0.0 };
         let sticks = (self.stick_need() * share).max(0.85 * fuel);
         let boards = self.board_need() * share;
-        let axe = self.can_arm(s, Tool::Axe, safe && around[Thing::Rock as usize].is_some());
+        let rock = safe && around[Thing::Rock as usize].is_some();
+        let axe = self.can_arm(s, Tool::Axe, rock);
+        let splitter = self.splitter(s, safe, rock).is_some();
 
         let mut nearby = false;
         let mut push = |able: bool, need: f32, thing: Thing, goal: fn(Hex) -> Goal| {
@@ -537,9 +541,7 @@ impl World {
             Goal::Gather(Item::Wood(Cut::Log), h)
         });
         let split = if s.torch > 0 { fuel.max(boards) * 1.1 } else { boards };
-        push(knows(Tool::Axe, Thing::Log) && axe && room(Cut::Billet), split, Thing::Log, |h| {
-            Goal::Gather(Item::Wood(Cut::Billet), h)
-        });
+        push(splitter && room(Cut::Billet), split, Thing::Log, |h| Goal::Gather(Item::Wood(Cut::Billet), h));
         let fell = knows(Tool::Axe, Thing::Trunk) && axe && s.carry.is_none();
         push(fell, fuel.max(boards) * 1.05, Thing::Trunk, Goal::Fell);
 
@@ -569,6 +571,10 @@ impl World {
     /// Достанет ли человек такой инструмент: он уже за поясом или его есть из чего сделать.
     pub(crate) fn can_arm(&self, s: &Settler, tool: Tool, rock: bool) -> bool {
         let knows = |tool, thing| s.holds(Truth::Yields(tool, thing));
+        // Клин без камня не вогнать.
+        if tool == Tool::Wedge && !self.can_arm(s, Tool::Stone, rock) {
+            return false;
+        }
         s.wields(tool)
             || match tool {
                 Tool::Hand => true,
@@ -577,7 +583,20 @@ impl World {
                 Tool::Flake => rock && knows(Tool::Stone, Thing::Rock) && self.can_arm(s, Tool::Stone, rock),
                 Tool::Axe => s.holds(Truth::Axe) && self.makes(s, Craft::Binding) && self.has_parts(s, rock),
                 Tool::Adze => s.holds(Truth::Adze) && self.can_blade(s, rock) && self.can_haft(s, rock),
+                Tool::Wedge => s.holds(Truth::Wedge) && self.makes(s, Craft::Wedging) && self.can_whittle(s, rock),
             }
+    }
+
+    /// Есть ли из чего и чем выстрогать клин.
+    pub(crate) fn can_whittle(&self, s: &Settler, rock: bool) -> bool {
+        self.can_arm(s, Tool::Flake, rock) && self.can_arm(s, Tool::Stick, rock)
+    }
+
+    /// Чем этот человек расколет бревно: сперва тем, что за поясом, а новое делают только дома.
+    pub(crate) fn splitter(&self, s: &Settler, safe: bool, rock: bool) -> Option<Tool> {
+        let able = |t: &Tool| s.holds(Truth::Yields(*t, Thing::Log)) && self.can_arm(s, *t, rock);
+        let ours = [Tool::Axe, Tool::Wedge].into_iter().filter(able);
+        ours.clone().find(|&t| s.wields(t)).or_else(|| ours.clone().find(|&t| safe || t == Tool::Axe))
     }
 
     /// Есть ли из чего связать топор.
@@ -627,6 +646,10 @@ impl World {
         let rock = self.nearest_rock(s.pos).is_some();
         if s.has_axe && s.master_of(Craft::Binding) && self.axeless(s.id).is_some() && self.has_parts(s, rock) {
             options.push((Goal::Bind, if s.goal == Goal::Bind { 0.5 } else { 0.34 }));
+        }
+        let gift = s.has_wedge && s.master_of(Craft::Wedging) && self.wedgeless(s.id).is_some();
+        if gift && self.can_whittle(s, rock) {
+            options.push((Goal::Whittle, if s.goal == Goal::Whittle { 0.48 } else { 0.32 }));
         }
         let bark = Item::Wood(Cut::Bark);
         let wanted = self.stock(bark) == 0 && !self.is_high() && self.note_from(s).is_some();

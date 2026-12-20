@@ -25,6 +25,7 @@ impl Goal {
             Goal::Probe(..)
                 | Goal::Burn(_)
                 | Goal::Bind
+                | Goal::Whittle
                 | Goal::Mould
                 | Goal::Harden
                 | Goal::Forge
@@ -66,7 +67,7 @@ impl World {
                 true => 0.6 * woody,
                 false => 0.85 * woody,
             };
-            if safe && matches!(tool, Tool::Axe | Tool::Adze) && s.wields(tool) {
+            if safe && matches!(tool, Tool::Axe | Tool::Adze | Tool::Wedge) && s.wields(tool) {
                 // Новый инструмент в руках — сам по себе повод.
                 need = need.max(0.4);
             }
@@ -116,6 +117,14 @@ impl World {
         let rival = self.others_after(i, |g| g == Goal::Bind) > 0.0;
         let rock = around[Thing::Rock as usize].is_some();
         let bind = ripe && !rival && self.makes(s, Craft::Binding) && self.has_parts(s, rock);
+        // Скол берёт дерево понемногу, а бревно уже треснуло само. Что, если расширить трещину?
+        let hint = [(Tool::Flake, Thing::Trunk), (Tool::Hand, Thing::Log)];
+        let cracked = hint.into_iter().all(|(a, b)| s.holds(Truth::Yields(a, b))) && !s.holds(Truth::Wedge);
+        let wedge = cracked
+            && !s.has_axe
+            && self.others_after(i, |g| g == Goal::Whittle) == 0.0
+            && self.makes(s, Craft::Wedging)
+            && self.can_whittle(s, rock);
         // Тяжёлый блестящий камень не бьётся, а мнётся. Что будет, если его нагреть? А если привязать?
         let smith = s.ore.is_some_and(|o| s.assay(o).is_none_or(|a| !a.worked) && self.hot_enough(s, o))
             && s.has_stone
@@ -137,6 +146,7 @@ impl World {
         }
         let works = [
             (bind, Goal::Bind, Craft::Binding),
+            (wedge, Goal::Whittle, Craft::Wedging),
             (smith, Goal::Forge, Craft::Smithing),
             (haft, Goal::Haft, Craft::Binding),
         ];

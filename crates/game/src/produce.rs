@@ -5,7 +5,7 @@ use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Place, Shape, Size};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
-use tlr_sim::{Aspect, Breed, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Settler, Thing, Tool, Truth};
+use tlr_sim::{Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Settler, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
@@ -330,6 +330,27 @@ pub fn tool(pen: &Pen, hand: Vec2, dir: Vec2, tool: Tool, wear: f32, look: Look)
         Tool::Axe => axe(pen, hand - dir * 0.10, dir, 1.0, wear, look),
         // Тесло рисуют отдельно: у него есть своя руда.
         Tool::Adze => {}
+        Tool::Wedge => wedge(pen, hand, dir, 0.13, wear, look),
+    }
+}
+
+/// Клин: светлый скос, опалённое остриё. От ударов он короче, а верх размочален.
+pub fn wedge(pen: &Pen, at: Vec2, dir: Vec2, r: f32, wear: f32, look: Look) {
+    let side = vec2(-dir.y, dir.x);
+    let top = at - dir * r * (1.0 - 0.6 * wear);
+    let tip = at + dir * r;
+    let wide = r * 0.48;
+    let edge = [top + side * wide, top - side * wide, tip - side * r * 0.08, tip + side * r * 0.08];
+    pen.shape(&edge, look.paint(Color::new(0.58, 0.40, 0.22, 1.0)));
+    let face = [top + side * wide * 0.8, top, tip];
+    pen.shape(&face, look.paint(Color::new(0.82, 0.64, 0.40, 1.0)));
+    pen.limb(at + dir * r * 0.72, tip, r * 0.22, look.paint(Color::new(0.16, 0.11, 0.09, 1.0)));
+    if wear > 0.0 {
+        for x in [-1.0, -0.4, 0.3, 1.0f32] {
+            let root = top + side * wide * x;
+            let end = root + (side * x * 0.35 - dir * 0.30) * r * wear.max(0.3);
+            pen.limb(root, end, r * 0.14, look.paint(Color::new(0.82, 0.64, 0.40, 1.0)));
+        }
     }
 }
 
@@ -473,6 +494,9 @@ pub fn belt(pen: &Pen, s: &Settler, look: Look) {
     if s.has_axe {
         axe(pen, vec2(-0.14, 0.26), vec2(-0.12, 0.99), 0.85, s.axe_wear, look);
     }
+    if s.has_wedge {
+        wedge(pen, vec2(-0.12, 0.50), vec2(0.0, -1.0), 0.085, s.wedge_wear, look);
+    }
     if let Some(ore) = s.adze {
         adze(pen, vec2(0.10, 0.24), vec2(0.12, 0.99), 0.70, ore, s.adze_wear, look);
     }
@@ -574,6 +598,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Tool::Flake => flake(pen, at, vec2(0.3, 0.95), 0.045, look),
                 Tool::Axe => axe(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, 0.0, look),
                 Tool::Adze => adze(pen, at - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.30, ANY, 0.0, look),
+                Tool::Wedge => wedge(pen, at, vec2(0.0, -1.0), 0.06, 0.0, look),
                 Tool::Stick => pen.limb(at - vec2(0.02, 0.05), at + vec2(0.02, 0.05), 0.022, brown),
                 Tool::Hand => pen.dot(at, 0.026, paint(0.86, 0.62, 0.46)),
             }
@@ -593,7 +618,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                     rope(pen, c, 0.028, look);
                 }
                 (Tool::Axe, Thing::Trunk) | (Tool::Hand, Thing::Log) => piece(right, Cut::Log),
-                (Tool::Axe, Thing::Log) => piece(right, Cut::Billet),
+                (Tool::Axe | Tool::Wedge, Thing::Log) => piece(right, Cut::Billet),
                 (Tool::Adze, Thing::Billet) => piece(right, Cut::Plank),
                 (Tool::Stone, Thing::Vein) => chunk(pen, at + vec2(right, 0.0), 0.06, ANY, look),
                 (Tool::Flake, Thing::Trunk) => piece(right, Cut::Bark),
@@ -615,6 +640,12 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
             rope(pen, at + vec2(0.02, 0.0), 0.04, look);
             axe(pen, at + vec2(right - 0.02, -0.08), vec2(0.0, 1.0), 0.34, 0.0, look);
+        }
+        Note::Truth(Truth::Wedge) => {
+            piece(left - 0.02, Cut::Stick);
+            flake(pen, at + vec2(left + 0.09, 0.0), vec2(0.3, 0.95), 0.045, look);
+            blaze(pen, at + vec2(0.03, 0.0), look);
+            wedge(pen, at + vec2(right, 0.0), vec2(0.0, -1.0), 0.08, 0.0, look);
         }
         Note::Truth(Truth::Blade) => {
             chunk(pen, at + vec2(left - 0.02, 0.0), 0.055, ANY, look);
@@ -640,10 +671,13 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
                 Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
+                Aspect::Taper | Aspect::Char => wedge(pen, c, vec2(0.0, -1.0), 0.08, 0.0, look),
                 Aspect::Wick | Aspect::Bowl => lamp(pen, c - vec2(0.02, 0.0), 0.055, look),
             }
             // Которая это тонкость, видно по числу зарубок.
-            for n in 0..=*aspect as u32 {
+            let place = |c: Craft| c.aspects().iter().position(|a| a == aspect);
+            let nth = Craft::ALL.into_iter().find_map(place).unwrap_or(0);
+            for n in 0..=nth {
                 let x = -0.06 + 0.022 * n as f32;
                 pen.limb(at + vec2(x, -0.03), at + vec2(x, 0.03), 0.010, brown);
             }

@@ -14,7 +14,7 @@ const FEELING_TICKS: u64 = 1_500;
 /// Доля жирных видов.
 const OILY: f32 = 0.2;
 /// С такого голода еда важнее всего остального, и едят даже то, от чего было плохо.
-const STARVING: f32 = 85.0;
+pub(crate) const STARVING: f32 = 85.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hue {

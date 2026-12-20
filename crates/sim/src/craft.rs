@@ -10,6 +10,8 @@
 use crate::lore::Source;
 use crate::{Fate, Note, Pursuit, Settler, Truth, World, noise};
 
+const FEELING_TICKS: u64 = 1_500;
+
 const SIGHT: u32 = 4;
 /// Частая ошибка: о ней рассказывают и пишут.
 const PITFALL: u8 = 1;
@@ -28,10 +30,12 @@ pub enum Aspect {
     Draft,
     Wick,
     Bowl,
+    Taper,
+    Char,
 }
 
 impl Aspect {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 13;
     pub const ALL: [Aspect; Self::COUNT] = [
         Aspect::Soak,
         Aspect::Knot,
@@ -44,6 +48,8 @@ impl Aspect {
         Aspect::Draft,
         Aspect::Wick,
         Aspect::Bowl,
+        Aspect::Taper,
+        Aspect::Char,
     ];
 
     pub fn label(self) -> &'static str {
@@ -59,6 +65,8 @@ impl Aspect {
             Aspect::Draft => "печь",
             Aspect::Wick => "фитиль",
             Aspect::Bowl => "плошка",
+            Aspect::Taper => "скос",
+            Aspect::Char => "остриё",
         }
     }
 
@@ -114,6 +122,16 @@ impl Aspect {
                 ("плоская", "масло растеклось"),
                 ("глубокая", "огонь задохнулся"),
             ],
+            Aspect::Taper => [
+                ("пологий", "входит в трещину и не выскакивает"),
+                ("крутой", "выскочил из трещины"),
+                ("тонкий, как игла", "обломился"),
+            ],
+            Aspect::Char => [
+                ("подсушить над жаром", "стало твёрдым"),
+                ("сырое", "смялось под камнем"),
+                ("сунуть в пламя", "сгорело"),
+            ],
         }
     }
 
@@ -136,10 +154,13 @@ pub enum Craft {
     Smithing,
     Masonry,
     Lampwork,
+    /// Острить клинья.
+    Wedging,
 }
 
 impl Craft {
-    pub const ALL: [Craft; 5] = [Craft::Binding, Craft::Pottery, Craft::Smithing, Craft::Masonry, Craft::Lampwork];
+    pub const ALL: [Craft; 6] =
+        [Craft::Binding, Craft::Pottery, Craft::Smithing, Craft::Masonry, Craft::Lampwork, Craft::Wedging];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -148,6 +169,7 @@ impl Craft {
             Craft::Smithing => "Ковать руду",
             Craft::Masonry => "Класть печь",
             Craft::Lampwork => "Делать лампы",
+            Craft::Wedging => "Острить клинья",
         }
     }
 
@@ -158,6 +180,7 @@ impl Craft {
             Craft::Smithing => &[Aspect::Heat, Aspect::Blow, Aspect::Edge],
             Craft::Masonry => &[Aspect::Vault, Aspect::Draft],
             Craft::Lampwork => &[Aspect::Wick, Aspect::Bowl],
+            Craft::Wedging => &[Aspect::Taper, Aspect::Char],
         }
     }
 }
@@ -361,6 +384,56 @@ impl World {
             let name = s.name;
             self.log(format!("{name}: топор развалился"));
         }
+    }
+
+    /// Насколько мнёт клин одно бревно. Дерево по дереву долго не служит.
+    pub(crate) fn wedge_wear(&self) -> f32 {
+        1.0 / (4.0 + 8.0 * noise::hash01(self.seed ^ 307, 0, 0, 0))
+    }
+
+    pub(crate) fn wear_wedge(&mut self, i: usize) {
+        let wear = self.wedge_wear();
+        let s = &mut self.settlers[i];
+        s.wedge_wear += wear;
+        if s.wedge_wear >= 0.999 {
+            (s.has_wedge, s.wedge_wear) = (false, 0.0);
+            let name = s.name;
+            self.log(format!("{name}: клин размочалился"));
+        }
+    }
+
+    /// Кому из своих нечем колоть брёвна.
+    pub(crate) fn wedgeless(&self, me: u32) -> Option<usize> {
+        self.settlers.iter().position(|o| o.id != me && !o.has_wedge && !o.has_axe && self.is_safe(o.pos))
+    }
+
+    /// Палка под сколом становится клином.
+    pub(crate) fn whittle(&mut self, i: usize) -> bool {
+        let s = &mut self.settlers[i];
+        if !(s.has_stick && s.has_flake) {
+            return false;
+        }
+        s.has_stick = false;
+        if !self.attempt(i, Craft::Wedging) {
+            return false;
+        }
+        let (me, name, until) = (self.settlers[i].id, self.settlers[i].name, self.tick + FEELING_TICKS);
+        // Свой уже есть: этот — тому, кому колоть нечем.
+        match self.wedgeless(me).filter(|_| self.settlers[i].has_wedge) {
+            Some(j) => {
+                let o = &mut self.settlers[j];
+                (o.has_wedge, o.wedge_wear) = (true, 0.0);
+                o.realize(Truth::Wedge, Source::Told(me));
+                o.feel(("клин в подарок", 4.0), until);
+                let (id, other) = (o.id, o.name);
+                self.settlers[i].feel(("сделано для другого", 5.0), until);
+                self.change_regard(id, me, (2.0, 1.0, 3.0));
+                self.log(format!("{name} делает клин — новый хозяин: {other}"));
+            }
+            None => (self.settlers[i].has_wedge, self.settlers[i].wedge_wear) = (true, 0.0),
+        }
+        self.witness(i, Truth::Wedge);
+        true
     }
 
     /// Металл стачивается тем медленнее, чем он износостойче. Пока цело лезвие, обмотку подтягивают.

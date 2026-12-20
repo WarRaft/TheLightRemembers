@@ -355,7 +355,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
         }
-        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Haft) if working => {
+        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Haft) if working => {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
@@ -569,6 +569,11 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     match s.doing(Slots::HANDS) {
         Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Press(..) | Action::Strike(_))) => {
             let tool = match a {
+                // Клин уже в бревне, а в руке камень.
+                Action::Extract(Tool::Wedge, ..) => {
+                    produce::wedge(pen, vec2(0.42, 0.40), vec2(0.15, -1.0), 0.15, s.wedge_wear, look);
+                    Tool::Stone
+                }
                 Action::Extract(tool, ..) => tool,
                 Action::Hew(_) => Tool::Adze,
                 Action::Forge | Action::Press(..) => Tool::Stone,
@@ -592,6 +597,10 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
             pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
         }
         Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
+        Some(Action::Whittle) => {
+            produce::wedge(pen, vec2(0.14, 0.72), vec2(0.9, 0.4), 0.15, 0.0, look);
+            produce::flake(pen, hand, vec2(-0.6, -0.8), 0.07, look);
+        }
         Some(Action::Haft) => {
             if let Some(ore) = s.blade {
                 produce::adze(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, ore, 0.0, look);

@@ -26,6 +26,7 @@ const WATCH_FIRE_TICKS: u32 = 30;
 const HEW_TICKS: u32 = 20;
 const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
+const WHITTLE_TICKS: u32 = 80;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
 const STOKE_TICKS: u32 = 15;
@@ -232,7 +233,9 @@ impl World {
                 let bare = (tool, thing) == (Tool::Flake, Thing::Trunk) && self.tiles.get(&hex).is_some_and(|t| t.bare);
                 let dug = matches!(thing, Thing::Clay | Thing::Turf) && self.built_on(hex);
                 let there = self.tiles.get(&hex).is_some_and(|t| t.offers(thing));
-                if bare || dug || !there || !self.settlers[i].wields(tool) {
+                let s = &self.settlers[i];
+                let armed = s.wields(tool) && (tool != Tool::Wedge || s.has_stone);
+                if bare || dug || !there || !armed {
                     return Failed;
                 }
                 if !labour(work, self.toil(tool, thing, hex)) {
@@ -393,6 +396,16 @@ impl World {
                     return Going;
                 }
                 if self.bind(i) { Done } else { Failed }
+            }
+            Action::Whittle => {
+                let s = &self.settlers[i];
+                if !(s.has_stick && s.has_flake) {
+                    return Failed;
+                }
+                if !labour(work, WHITTLE_TICKS) {
+                    return Going;
+                }
+                if self.whittle(i) { Done } else { Failed }
             }
             Action::Arm => {
                 if !self.settlers[i].has_stick {
@@ -1268,6 +1281,9 @@ impl World {
         }
         if tool == Tool::Axe {
             self.wear_axe(i);
+        }
+        if tool == Tool::Wedge {
+            self.wear_wedge(i);
         }
     }
 
