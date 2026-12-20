@@ -113,8 +113,18 @@ fn fired(grade: u8) -> Color {
 }
 
 /// Обожжённый горшок: чем он старше, тем больше копоти и трещин.
-pub fn old_crock(pen: &Pen, at: Vec2, r: f32, (wear, grade): (f32, u8), brew: Option<Kind>, look: Look) {
+pub fn old_crock(pen: &Pen, at: Vec2, r: f32, (wear, grade, glazed): (f32, u8, bool), brew: Option<Kind>, look: Look) {
     crock(pen, at, r, darker(fired(grade), 1.0 - 0.35 * wear), look);
+    if glazed {
+        // Из печи выходит с поливой: зелёные потёки и блик.
+        let glaze = look.paint(Color::new(0.20, 0.50, 0.42, 1.0));
+        pen.oval(at + vec2(0.0, 1.05) * r, vec2(0.84, 0.22) * r, glaze);
+        for (x, drop) in [(-0.6, 0.62), (-0.25, 0.42), (0.15, 0.68), (0.55, 0.50)] {
+            pen.limb(at + vec2(x, 1.0) * r, at + vec2(x, drop) * r, 0.20 * r, glaze);
+        }
+        pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.56, 0.14) * r, look.paint(Color::new(0.10, 0.14, 0.13, 1.0)));
+        pen.limb(at + vec2(-0.55, 0.90) * r, at + vec2(-0.62, 0.55) * r, 0.10 * r, look.paint(WHITE));
+    }
     let cracks =
         [(-0.45, 0.95, -0.25), (0.40, 1.0, 0.62), (0.05, 0.90, -0.08), (-0.70, 0.75, -0.62), (0.66, 0.8, 0.48)];
     let dark = look.paint(Color::new(0.14, 0.08, 0.06, 1.0));
@@ -135,6 +145,64 @@ pub fn shards(pen: &Pen, at: Vec2, r: f32, look: Look) {
         let c0 = at + vec2(x, y) * r;
         let edge = [vec2(-0.45, -0.1), vec2(0.35, -0.25), vec2(0.5, 0.2), vec2(-0.1, 0.45)];
         pen.shape(&edge.map(|p| c0 + p * r * k), darker(skin, c));
+    }
+}
+
+const OIL: Color = Color::new(0.93, 0.78, 0.22, 1.0);
+
+/// Плошка с маслом.
+pub fn oil(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let skin = look.paint(fired(1));
+    let side = [vec2(-1.0, 0.25), vec2(1.0, 0.25), vec2(0.5, -0.55), vec2(-0.5, -0.55)];
+    pen.shape(&side.map(|p| at + p * r), darker(skin, 0.8));
+    pen.oval(at + vec2(0.0, 0.25) * r, vec2(1.0, 0.36) * r, skin);
+    pen.oval(at + vec2(0.0, 0.27) * r, vec2(0.78, 0.25) * r, look.paint(OIL));
+    pen.oval(at + vec2(-0.25, 0.33) * r, vec2(0.22, 0.07) * r, look.paint(WHITE));
+}
+
+/// Лампа: та же плошка, но с носиком, из которого торчит фитиль.
+pub fn lamp(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let skin = look.paint(fired(1));
+    let beak = [vec2(0.5, -0.25), vec2(0.6, 0.42), vec2(1.55, 0.52), vec2(1.45, 0.25)];
+    pen.shape(&beak.map(|p| at + p * r), darker(skin, 0.9));
+    oil(pen, at, r, look);
+    pen.limb(at + vec2(0.5, 0.30) * r, at + wick() * r, 0.16 * r, look.paint(CORD));
+}
+
+/// Где у лампы единичного размера кончик фитиля.
+pub fn wick() -> Vec2 {
+    vec2(1.55, 0.62)
+}
+
+/// Сложенные кирпичи печи. Из каких они сортов, видно: от этого зависит жар.
+pub fn kiln(pen: &Pen, bricks: &[Cube], done: bool, glow: Option<Color>, look: Look) {
+    let rows: [(f32, f32, usize); 3] = [(0.58, 0.02, 4), (0.50, 0.33, 3), (0.32, 0.64, 2)];
+    if done {
+        // Обмазка из глины между кирпичами.
+        let clay = look.paint(darker(soil::color(CLAY), 0.8));
+        pen.shape(&[vec2(-0.70, -0.14), vec2(0.70, -0.14), vec2(0.60, 0.55), vec2(-0.60, 0.55)], clay);
+        pen.oval(vec2(0.0, 0.52), vec2(0.60, 0.48), clay);
+    }
+    let mut left = bricks.iter();
+    for (half, y, n) in rows {
+        for k in 0..n {
+            let Some(&b) = left.next() else { return };
+            let wide = 2.0 * half / n as f32;
+            let x = -half + wide * (k as f32 + 0.5);
+            let skin = look.paint(soil::color(b));
+            let (w, h) = (wide * 0.44, 0.125);
+            let c = vec2(x, y + 0.03);
+            pen.shape(&[c + vec2(-w, -h), c + vec2(w, -h), c + vec2(w, h), c + vec2(-w, h)], darker(skin, 0.72));
+            pen.shape(&[c + vec2(-w, -h * 0.6), c + vec2(w, -h * 0.6), c + vec2(w, h), c + vec2(-w, h)], skin);
+        }
+    }
+    if done {
+        let dark = look.paint(Color::new(0.07, 0.05, 0.05, 1.0));
+        pen.oval(vec2(0.0, 0.93), vec2(0.16, 0.07), dark);
+        pen.oval(vec2(0.0, 0.08), vec2(0.27, 0.25), dark);
+        if let Some(glow) = glow {
+            pen.oval(vec2(0.0, 0.05), vec2(0.23, 0.20), glow);
+        }
     }
 }
 
@@ -571,6 +639,8 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Heat => blaze(pen, c, look),
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
+                Aspect::Vault | Aspect::Draft => small_kiln(pen, c, look),
+                Aspect::Wick | Aspect::Bowl => lamp(pen, c - vec2(0.02, 0.0), 0.055, look),
             }
             // Которая это тонкость, видно по числу зарубок.
             for n in 0..=*aspect as u32 {
@@ -601,6 +671,32 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             }
             shards(pen, at + vec2(left + 0.065, -0.01), 0.035, look);
             crock(pen, at + vec2(right, -0.06), 0.07, fired(2), look);
+        }
+        // Кирпич, огонь — и кирпич, раскалённый докрасна.
+        Note::Truth(Truth::BrickHolds) => {
+            let brick = Cube { matter: Matter::Brick, ..CLAY };
+            soil::cube(pen, at + vec2(left, 0.0), 0.06, brick, look);
+            blaze(pen, at, look);
+            pen.dot(at + vec2(right, 0.0), 0.085, paint(0.98, 0.45, 0.10));
+            soil::cube(pen, at + vec2(right, 0.0), 0.06, brick, look);
+        }
+        // Плод с каплей жира: в огне вспыхивает, под камнем даёт масло.
+        Note::Truth(Truth::FatBurns | Truth::Press) => {
+            let kind = Kind { hue: Hue::White, shape: Shape::Round };
+            fruit(pen, at + vec2(left, 0.0), 0.055, kind, look);
+            pen.dot(at + vec2(left + 0.075, -0.035), 0.020, look.paint(OIL));
+            if matches!(note, Note::Truth(Truth::Press)) {
+                stone(pen, at, 0.055, look);
+                oil(pen, at + vec2(right, 0.0), 0.070, look);
+            } else {
+                blaze(pen, at + vec2(right, 0.0), look);
+                blaze(pen, at + vec2(right - 0.07, 0.0), look);
+            }
+        }
+        Note::Truth(Truth::Lamp) => {
+            oil(pen, at + vec2(left, 0.0), 0.055, look);
+            rope(pen, at + vec2(-0.03, 0.0), 0.045, look);
+            lamp(pen, at + vec2(right - 0.03, -0.01), 0.060, look);
         }
         // Тень, огонь и то, что от неё остаётся.
         Note::Truth(Truth::LightMelts) => {
@@ -684,6 +780,13 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             ghost(vec2(right, -0.03), vec2(right + 0.035, -0.08));
         }
     }
+}
+
+/// Печь величиной со знак.
+fn small_kiln(pen: &Pen, at: Vec2, look: Look) {
+    let brick = Cube { matter: Matter::Brick, ..CLAY };
+    let small = Pen { at: pen.to_screen(at - vec2(0.0, 0.05)), scale: pen.scale * 0.11, ..*pen };
+    kiln(&small, &[brick; 9], true, None, look);
 }
 
 /// Стебель с листьями: чем выше, тем их больше.

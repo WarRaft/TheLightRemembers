@@ -323,6 +323,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein | Thing::Bamboo, _)
             | Action::Hew(_)
             | Action::Forge
+            | Action::Press(..)
             | Action::Strike(_),
         ) if working => {
             let blow = (t * 9.0).sin();
@@ -340,7 +341,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
         }
         // Мнут с двух сторон.
-        Some(Action::Mould) if working => {
+        Some(Action::Mould | Action::Lamp) if working => {
             let press = (t * 5.0).sin() * 0.04;
             (vec2(0.10 + press, 0.64), vec2(0.36 - press, 0.66))
         }
@@ -467,6 +468,8 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
         Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, s, look),
         Some((Item::Fruit(f), n)) => produce::armful(pen, f, n, look),
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
+        Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
+        Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),
         Some((Item::Fiber, _)) => {
             for k in 0..5 {
                 let x = 0.08 + 0.05 * k as f32;
@@ -551,11 +554,11 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         return;
     }
     match s.doing(Slots::HANDS) {
-        Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Strike(_))) => {
+        Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Press(..) | Action::Strike(_))) => {
             let tool = match a {
                 Action::Extract(tool, ..) => tool,
                 Action::Hew(_) => Tool::Adze,
-                Action::Forge => Tool::Stone,
+                Action::Forge | Action::Press(..) => Tool::Stone,
                 // Бьют тем, что под рукой.
                 _ => [Tool::Axe, Tool::Stone, Tool::Stick].into_iter().find(|&t| s.wields(t)).unwrap_or(Tool::Hand),
             };

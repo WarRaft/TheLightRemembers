@@ -22,7 +22,15 @@ impl Goal {
     pub(crate) fn experiment(self) -> bool {
         matches!(
             self,
-            Goal::Probe(..) | Goal::Burn(_) | Goal::Bind | Goal::Mould | Goal::Harden | Goal::Forge | Goal::Haft
+            Goal::Probe(..)
+                | Goal::Burn(_)
+                | Goal::Bind
+                | Goal::Mould
+                | Goal::Harden
+                | Goal::Forge
+                | Goal::Haft
+                | Goal::Press
+                | Goal::Lamp
         )
     }
 }
@@ -78,13 +86,15 @@ impl World {
 
         let trying = self.others_after(i, |g| matches!(g, Goal::Burn(_))) > 0.0;
         let untried = |item: Item| Fuel::of(item).is_some_and(|f| !s.holds(Truth::Burns(f)));
+        // Пальцы после такого плода блестят. А в огне?
+        let fat = |item: Item| matches!(item, Item::Fruit(f) if s.knows_fat(f.kind) && !s.holds(Truth::FatBurns));
         let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
         // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
         let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
         let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Cane, Item::Pelt, CLAY, Item::Cube(Matter::Turf)]
             .into_iter()
             .chain(Item::foods());
-        let stuff = stuff.filter(|&k| self.stock(k) > 0 && untried(k) && (spare(k) || fading > 0.6));
+        let stuff = stuff.filter(|&k| self.stock(k) > 0 && (untried(k) || fat(k)) && (spare(k) || fading > 0.6));
         let stuff: Vec<Item> = stuff.collect();
         if !trying && s.carry.is_none() && !stuff.is_empty() {
             let item = stuff[self.whim(s, 61, stuff.len())];
@@ -104,7 +114,7 @@ impl World {
             && s.has_stone
             && self.makes(s, Craft::Smithing)
             && s.blade.is_none()
-            && self.lamps[0].fuel > 12.0;
+            && (self.lamps[0].fuel > 12.0 || self.furnace().is_some());
         let haft = s.blade.is_some() && !s.holds(Truth::Adze) && s.holds(Truth::Axe) && self.can_haft(s, rock);
 
         // Незнакомую руду тянет испытать огнём.

@@ -252,7 +252,7 @@ impl Fuel {
             Item::Fruit(_) => Some(Fuel::Fruit),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Stew(_) | Item::Cube(Matter::Brick) => None,
+            Item::Stew(_) | Item::Cube(Matter::Brick) | Item::Oil | Item::Lamp => None,
         }
     }
 
@@ -267,7 +267,7 @@ impl Fuel {
 pub enum Truth {
     /// Этого боятся все, ещё ничего не зная о мире.
     Vanishing,
-    /// Без этого не берут факел и не ставят фонарь.
+    /// Без этого не берут факел и не ставят свет.
     FireParts,
     /// Без этого выходят во тьму без света, как в соседнюю комнату.
     DarkTakes,
@@ -299,13 +299,21 @@ pub enum Truth {
     SleepTogether,
     /// Тень на свету исчезает, как человек во тьме.
     LightMelts,
+    /// Кирпич копит жар.
+    BrickHolds,
+    /// Жирный плод в огне.
+    FatBurns,
+    /// Жирный плод под камнем.
+    Press,
+    /// Плошка, масло и фитиль.
+    Lamp,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 33] = [
+    pub const VITAL: [Truth; 37] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -339,6 +347,10 @@ impl Truth {
         Truth::Blade,
         Truth::Adze,
         Truth::Yields(Tool::Adze, Thing::Billet),
+        Truth::BrickHolds,
+        Truth::FatBurns,
+        Truth::Press,
+        Truth::Lamp,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -360,6 +372,9 @@ impl Truth {
                 | Truth::WetCracks
                 | Truth::DryHardens
                 | Truth::DenseClay
+                | Truth::BrickHolds
+                | Truth::Press
+                | Truth::Lamp
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -382,6 +397,10 @@ impl Truth {
             Truth::RichSoil => ("тёмная земля", "растёт быстрее"),
             Truth::DenseClay => ("тёмная глина", "крепче"),
             Truth::LightMelts => ("тень на свету", "тает"),
+            Truth::BrickHolds => ("кирпич у огня", "копит жар"),
+            Truth::FatBurns => ("жирный плод в огне", "вспыхивает"),
+            Truth::Press => ("жирный плод под камнем", "масло"),
+            Truth::Lamp => ("плошка, масло, фитиль", "лампа"),
             Truth::NoiseWakes => ("шум", "будит спящих"),
             Truth::SleepApart => ("постель в стороне", "крепкий сон"),
             Truth::SleepTogether => ("сон всем разом", "никто не шумит"),

@@ -1,0 +1,387 @@
+//! Подсказки под курсором: что это такое и что об этом знают люди.
+//!
+//! Тайного здесь нет. Если свойство вещи ещё не открыл никто из живых, игрок его не узнает.
+
+use macroquad::prelude::*;
+use tlr_sim::fruit::Place;
+use tlr_sim::kiln::KILN;
+use tlr_sim::lore::{Thing, Tool};
+use tlr_sim::soil::HEARTH;
+use tlr_sim::{
+    Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Terrain,
+    Tile, Truth, World,
+};
+
+use crate::view::View;
+
+pub type Lines = Vec<String>;
+
+/// Что под курсором в мире. Первая строка — название.
+pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
+    let near = |p: Vec2| (p - vec2(0.0, 0.7)).distance(at);
+    let person = world.settlers().iter().map(|s| (near(view.body(s)), s)).filter(|x| x.0 < 0.6);
+    if let Some((_, s)) = person.min_by(|a, b| a.0.total_cmp(&b.0)) {
+        return someone(world, s);
+    }
+    if let Some(s) = world.shades().iter().find(|s| near(view.shade(s)) < 0.7) {
+        return shade(world, s);
+    }
+    let hex = Hex::from_plane(at.x, at.y);
+    let Some(tile) = world.tile(hex) else { return Lines::new() };
+    let mut lines = standing(world, hex).unwrap_or_else(|| land(world, tile));
+    if world.sites().contains(&hex) {
+        lines.push("Здесь просили поставить свет".into());
+    }
+    for (_, chore) in world.chores().iter().filter(|c| c.0 == hex) {
+        lines.push(
+            if *chore == Chore::Dig {
+                "Здесь просили выкопать"
+            } else {
+                "Здесь просили замостить"
+            }
+            .into(),
+        );
+    }
+    if tile.dark_since.is_some() {
+        lines.push("Место во тьме: скоро она его забудет".into());
+    }
+    lines
+}
+
+pub fn someone(world: &World, s: &Settler) -> Lines {
+    let mut lines = vec![s.name.into()];
+    lines.push(s.dabbling().map_or(format!("Хочет {}", s.goal.label()), |p| format!("Любит {}", p.idling())));
+    if let Some(a) = s.plan.front() {
+        lines.push(format!("Сейчас: {} — {}", a.verb(), a.object(world)));
+    }
+    if let Some((item, n)) = s.carry {
+        lines.push(format!("В руках: {} ×{n}", item.label()));
+    }
+    if let Some(m) = s.moodlets.iter().max_by(|a, b| a.value.abs().total_cmp(&b.value.abs())) {
+        lines.push(format!("На душе: {} ({:+.0})", m.label, m.value));
+    }
+    let woes = [
+        (s.hunger > 70.0, "Голод"),
+        (s.fatigue > 75.0, "Усталость"),
+        (s.chill > 60.0, "Холод"),
+        (s.health < 50.0, "Плохое здоровье"),
+        (s.fear > 0 && !world.is_safe(s.pos), "Тает во тьме"),
+        (s.torch > 0 && s.torch < 150, "Факел догорает"),
+    ];
+    lines.extend(woes.into_iter().filter(|w| w.0).map(|w| w.1.into()));
+    lines
+}
+
+fn shade(world: &World, s: &Shade) -> Lines {
+    let (name, does) = match s.ilk {
+        Ilk::Snuffer => ("Гасящая тень", "Задувает факелы и пьёт свет ламп"),
+        Ilk::Snatcher => ("Хватающая тень", "Тащит во тьму тех, кто остался без света"),
+    };
+    let might = match s.might {
+        m if m > 1.15 => "Крупная и сильная",
+        m if m < 0.85 => "Мелкая и слабая",
+        _ => "Обычной силы",
+    };
+    let mut lines: Lines = vec![name.into(), does.into(), might.into()];
+    if s.melt > 0.0 {
+        lines.push("Тает на свету".into());
+    } else if knows(world, Truth::LightMelts) {
+        lines.push("Свет её убивает, удар только отгоняет".into());
+    }
+    lines
+}
+
+/// То, что стоит на гексе.
+fn standing(world: &World, hex: Hex) -> Option<Lines> {
+    if hex == Hex::ORIGIN {
+        return Some(fire(world));
+    }
+    if let Some(lamp) = world.lamps().iter().find(|l| l.pos == hex) {
+        let left = lamp.fuel / lamp.capacity();
+        let (name, state) = match lamp.oil {
+            true if left <= 0.0 => ("Лампа", "Масло кончилось"),
+            true if left < 0.3 => ("Лампа", "Масла почти не осталось"),
+            true => ("Лампа", "Горит ровно и долго"),
+            false if left < 0.4 => ("Факел в земле", "Вот-вот догорит"),
+            false => ("Факел в земле", "Палка горит быстро"),
+        };
+        return Some(vec![name.into(), state.into()]);
+    }
+    if let Some(kiln) = world.kiln().filter(|k| k.pos == hex) {
+        let state = match () {
+            _ if !kiln.done => format!("Кирпичей {} из {KILN}", kiln.bricks.len()),
+            _ if world.white_hot() => "Раскалена добела горючей рудой".into(),
+            _ if kiln.lit() => "Топится".into(),
+            _ => "Холодная: перед делом её топят".into(),
+        };
+        let name = if kiln.done { "Печь" } else { "Печь ещё складывают" };
+        return Some(vec![name.into(), state, "Жар в ней сильнее, чем в костре".into()]);
+    }
+    if let Some(f) = world.furniture_at(hex) {
+        let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
+        let name = match f.make {
+            Make::Grass => "Лежанка из травы".into(),
+            make => format!("{}: {}", capital(f.piece.label()), make.label()),
+        };
+        let whose = match owner {
+            Some(name) => format!("Хозяин места: {name}"),
+            None if f.piece == Piece::Table => "Общий".into(),
+            None => "Ничья".into(),
+        };
+        let worn = match f.state {
+            _ if !f.done => Some("Трава слежалась"),
+            w if w < 0.35 => Some("Скоро развалится"),
+            _ => None,
+        };
+        return Some([Some(name), Some(whose), worn.map(String::from)].into_iter().flatten().collect());
+    }
+    if let Some(f) = world.grave_at(hex) {
+        let peace = match (f.mourned, f.taken) {
+            (_, true) => "Вещь осталась у теней",
+            (false, _) => "Поминки ещё впереди",
+            _ => "Свет помнит",
+        };
+        return Some(vec![
+            f.name.into(),
+            format!("Снов у огня: {}", f.sleeps),
+            format!("Причина: {}", f.cause),
+            peace.into(),
+        ]);
+    }
+    let tablet = world.tablet_at(hex)?;
+    let signs = tablet.signs.iter().map(|s| {
+        let by = world.name_of(s.by).unwrap_or("кто-то");
+        format!("{} ({by})", s.note.label())
+    });
+    Some(std::iter::once("Резная доска".into()).chain(signs).collect())
+}
+
+/// О костре говорят словами то же, что видно по пламени.
+fn fire(world: &World) -> Lines {
+    let (name, state) = match world.blaze() {
+        Blaze::Out => ("Костёр погас", "Тьма вот-вот заберёт всё"),
+        Blaze::Embers => ("Головешки", "Костёр вот-вот потухнет"),
+        Blaze::Low => ("Маленький огонь", "Его поддерживают, но для дела он слаб"),
+        Blaze::Steady => ("Костёр", "На таком варят и обжигают"),
+        Blaze::High if world.sweltering() => ("Костёр раскалён добела", "В нём горючая руда"),
+        Blaze::High => ("Большой огонь", "Дров лишку: они сгорают вдвое быстрее"),
+    };
+    let mut lines: Lines = vec![name.into(), state.into()];
+    match world.hearth().len() {
+        0 => {}
+        HEARTH => lines.push("Обложен кирпичом и ест меньше дров".into()),
+        n => lines.push(format!("Кирпичей вокруг: {n} из {HEARTH}")),
+    }
+    if let Some(wear) = world.crock() {
+        let pot = if world.glazed() { "Горшок из печи" } else { "Горшок" };
+        let age = match wear {
+            w if w < 0.3 => "крепкий",
+            w if w < 0.75 => "в трещинах",
+            _ => "вот-вот расколется",
+        };
+        let brew = world.pot().map_or(String::new(), |k| format!(", внутри {} плод", k.label()));
+        lines.push(format!("{pot}: {age}{brew}"));
+    }
+    if let Some(dry) = world.drying() {
+        lines.push(
+            if dry < 1.0 {
+                "Рядом сохнет сырой горшок"
+            } else {
+                "Рядом ждёт огня сухой горшок"
+            }
+            .into(),
+        );
+    }
+    lines
+}
+
+/// Сама земля и что на ней растёт.
+fn land(world: &World, tile: &Tile) -> Lines {
+    let mut lines = match tile.terrain {
+        Terrain::Rock => match tile.vein {
+            Some(v) => vec![format!("Жила: {} руда", v.ore.label()), format!("Кусков: {}", v.left), ore(world, v.ore)],
+            None => vec!["Скала".into(), "Звук и свет сквозь неё не проходят".into()],
+        },
+        Terrain::Water => vec!["Вода".into()],
+        Terrain::Bamboo => {
+            let mut lines = vec!["Заросли бамбука".into()];
+            lines.extend(facts(world, &[Truth::Yields(Tool::Flake, Thing::Bamboo)]));
+            lines
+        }
+        Terrain::Tree if tile.crop.is_none() => wood(world, tile),
+        _ => match tile.top() {
+            Some(cube) => soil(world, cube),
+            None => vec!["Голая плита".into(), "Глубже не выкопать".into()],
+        },
+    };
+    if let Some(crop) = tile.crop {
+        let (name, food) = match crop.place {
+            Place::Under => ("Цветок".to_string(), None),
+            place => {
+                let on = match place {
+                    Place::Tree => "на дереве",
+                    Place::Bush => "на кусте",
+                    _ => "на земле",
+                };
+                (format!("{} плод {on}", capital(&crop.kind.label())), Some(Food { kind: crop.kind, stewed: false }))
+            }
+        };
+        lines = vec![name];
+        match food {
+            Some(food) => lines.extend(taste(world, food)),
+            None => lines.push("Что под ним в земле, не видно".into()),
+        }
+        if tile.harvest().is_none() {
+            lines.push("Ещё не созрело".into());
+        }
+    } else if tile.young {
+        lines.push("Здесь растёт росток".into());
+    }
+    if tile.logs > 0 {
+        lines.push(format!("Лежат брёвна: {}", tile.logs));
+    }
+    if tile.pelts > 0 {
+        lines.push("Лежит тёмный мех растаявшей тени".into());
+    }
+    if !tile.heap.is_empty() {
+        lines.push("На слой не хватает кубиков".into());
+    }
+    lines
+}
+
+fn wood(world: &World, tile: &Tile) -> Lines {
+    let name = if tile.sticks > 0 { "Дерево" } else { "Голый ствол" };
+    let mut lines = vec![name.into(), capital(&tile.breed.label()), heat(world, tile.breed)];
+    if tile.sticks == 0 {
+        lines.extend(facts(world, &[Truth::Yields(Tool::Axe, Thing::Trunk)]));
+        if tile.bare {
+            lines.push("Кора уже снята".into());
+        }
+    }
+    lines
+}
+
+fn heat(world: &World, breed: Breed) -> String {
+    let known = world.settlers().iter().find_map(|s| s.ember(breed));
+    known.map_or("Как горит, ещё никто не знает".into(), |e| capital(e.heat.label()))
+}
+
+fn ore(world: &World, ore: Ore) -> String {
+    let known = world.settlers().iter().filter_map(|s| s.assay(ore)).max_by_key(|a| a.worked);
+    known.map_or("На что годится, ещё никто не знает".into(), |a| capital(a.label()))
+}
+
+fn soil(world: &World, cube: Cube) -> Lines {
+    let (name, truth, good) = match cube.matter {
+        Matter::Turf => ("земля", Truth::RichSoil, ["Растёт медленно", "Растёт обычно", "Растёт быстро"]),
+        Matter::Clay => ("глина", Truth::DenseClay, ["Непрочная", "Средней крепости", "Самая крепкая"]),
+        Matter::Brick => {
+            ("кирпич", Truth::BrickHolds, ["Жар держит плохо", "Жар держит средне", "Жар держит лучше всех"])
+        }
+    };
+    let shade = match cube.grade {
+        0 => "Светлая",
+        1 => "Средняя",
+        _ => "Тёмная",
+    };
+    let known = knows(world, truth).then(|| good[cube.grade as usize].into());
+    std::iter::once(format!("{shade} {name}")).chain(known).collect()
+}
+
+/// Что люди знают о еде: свой опыт важнее слухов.
+pub fn taste(world: &World, food: Food) -> Lines {
+    let known = world.settlers().iter().filter_map(|s| s.belief(food)).filter(|b| b.sure);
+    match known.min_by_key(|b| b.told_by.is_some()) {
+        Some(b) => vec![capital(&b.savour.label())],
+        None => vec!["Ещё никто не пробовал".into()],
+    }
+}
+
+/// Запас: что это и на что годится, насколько это уже известно.
+pub fn stocked(world: &World, item: Item) -> Lines {
+    let mut lines = vec![capital(&item.label())];
+    let hand = |thing| Truth::Yields(Tool::Hand, thing);
+    let truths: &[Truth] = match item {
+        Item::Wood(Cut::Stick) => &[Truth::Burns(Fuel::Wood), Truth::Axe, Truth::Adze],
+        Item::Wood(Cut::Billet) => &[Truth::Burns(Fuel::Wood), Truth::Yields(Tool::Adze, Thing::Billet)],
+        Item::Wood(Cut::Log) => &[Truth::Burns(Fuel::Wood), Truth::Yields(Tool::Axe, Thing::Log)],
+        Item::Wood(Cut::Plank) => {
+            lines.push("Из досок перебирают стол, лавки и кровати".into());
+            &[]
+        }
+        Item::Wood(Cut::Bark) => {
+            lines.push("На коре вырезают знаки".into());
+            &[]
+        }
+        Item::Fiber => {
+            lines.push("Идёт на одежду и лежанки".into());
+            &[hand(Thing::Fiber), Truth::Burns(Fuel::Fiber)]
+        }
+        Item::Cane => &[hand(Thing::Cane), Truth::Burns(Fuel::Cane)],
+        Item::Pelt => {
+            lines.push("Идёт на шапки и плащи".into());
+            &[Truth::Burns(Fuel::Pelt)]
+        }
+        Item::Cube(Matter::Clay) => &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay],
+        Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],
+        Item::Cube(Matter::Brick) => &[Truth::BrickHolds],
+        Item::Oil => &[Truth::Press, Truth::Lamp],
+        Item::Lamp => &[Truth::Lamp],
+        Item::Fruit(_) | Item::Stew(_) => &[],
+    };
+    lines.extend(facts(world, truths));
+    if let Item::Wood(cut) = item {
+        for breed in world.stocked_breeds(cut, 3) {
+            let line = format!("{}: {}", capital(&breed.label()), heat(world, breed).to_lowercase());
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    if lines.len() == 1 {
+        lines.push("На что годится, ещё никто не знает".into());
+    }
+    lines
+}
+
+pub fn larder(world: &World, food: Food, n: u32) -> Lines {
+    let name = if food.stewed {
+        format!("Похлёбка: {} плод", food.kind.label())
+    } else {
+        capital(&food.kind.label()) + " плод"
+    };
+    let mut lines = vec![name, format!("В запасе: {n}")];
+    lines.extend(taste(world, food));
+    lines
+}
+
+/// Что значит полоска в карточке.
+pub fn gauge(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Здоровье" => "Убывает от голода, холода и теней",
+        "Сытость" => "Убывает сама, пополняется едой",
+        "Бодрость" => "Восстанавливается сном, а шум ему мешает",
+        "Тепло" => "Убывает во тьме. Помогают огонь и одежда",
+        "Настроение" => "Складывается из того, что на душе",
+        "Выдержка" => "Когда кончается, человек срывается",
+        "Общение" => "Пополняется разговорами",
+        "Интерес" => "Пополняется отдыхом и новыми затеями",
+        "Греет" => "Сколько холода не пропускает одежда",
+        "Защищает" => "Насколько одежда спасает от теней",
+        _ => return None,
+    })
+}
+
+fn knows(world: &World, truth: Truth) -> bool {
+    world.settlers().iter().any(|s| s.holds(truth))
+}
+
+fn facts(world: &World, truths: &[Truth]) -> Lines {
+    let known = truths.iter().filter(|&&t| knows(world, t));
+    known.map(|t| t.label()).map(|(what, how)| format!("{} = {how}", capital(&what))).collect()
+}
+
+fn capital(line: &str) -> String {
+    let mut letters = line.chars();
+    letters.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + letters.as_str())
+}

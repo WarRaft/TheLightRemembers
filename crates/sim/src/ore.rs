@@ -191,10 +191,11 @@ impl Settler {
 
 impl World {
     /// Жар костра: сколько в нём топлива и не раскалён ли он горючей рудой.
-    /// И то и другое видно по пламени.
+    /// И то и другое видно по пламени. Мягкому металлу хватает обычного огня, тому, что покрепче,
+    /// нужен большой, а самому стойкому — печь.
     pub(crate) fn heat(&self) -> f32 {
         let fire = &self.lamps[0];
-        2.0 * fire.fuel / fire.capacity() + if self.sweltering() { 0.8 } else { 0.0 }
+        0.5 + 0.5 * fire.fuel / fire.capacity() + if self.sweltering() { 0.3 } else { 0.0 }
     }
 
     pub fn sweltering(&self) -> bool {
@@ -203,7 +204,7 @@ impl World {
 
     /// Хватит ли огня на эту руду, насколько человек знает.
     pub(crate) fn hot_enough(&self, s: &Settler, ore: Ore) -> bool {
-        s.assay(ore).is_none_or(|a| !matches!(a.nature, Fate::Metal { heat, .. } if heat > self.heat()))
+        s.assay(ore).is_none_or(|a| !matches!(a.nature, Fate::Metal { heat, .. } if heat > self.forge_heat()))
     }
 
     /// Ждёт ли кузнеца руда, которой этот огонь слаб.
@@ -255,11 +256,20 @@ impl World {
     pub(crate) fn stoke(&mut self, i: usize) -> bool {
         let Some(ore) = self.settlers[i].ore else { return false };
         let Fate::Burns(fire) = self.ores.nature(ore) else { return false };
+        let place = self.stoke_place(&self.settlers[i]);
         self.settlers[i].ore = None;
-        self.lamps[0].feed(fire);
         self.stats.smouldered += 1;
-        // Чем жарче руда, тем дольше костёр раскалён.
-        self.swelter_until = self.tick + (fire * 60.0) as u64;
+        // Чем жарче руда, тем дольше огонь раскалён, а свод держит жар ещё дольше.
+        match self.kiln.as_mut().filter(|k| k.done && k.pos == place) {
+            Some(kiln) => {
+                kiln.feed(fire);
+                kiln.white_until = self.tick + (fire * 120.0) as u64;
+            }
+            None => {
+                self.lamps[0].feed(fire);
+                self.swelter_until = self.tick + (fire * 60.0) as u64;
+            }
+        }
         self.assess(i, ore, true);
         true
     }

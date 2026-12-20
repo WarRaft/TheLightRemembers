@@ -149,7 +149,7 @@ impl World {
         }
     }
 
-    /// Где дозорному встать: у фонаря, который пьют, а если тихо — дальше по кругу.
+    /// Где дозорному встать: у лампы, которую пьют, а если тихо — дальше по кругу.
     pub(crate) fn duty(&self, s: &Settler) -> Option<(Goal, f32)> {
         let near = self.reachable(s.pos, false);
         let drunk = self.shades.iter().find_map(|x| x.drinks).map(|h| h.to_plane());

@@ -2,16 +2,18 @@
 //!
 //! Рисуется заново каждый кадр; нажатая кнопка сразу возвращает команду.
 
+use std::cell::RefCell;
+
 use macroquad::prelude::*;
 use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear,
-    World, world,
+    Belief, Craft, Cut, Food, Guess, Item, Make, Matter, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World, world,
 };
 
 use crate::figure;
+use crate::hint;
 use crate::pen::Pen;
 use crate::produce;
 use crate::soil;
@@ -30,6 +32,8 @@ const TRUTH_ROW: f32 = 16.0;
 const TIGHT_ROW: f32 = 10.0;
 const VAIN_ROW: f32 = 16.0;
 const WOOD_ROW: f32 = 20.0;
+const SECRET_ROW: f32 = 18.0;
+const CRAFT_HEAD: f32 = 27.0;
 /// Нижняя полоса: запасы, скорость и подсказка.
 const BAR: f32 = 44.0;
 const BUTTON: f32 = 34.0;
@@ -38,12 +42,13 @@ const BUTTONS: f32 = 5.0 * (BUTTON + 6.0) + 10.0;
 /// Высота карточек с портретами.
 const CARD: f32 = 62.0;
 /// Чем управляет игрок.
-const KEYS: [(&str, &str); 8] = [
+const KEYS: [(&str, &str); 9] = [
     ("левая кнопка", "выбрать человека"),
-    ("правая кнопка", "попросить фонарь"),
+    ("правая кнопка", "попросить свет"),
     ("Q", "попросить выкопать"),
     ("E", "попросить замостить"),
-    ("WASD, колесо", "камера"),
+    ("WASD", "двигать карту"),
+    ("колесо", "крутить — ближе, нажать — тянуть"),
     ("C", "к костру"),
     ("пробел", "пауза"),
     ("1, 2, 3", "скорость"),
@@ -79,13 +84,25 @@ pub struct Hud {
     /// Занятые интерфейсом места: клики по ним не достаются миру.
     taken: Vec<Rect>,
     clicked: Option<Vec2>,
+    /// Подсказка под курсором в этом кадре; первая строка — название.
+    hint: RefCell<hint::Lines>,
+    /// Где и с какого времени курсор стоит.
+    still: (Vec2, f64),
 }
 
 impl Hud {
     pub fn new() -> Self {
         let bytes = include_bytes!("../../../assets/fonts/PTSans-Regular.ttf");
         let font = load_ttf_font_from_bytes(bytes).expect("шрифт вшит в программу");
-        Self { font, tab: Tab::Now, help: false, taken: Vec::new(), clicked: None }
+        Self {
+            font,
+            tab: Tab::Now,
+            help: false,
+            taken: Vec::new(),
+            clicked: None,
+            hint: RefCell::default(),
+            still: (Vec2::ZERO, 0.0),
+        }
     }
 
     /// Находится ли точка на интерфейсе (по прошлому кадру).
@@ -101,13 +118,16 @@ impl Hud {
         selected: Option<&Settler>,
         speed: u32,
     ) -> Option<Command> {
+        // До нового кадра помнится, что было занято: под карточкой мир ни о чём не подсказывает.
+        let covered = self.covers(mouse_position().into());
         self.taken.clear();
+        self.hint.borrow_mut().clear();
         self.clicked = is_mouse_button_pressed(MouseButton::Left).then(|| mouse_position().into());
 
         self.bubbles(world, view, camera);
-        self.whose(world, camera);
-        self.epitaph(world, camera);
-        self.carvings(world, camera);
+        if !covered {
+            self.point(world, view, camera);
+        }
         self.chronicle(world);
         self.stock(world);
         let mut command = self.buttons(speed);
@@ -119,6 +139,7 @@ impl Hud {
             None if world.settlers().is_empty() => self.ending(world),
             None => {}
         }
+        self.draw_hint();
         command
     }
 
@@ -159,8 +180,52 @@ impl Hud {
         r.contains(mouse_position().into())
     }
 
+    /// Подсказать, если курсор здесь.
+    fn tip(&self, r: Rect, lines: impl FnOnce() -> hint::Lines) {
+        if self.hovered(r) {
+            *self.hint.borrow_mut() = lines();
+        }
+    }
+
+    /// Подсказка о мире ждёт, пока курсор остановится, чтобы не мелькать на ходу.
+    fn point(&mut self, world: &World, view: &View, camera: &Camera) {
+        let mouse = Vec2::from(mouse_position());
+        if mouse.distance(self.still.0) > 3.0 || is_mouse_button_down(MouseButton::Middle) {
+            self.still = (mouse, get_time());
+        }
+        if get_time() - self.still.1 > 0.25 {
+            *self.hint.borrow_mut() = hint::under(world, view, camera.to_plane(mouse));
+        }
+    }
+
+    fn draw_hint(&self) {
+        let lines = self.hint.borrow();
+        let Some(title) = lines.first() else { return };
+        let mouse = Vec2::from(mouse_position());
+        let width = lines[1..].iter().map(|l| self.width(l, 14.0)).fold(self.width(title, 16.0), f32::max) + 24.0;
+        let height = 34.0 + 19.0 * (lines.len() - 1) as f32;
+        // У края экрана подсказка уходит по другую сторону курсора, а соседей в нижней полосе не закрывает.
+        let x = if mouse.x + 16.0 + width > screen_width() { mouse.x - 12.0 - width } else { mouse.x + 16.0 };
+        let bar = screen_height() - MARGIN - BAR;
+        let y = match mouse.y {
+            y if y >= bar => bar - 6.0 - height,
+            y if y + 14.0 + height > screen_height() => y - 10.0 - height,
+            y => y + 14.0,
+        };
+        let r = Rect::new(x.max(4.0), y.max(4.0), width, height);
+        rounded(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), 9.0, FLAME.with_alpha(0.45));
+        rounded(r, 8.0, PAPER.with_alpha(1.0));
+        self.text(title, r.x + 12.0, r.y + 22.0, 16.0, FLAME);
+        for (k, line) in lines[1..].iter().enumerate() {
+            self.text(line, r.x + 12.0, r.y + 42.0 + 19.0 * k as f32, 14.0, PALE);
+        }
+    }
+
     fn gauge(&self, name: &str, level: f32, x: f32, y: f32, width: f32, color: Color) {
         self.text(name, x, y, 15.0, PALE);
+        self.tip(Rect::new(x, y - 15.0, width, 20.0), || {
+            hint::gauge(name).map(|about| vec![name.into(), about.into()]).unwrap_or_default()
+        });
         let bar = Rect::new(x + 104.0, y - 10.0, width - 104.0, 9.0);
         rounded(bar, 4.5, WHITE.with_alpha(0.10));
         let fill = (bar.w * level.clamp(0.0, 1.0)).max(9.0);
@@ -194,7 +259,8 @@ impl Hud {
     /// Запасы во всю ширину экрана. О костре здесь ни слова: он сам всё показывает.
     fn stock(&mut self, world: &World) {
         // Трава, бамбук и мех узнаются по рисунку, как и всё остальное.
-        let soft: Vec<(Item, u32)> = [Item::Fiber, Item::Cane, Item::Pelt].map(|i| (i, world.stock(i))).to_vec();
+        let soft: Vec<(Item, u32)> =
+            [Item::Fiber, Item::Cane, Item::Pelt, Item::Oil, Item::Lamp].map(|i| (i, world.stock(i))).to_vec();
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
         let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
@@ -228,6 +294,7 @@ impl Hud {
         self.card(Rect::new(MARGIN, top, screen_width() - 2.0 * MARGIN, BAR), FLAME.with_alpha(0.25));
         let y = top + 28.0;
         let mut x = MARGIN + 24.0;
+        let slot = |x: f32, width: f32| Rect::new(x - 14.0, top, width, BAR);
         for (cut, n) in timber {
             let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
             // В кучке видны все породы, какие в ней есть.
@@ -248,8 +315,10 @@ impl Hud {
                 produce::timber(&pen, (vec2(-11.0, -3.0), vec2(9.0, 3.0)), 12.0, cut, DIM, BRIGHT);
             }
             let n = n.to_string();
+            let wide = self.width(&n, 16.0) + 42.0;
+            self.tip(slot(x, wide), || hint::stocked(world, Item::Wood(cut)));
             self.text(&n, x + 23.0, y, 16.0, PALE);
-            x += self.width(&n, 16.0) + 42.0;
+            x += wide;
         }
         for (matter, n) in earth {
             let pen = Pen { at: vec2(x + 4.0, y - 6.0), scale: 1.0, flip: 1.0, turn: 0.0 };
@@ -257,20 +326,31 @@ impl Hud {
                 soil::cube(&pen, vec2(-5.0 + 8.0 * k as f32, 0.0), 6.0, c, BRIGHT);
             }
             let n = n.to_string();
+            let wide = self.width(&n, 16.0) + 46.0;
+            self.tip(slot(x, wide), || hint::stocked(world, Item::Cube(matter)));
             self.text(&n, x + 23.0, y, 16.0, PALE);
-            x += self.width(&n, 16.0) + 46.0;
+            x += wide;
         }
         for (item, n) in soft {
-            produce::tuft(&Pen { at: vec2(x + 4.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 }, item, 11.0, BRIGHT);
+            let pen = Pen { at: vec2(x + 4.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            match item {
+                Item::Oil => produce::oil(&pen, vec2(0.0, -2.0), 10.0, BRIGHT),
+                Item::Lamp => produce::lamp(&pen, vec2(0.0, -4.0), 10.0, BRIGHT),
+                _ => produce::tuft(&pen, item, 11.0, BRIGHT),
+            }
             let n = n.to_string();
+            let wide = self.width(&n, 16.0) + 42.0;
+            self.tip(slot(x, wide), || hint::stocked(world, item));
             self.text(&n, x + 21.0, y, 16.0, PALE);
-            x += self.width(&n, 16.0) + 42.0;
+            x += wide;
         }
         for (food, n) in larder {
             food_icon(food, vec2(x + 4.0, y - 5.0), 9.0);
-            let n = n.to_string();
-            self.text(&n, x + 17.0, y, 16.0, PALE);
-            x += self.width(&n, 16.0) + 34.0;
+            let label = n.to_string();
+            let wide = self.width(&label, 16.0) + 34.0;
+            self.tip(slot(x, wide), || hint::larder(world, food, n));
+            self.text(&label, x + 17.0, y, 16.0, PALE);
+            x += wide;
         }
         self.text(&more, x - 4.0, y, 13.0, DIM);
     }
@@ -279,12 +359,19 @@ impl Hud {
     fn buttons(&mut self, speed: u32) -> Option<Command> {
         let (top, left) = (self.floor() + (BAR - BUTTON) / 2.0, screen_width() - MARGIN - BUTTONS);
         let mut command = None;
-        let buttons = [("II", Some(0)), ("×1", Some(1)), ("×3", Some(3)), ("×10", Some(10)), ("?", None)];
-        for (k, (label, value)) in buttons.into_iter().enumerate() {
+        let buttons = [
+            ("II", Some(0), "Пауза (пробел)"),
+            ("×1", Some(1), "Обычная скорость (1)"),
+            ("×3", Some(3), "Втрое быстрее (2)"),
+            ("×10", Some(10), "Вдесятеро быстрее (3)"),
+            ("?", None, "Чем управлять"),
+        ];
+        for (k, (label, value, about)) in buttons.into_iter().enumerate() {
             let r = Rect::new(left + (BUTTON + 6.0) * k as f32 + 6.0, top, BUTTON, BUTTON);
             let on = value.map_or(self.help, |v| v == speed);
             let edge = if on || self.hovered(r) { FLAME } else { FLAME.with_alpha(0.25) };
             self.card(r, edge);
+            self.tip(r, || vec![about.into()]);
             self.centered(label, r.x + BUTTON / 2.0, r.y + 22.0, 15.0, if on { FLAME } else { DIM });
             if self.pressed(r) {
                 match value {
@@ -300,7 +387,7 @@ impl Hud {
         if !self.help {
             return;
         }
-        let (w, h) = (330.0, 24.0 + 24.0 * KEYS.len() as f32);
+        let (w, h) = (400.0, 24.0 + 24.0 * KEYS.len() as f32);
         let r = Rect::new(screen_width() - MARGIN - w, self.floor() - 10.0 - h, w, h);
         self.card(r, FLAME.with_alpha(0.25));
         for (k, (key, what)) in KEYS.into_iter().enumerate() {
@@ -344,6 +431,7 @@ impl Hud {
                 FLAME.with_alpha(0.25)
             };
             self.card(r, edge);
+            self.tip(r, || hint::someone(world, s));
             portrait(s, vec2(r.x + 32.0, r.y + 33.0), 60.0);
             let x = r.x + 66.0;
             let line = wide - 76.0;
@@ -416,66 +504,6 @@ impl Hud {
         self.text(line, r.x + 11.0, r.y + 19.0, size, ink);
     }
 
-    /// Под курсором мебель: чья она.
-    fn whose(&self, world: &World, camera: &Camera) {
-        let mouse = Vec2::from(mouse_position());
-        let at = camera.to_plane(mouse);
-        let Some(f) = world.furniture_at(Hex::from_plane(at.x, at.y)) else {
-            return;
-        };
-        let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
-        let line = match owner {
-            Some(name) => format!("{}: {name}", f.piece.label()),
-            None if f.piece == Piece::Table => "общий стол".into(),
-            None => format!("{}: ничья", f.piece.label()),
-        };
-        let r = Rect::new(mouse.x + 16.0, mouse.y + 14.0, self.width(&line, 15.0) + 20.0, 26.0);
-        rounded(r, 8.0, PAPER);
-        self.text(&line, r.x + 10.0, r.y + 18.0, 15.0, PALE);
-    }
-
-    /// Под курсором столбик: кого здесь помнят.
-    fn epitaph(&self, world: &World, camera: &Camera) {
-        let mouse = Vec2::from(mouse_position());
-        let at = camera.to_plane(mouse);
-        let Some(f) = world.grave_at(Hex::from_plane(at.x, at.y)) else {
-            return;
-        };
-        let days = format!("снов у огня: {}", f.sleeps);
-        let end = format!("причина: {}", f.cause);
-        let peace = match (f.mourned, f.taken) {
-            (_, true) => "вещь осталась у теней",
-            (false, _) => "поминки ещё впереди",
-            _ => "свет помнит",
-        };
-        let width = [&days, &end, peace].iter().map(|l| self.width(l, 14.0)).fold(self.width(f.name, 18.0), f32::max);
-        let r = Rect::new(mouse.x + 16.0, mouse.y + 14.0, width + 24.0, 92.0);
-        rounded(r, 8.0, PAPER);
-        self.text(f.name, r.x + 12.0, r.y + 24.0, 18.0, FLAME);
-        for (k, line) in [days.as_str(), end.as_str(), peace].into_iter().enumerate() {
-            self.text(line, r.x + 12.0, r.y + 44.0 + 19.0 * k as f32, 14.0, if k < 2 { PALE } else { DIM });
-        }
-    }
-
-    /// Под курсором резная доска: что на ней и кто это вырезал. Правда ли это, не сказано.
-    fn carvings(&self, world: &World, camera: &Camera) {
-        let mouse = Vec2::from(mouse_position());
-        let at = camera.to_plane(mouse);
-        let Some(t) = world.tablet_at(Hex::from_plane(at.x, at.y)) else {
-            return;
-        };
-        let line = |s: &Sign| format!("{} ({})", s.note.label(), world.name_of(s.by).unwrap_or("кто-то"));
-        let lines: Vec<String> = t.signs.iter().map(line).collect();
-        let width = lines.iter().map(|l| self.width(l, 14.0)).fold(0.0, f32::max) + 24.0;
-        let height = 16.0 + 19.0 * lines.len() as f32;
-        let (x, y) = (mouse.x + 16.0, mouse.y + 14.0);
-        let r = Rect::new(x.min(screen_width() - width), y.min(screen_height() - height), width, height);
-        rounded(r, 8.0, PAPER);
-        for (k, line) in lines.iter().enumerate() {
-            self.text(line, r.x + 12.0, r.y + 22.0 + 19.0 * k as f32, 14.0, PALE);
-        }
-    }
-
     fn ending(&self, world: &World) {
         let x = screen_width() / 2.0;
         self.centered("Тьма забыла их всех", x, 130.0, 36.0, PALE);
@@ -508,7 +536,7 @@ impl Hud {
                 148.0
                     + part(known, TRUTH_ROW)
                     + part(s.assays.len(), WOOD_ROW)
-                    + Craft::ALL.iter().map(|c| 33.0 + 36.0 * c.aspects().len() as f32).sum::<f32>()
+                    + begun(s).map(|c| 33.0 + SECRET_ROW * c.aspects().len() as f32).sum::<f32>().max(CRAFT_HEAD)
             }
             Tab::Food => {
                 let (guesses, known) = (guesses(world, s).len(), lore_lines(world, s));
@@ -533,16 +561,20 @@ impl Hud {
         self.text(&wish(s), x + 86.0, top + 75.0, 14.0, PALE);
 
         let tabs = [
-            (Tab::Now, "Сейчас"),
-            (Tab::Soul, "Душа"),
-            (Tab::World, "Мир"),
-            (Tab::Crafts, "Дело"),
-            (Tab::Food, "Еда"),
-            (Tab::Things, "Вещи"),
+            (Tab::Now, "Сейчас", "Чем занят, чего хочет и что нужно телу"),
+            (Tab::Soul, "Душа", "Характер, настроение и отношения"),
+            (Tab::World, "Мир", "Что узнал о мире и от кого"),
+            (Tab::Crafts, "Дело", "Секреты ремёсел и руды"),
+            (Tab::Food, "Еда", "Вкусы, догадки и что пробовал"),
+            (Tab::Things, "Вещи", "Одежда, инструменты, постель и дрова"),
         ];
-        let w = width / tabs.len() as f32;
-        for (k, (tab, label)) in tabs.into_iter().enumerate() {
-            let r = Rect::new(x + w * k as f32, top + 94.0, w - 6.0, 28.0);
+        // Ширина вкладки — по слову, остаток строки делят поровну.
+        let words: f32 = tabs.iter().map(|t| self.width(t.1, 15.0)).sum();
+        let spare = (width - words) / tabs.len() as f32;
+        let mut left = x;
+        for (tab, label, about) in tabs {
+            let r = Rect::new(left, top + 94.0, self.width(label, 15.0) + spare - 4.0, 28.0);
+            left += r.w + 4.0;
             let on = self.tab == tab;
             let fill = if on {
                 0.22
@@ -552,6 +584,7 @@ impl Hud {
                 0.05
             };
             rounded(r, 8.0, FLAME.with_alpha(fill));
+            self.tip(r, || vec![about.into()]);
             self.centered(label, r.x + r.w / 2.0, r.y + 19.0, 15.0, if on { FLAME } else { DIM });
             if self.pressed(r) {
                 self.tab = tab;
@@ -591,6 +624,9 @@ impl Hud {
         y += 21.0;
         let best = s.options.first().map_or(1.0, |o| o.1).max(0.01);
         for (k, (goal, score)) in s.options.iter().take(5).enumerate() {
+            self.tip(Rect::new(x, y - 15.0, width, 20.0), || {
+                vec!["Желание".into(), "Чем длиннее полоска, тем сильнее хочется. Делают верхнее".into()]
+            });
             self.text(goal.label(), x, y, 15.0, if k == 0 { PALE } else { DIM });
             let bar = Rect::new(x + 170.0, y - 9.0, width - 170.0, 7.0);
             rounded(bar, 3.5, WHITE.with_alpha(0.08));
@@ -658,10 +694,18 @@ impl Hud {
         for o in world.settlers().iter().filter(|o| o.id != s.id) {
             let r = world.regard(s.id, o.id);
             self.text(o.name, x, y, 15.0, PALE);
-            for (k, value) in [r.liking, r.trust, r.respect].into_iter().enumerate() {
+            let kinds = [
+                (r.liking, "Симпатия: насколько приятно быть рядом"),
+                (r.trust, "Доверие: насколько верит словам и идёт следом во тьму"),
+                (r.respect, "Уважение: насколько ценит сделанное"),
+            ];
+            for (k, (value, about)) in kinds.into_iter().enumerate() {
                 // Полоска растёт из середины: вправо хорошее, влево плохое.
                 let middle = x + 206.0 + (k as f32 - 1.0) * 62.0;
                 let bar = Rect::new(middle - 26.0, y - 9.0, 52.0, 7.0);
+                self.tip(Rect::new(bar.x, y - 15.0, bar.w, 20.0), || {
+                    vec![format!("{} и {}", s.name, o.name), about.into(), format!("{value:+.0} из 100")]
+                });
                 rounded(bar, 3.5, WHITE.with_alpha(0.08));
                 let half = 26.0 * value / 100.0;
                 let color = if value >= 0.0 { GOOD } else { BAD };
@@ -750,7 +794,12 @@ impl Hud {
 
     /// Секреты ремёсел: что помнит, насколько твёрдо и что уже отверг.
     fn tab_crafts(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
-        for craft in Craft::ALL {
+        let begun: Vec<Craft> = begun(s).collect();
+        if begun.is_empty() {
+            self.text("Ещё не брался ни за какое ремесло", x, y, 14.0, DIM);
+            y += CRAFT_HEAD;
+        }
+        for craft in begun {
             let master = s.master_of(craft);
             self.text(craft.label(), x, y, 14.0, if master { FLAME } else { DIM });
             if master {
@@ -768,22 +817,30 @@ impl Hud {
                     }
                     _ => (format!("{}: ?", aspect.label()), DIM, None),
                 };
-                self.text(&line, x, y, 13.0, color);
-                let from = match from {
-                    Some(Source::Told(id)) => source(world, Some(id)),
-                    Some(Source::Carved(id)) => carved_by(world, id),
-                    Some(_) => "свой опыт".into(),
-                    None => "никто не подсказал".into(),
-                };
-                self.text(&from, x, y + 14.0, 11.0, DIM);
+                let room = width - 60.0;
+                self.text(&self.clip(&line, 13.0, room), x, y, 13.0, color);
+                self.tip(Rect::new(x, y - 13.0, width, SECRET_ROW), || {
+                    let from = match from {
+                        Some(Source::Told(id)) => source(world, Some(id)),
+                        Some(Source::Carved(id)) => carved_by(world, id),
+                        Some(_) => "свой опыт".into(),
+                        None => "никто не подсказал, узнают на деле".into(),
+                    };
+                    let mut lines = vec![line.clone(), format!("Откуда: {from}")];
+                    lines.extend(known.map(|_| format!("Что выходит: {}", aspect.way(0).1)));
+                    lines.extend(wrong.iter().map(|k| aspect.way(k.choice)).map(|(how, end)| format!("{how} — {end}")));
+                    if known.is_some() || !wrong.is_empty() {
+                        lines.push("Полоска тает: без дела секрет забывается".into());
+                    }
+                    lines
+                });
                 if let Some(k) = known.or(wrong.first().copied()) {
-                    // Полоска тает: без дела секрет забывается.
                     let left = s.freshness(k, world.now());
-                    let bar = Rect::new(x + width - 90.0, y + 7.0, 90.0, 6.0);
+                    let bar = Rect::new(x + width - 50.0, y - 8.0, 50.0, 6.0);
                     rounded(bar, 3.0, WHITE.with_alpha(0.10));
                     rounded(Rect::new(bar.x, bar.y, (bar.w * left).max(6.0), bar.h), 3.0, grade(left));
                 }
-                y += 36.0;
+                y += SECRET_ROW;
             }
             y += 13.0;
         }
@@ -994,6 +1051,11 @@ fn verdict_mark(at: Vec2, likes: bool) {
             draw_line(at.x - x, at.y - 5.0, at.x + x, at.y + 5.0, 2.6, ink);
         }
     }
+}
+
+/// Ремёсла, за которые уже брался или о которых что-то слышал.
+fn begun(s: &Settler) -> impl Iterator<Item = Craft> {
+    Craft::ALL.into_iter().filter(|&c| s.stung_by(c))
 }
 
 /// Сколько человек знает о мире, не считая ремёсел и тщетного.

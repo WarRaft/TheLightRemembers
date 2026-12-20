@@ -11,7 +11,8 @@ use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Make, Outburst, Piece, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit};
 
-pub const TORCH_TICKS: u32 = 900;
+/// Палка горит быстро, и в руке, и воткнутая в землю.
+pub const TORCH_TICKS: u32 = 600;
 /// Сколько тиков человек выдерживает в полной темноте.
 pub const FEAR_MAX: u32 = 150;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,10 +27,14 @@ pub enum Item {
     Fruit(Fruit),
     /// Порция похлёбки из плодов этого вида.
     Stew(Kind),
+    /// Мера масла.
+    Oil,
+    /// Лампа, которую ещё не поставили.
+    Lamp,
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 6;
+    const PLAIN: usize = Cut::ALL.len() + 8;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
@@ -39,6 +44,8 @@ impl Item {
             Item::Pelt => Cut::ALL.len() + 1,
             Item::Cube(matter) => Cut::ALL.len() + 2 + matter as usize,
             Item::Cane => Self::PLAIN - 1,
+            Item::Oil => Self::PLAIN - 2,
+            Item::Lamp => Self::PLAIN - 3,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -68,7 +75,8 @@ impl Item {
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
             Item::Cane => 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
-            Item::Stew(_) => hands,
+            Item::Stew(_) | Item::Lamp => hands,
+            Item::Oil => 2 * hands,
             Item::Cube(_) => LAYER * hands,
         }
     }
@@ -89,6 +97,8 @@ impl Item {
                 format!("{size}{} плод", f.kind.label())
             }
             Item::Stew(_) => "похлёбка".into(),
+            Item::Oil => "масло".into(),
+            Item::Lamp => "лампа".into(),
         }
     }
 }
@@ -265,6 +275,12 @@ pub enum Goal {
     Sow(Hex),
     /// Обложить костёр кирпичом.
     Line,
+    /// Сложить печь.
+    Raise(Hex),
+    /// Выдавить масло.
+    Press,
+    /// Сделать лампу.
+    Lamp,
     /// Слепить горшок.
     Mould,
     /// Поставить горшок в огонь.
@@ -295,7 +311,7 @@ pub enum Goal {
     Shout,
     /// Обойти кромку света, пока тьма давит.
     Watch(Hex),
-    /// Отогнать стуком тень от фонаря; место, откуда слышно.
+    /// Отогнать стуком тень от лампы; место, откуда слышно.
     Drive(Hex),
     /// Удержать того, кто уходит во тьму.
     Rouse(u32),
@@ -341,6 +357,7 @@ impl Goal {
             | Goal::Inscribe(h)
             | Goal::Lay(h)
             | Goal::Sow(h)
+            | Goal::Raise(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -389,6 +406,9 @@ impl Goal {
                 | Goal::Lay(_)
                 | Goal::Sow(_)
                 | Goal::Line
+                | Goal::Raise(_)
+                | Goal::Press
+                | Goal::Lamp
                 | Goal::Forge
                 | Goal::Stoke
                 | Goal::Haft
@@ -421,6 +441,9 @@ impl Goal {
             Goal::Lay(_) => "замостить землю",
             Goal::Sow(_) => "посадить плод",
             Goal::Line => "обложить костёр",
+            Goal::Raise(_) => "сложить печь",
+            Goal::Press => "выдавить масло",
+            Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
             Goal::Stoke => "подбросить горючей руды",
             Goal::Haft => "насадить тесло",
@@ -457,8 +480,8 @@ impl Goal {
             Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
             Goal::Refuel(Hex::ORIGIN) => "накормить костёр",
-            Goal::Refuel(_) => "заправить фонарь",
-            Goal::Build(_) => "поставить фонарь",
+            Goal::Refuel(_) => "заправить лампу",
+            Goal::Build(_) => "поставить свет",
             Goal::Furnish(Piece::Bed, _) => "обзавестись постелью",
             Goal::Furnish(Piece::Table, _) => "сделать общий стол",
             Goal::Furnish(Piece::Bench, _) => "сделать себе лавку",

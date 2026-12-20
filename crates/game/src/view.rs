@@ -10,8 +10,8 @@ use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Blaze, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Make, Matter, Piece, Settler, Shade, Tablet,
-    Terrain, Tile, World, noise, record, sleep, world,
+    Action, Blaze, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Piece, Settler, Shade,
+    Tablet, Terrain, Tile, World, noise, record, sleep, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
@@ -422,7 +422,7 @@ impl View {
         }
     }
 
-    /// Свет, который тени тянут из фонарей.
+    /// Свет, который тени тянут из ламп.
     fn draw_sips(&self, world: &World, camera: &Camera) {
         for s in world.shades() {
             let Some(lamp) = s.drinks else { continue };
@@ -443,6 +443,7 @@ impl View {
         enum Thing<'a> {
             Plant(Hex, &'a Tile),
             Light(usize),
+            Kiln(&'a Kiln),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
             Tablet(&'a Tablet),
@@ -465,6 +466,9 @@ impl View {
         }
         for (i, lamp) in world.lamps().iter().enumerate() {
             things.push((lamp.pos.to_plane().into(), Thing::Light(i)));
+        }
+        if let Some(kiln) = world.kiln() {
+            things.push((kiln.pos.to_plane().into(), Thing::Kiln(kiln)));
         }
         for f in world.furniture() {
             things.push((place(world, f.pos), Thing::Furniture(f)));
@@ -498,7 +502,8 @@ impl View {
                     self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
                 }
-                Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
+                Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
+                Thing::Kiln(kiln) => self.draw_kiln(world, p, camera.zoom, kiln),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
@@ -769,7 +774,9 @@ impl View {
         let look = self.look(Hex::ORIGIN);
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
         let [raw, fired] = world.crock_grades();
-        if let Some(dryness) = world.drying() {
+        // Что обжигают в печи, того снаружи не видно.
+        let inside = world.baking() && world.forge_place() != Hex::ORIGIN;
+        if let Some(dryness) = world.drying().filter(|_| !inside) {
             let at = if world.baking() { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
             produce::crock(&pen, at, 0.24, produce::raw_clay(dryness, raw), look);
         }
@@ -777,7 +784,7 @@ impl View {
             produce::shards(&pen, vec2(0.42, -0.50), 0.13, look);
         }
         if let Some(wear) = world.crock() {
-            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired), world.pot(), look);
+            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look);
         }
     }
 
@@ -799,15 +806,46 @@ impl View {
         }
     }
 
-    fn draw_lantern(&self, p: Vec2, z: f32, lit: bool, i: usize) {
-        shadow(p, z * 0.25);
-        let iron = Color::new(0.26, 0.21, 0.19, 1.0);
-        let top = p.y - z * 1.05;
-        draw_line(p.x, p.y, p.x, top, z * 0.10, iron);
-        draw_rectangle(p.x - z * 0.20, top - z * 0.36, z * 0.40, z * 0.40, iron);
-        if lit {
-            draw_rectangle(p.x - z * 0.14, top - z * 0.30, z * 0.28, z * 0.28, FLAME);
-            self.flame(vec2(p.x, top - z * 0.06), z * 0.16, i as f32);
+    /// Лампа стоит на колышке, а факел — просто палка, воткнутая в землю, и видно, сколько её осталось.
+    fn draw_lamp(&self, p: Vec2, z: f32, lamp: &Lamp, i: usize) {
+        let look = self.look(lamp.pos);
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
+        shadow(p, z * 0.20);
+        if !lamp.oil {
+            let top = vec2(0.03, 0.30 + 0.55 * (lamp.fuel / lamp.capacity()).clamp(0.0, 1.0));
+            pen.limb(vec2(0.0, -0.02), top, 0.07, wood);
+            self.flame(pen.to_screen(top), z * 0.26, i as f32);
+            return;
+        }
+        pen.limb(vec2(0.0, -0.02), vec2(0.0, 0.62), 0.10, wood);
+        for side in [-1.0, 1.0] {
+            pen.limb(vec2(0.0, 0.42), vec2(side * 0.18, 0.66), 0.06, wood);
+        }
+        let (at, r) = (vec2(0.0, 0.80), 0.22);
+        produce::lamp(&pen, at, r, look);
+        if lamp.fuel > 0.0 {
+            self.flame(pen.to_screen(at + produce::wick() * r), z * 0.20, i as f32);
+        }
+    }
+
+    fn draw_kiln(&self, world: &World, p: Vec2, z: f32, kiln: &Kiln) {
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        shadow(p, z * 0.75);
+        let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
+        let glow = kiln.lit().then(|| match world.white_hot() {
+            true => Color::new(0.90 + 0.10 * beat, 0.95, 1.0, 1.0),
+            false => Color::new(1.0, 0.42 + 0.14 * beat, 0.10, 1.0),
+        });
+        produce::kiln(&pen, &kiln.bricks, kiln.done, glow, self.look(kiln.pos));
+        if kiln.done && kiln.lit() {
+            // Огонь гудит внутри, наружу вырываются лишь язычок да дым.
+            self.flame(pen.to_screen(vec2(0.0, 0.92)), z * 0.14, 3.0);
+            for k in 0..4 {
+                let rise = (self.time * 0.25 + k as f32 / 4.0).fract();
+                let at = vec2((self.time + 2.0 * k as f32).sin() * 0.10 * rise, 1.05 + 1.1 * rise);
+                pen.dot(at, 0.06 + 0.10 * rise, Color::new(0.55, 0.53, 0.55, 0.26 * (1.0 - rise)));
+            }
         }
     }
 

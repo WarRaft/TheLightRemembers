@@ -17,7 +17,7 @@ use crate::settler::{FEAR_MAX, Side, Trait, Wear};
 use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
 use crate::soil::{LAYER, Matter};
-use crate::world::{LAMP_COST, STEP_TICKS, TORCH_MIN_FUEL};
+use crate::world::{STEP_TICKS, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Shade, Slots, Terrain, Tide, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
@@ -308,6 +308,7 @@ impl World {
             self.weigh_records(i, &mut options);
             self.weigh_crafts(i, &mut options);
             self.weigh_clay(i, &mut options);
+            self.weigh_oil(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
@@ -533,7 +534,7 @@ impl World {
         let low = 1.0 - self.lamps[0].fuel / self.lamps[0].capacity();
         let wants = s.assays.iter().any(|a| s.knows_burning(a.ore)) && safe && s.carry.is_none();
         // Раскалить костёр хотят и ради металла, который иначе не взять.
-        let smelt = !self.sweltering() && self.lacks_heat(s);
+        let smelt = !self.white_hot() && self.lacks_heat(s);
         if wants && (low > 0.35 || smelt) && coal() {
             let begun = if s.goal == Goal::Stoke { 0.1 } else { 0.0 };
             let eager = if smelt { 0.4 } else { 0.0 };
@@ -756,11 +757,9 @@ impl World {
 
     fn weigh_lights(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        let sticks = self.stock(Item::Wood(Cut::Stick)) + s.carried(Item::Wood(Cut::Stick));
-        if s.carry.is_some_and(|c| !matches!(c.0, Item::Wood(_))) || self.fuel_for(s, 5.0).is_none() {
-            return;
-        }
-        // В прилив дорогу к дальнему фонарю может отрезать тьмой.
+        let has = |item| self.stock(item) + s.carried(item) > 0;
+        let holds = |fits: fn(Item) -> bool| s.carry.is_none_or(|c| fits(c.0));
+        // В прилив дорогу к дальней лампе может отрезать тьмой.
         let mut known = None;
         let mut near = |hex: Hex| {
             let dist = known.get_or_insert_with(|| self.reachable(s.pos, s.torch > 0 || s.heedless()));
@@ -768,13 +767,27 @@ impl World {
         };
         for lamp in &self.lamps {
             let empty = 1.0 - lamp.fuel / lamp.capacity();
-            if empty > 0.3 && s.holds(Truth::Burns(Fuel::Wood)) && !self.claimed(i, lamp.pos) && near(lamp.pos) {
+            let able = match lamp.oil {
+                true => holds(|i| i == Item::Oil) && has(Item::Oil),
+                false => {
+                    lamp.pos == Hex::ORIGIN && holds(|i| matches!(i, Item::Wood(_))) && self.fuel_for(s, 5.0).is_some()
+                }
+            };
+            if able && empty > 0.3 && s.holds(Truth::Burns(Fuel::Wood)) && !self.claimed(i, lamp.pos) && near(lamp.pos)
+            {
                 // Погаснет костёр — погибнут все.
                 let weight = if lamp.pos == Hex::ORIGIN { 1.7 } else { 1.0 };
                 options.push((Goal::Refuel(lamp.pos), empty * weight));
             }
         }
-        if sticks >= LAMP_COST && s.holds(Truth::FireParts) && s.holds(Truth::Burns(Fuel::Wood)) {
+        let light = s.holds(Truth::FireParts) && s.holds(Truth::Burns(Fuel::Wood));
+        let lamp = has(Item::Lamp) && holds(|i| i == Item::Lamp);
+        if lamp && light && self.sites.is_empty() {
+            let spot = if let Goal::Build(hex) = s.goal { Some(hex) } else { self.lamp_spot(s) };
+            options.extend(spot.filter(|&h| !self.claimed(i, h)).map(|h| (Goal::Build(h), 0.45)));
+        }
+        let stake = has(Item::Wood(Cut::Stick)) && holds(|i| i == Item::Wood(Cut::Stick));
+        if (lamp || stake) && light {
             for &site in self.sites.iter().filter(|&&h| !self.claimed(i, h)) {
                 if !near(site) {
                     continue;
@@ -965,12 +978,12 @@ impl World {
 
     /// Насколько мало дров, если мерить огнём, а не штуками.
     pub(crate) fn fuel_need(&self) -> f32 {
-        (1.0 - self.firewood() / (15.0 + 8.0 * self.lamps.len() as f32)).max(0.0)
+        (1.0 - self.firewood() / 23.0).max(0.0)
     }
 
-    /// Палки нужны на факелы и фонари.
+    /// Палки нужны на факелы.
     fn stick_need(&self) -> f32 {
-        let want = 8.0 + self.sites.len() as f32 * LAMP_COST as f32;
+        let want = 8.0 + self.sites.len() as f32;
         0.8 * (1.0 - self.stock(Item::Wood(Cut::Stick)) as f32 / want).max(0.0)
     }
 

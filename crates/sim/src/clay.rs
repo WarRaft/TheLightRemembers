@@ -4,7 +4,7 @@
 use crate::craft::Craft;
 use crate::settler::Trait;
 use crate::soil::{LAYER, Matter, prevailing};
-use crate::{Goal, Hex, Item, Settler, Thing, Tool, Truth, World};
+use crate::{Goal, Item, Settler, Thing, Tool, Truth, World};
 
 /// Столько глины уходит на горшок.
 pub(crate) const POT_CLAY: u32 = 3;
@@ -12,13 +12,23 @@ pub(crate) const CLAY: Item = Item::Cube(Matter::Clay);
 /// Сколько тиков у костра лежат черепки.
 const SHARD_TICKS: u64 = 1_800;
 
+/// Готовый горшок.
+#[derive(Clone, Copy, Debug)]
+struct Crock {
+    /// Сколько раз в нём варили.
+    uses: u32,
+    /// Из какой он глины.
+    grade: u8,
+    /// Обожжён в печи: стенки блестят, и служит он дольше.
+    glazed: bool,
+}
+
 /// Что из глины есть у костра.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Ware {
     /// Вылепленный горшок: сколько тиков он уже сохнет и из какой глины.
     raw: Option<(u32, u8)>,
-    /// Готовый горшок: сколько раз в нём варили и из какой он глины.
-    crock: Option<(u32, u8)>,
+    crock: Option<Crock>,
     shards_until: u64,
 }
 
@@ -30,12 +40,22 @@ impl World {
 
     /// Готовый горшок: 0 — новый, к 1 вот-вот треснет.
     pub fn crock(&self) -> Option<f32> {
-        self.ware.crock.map(|(n, grade)| n as f32 / self.earth.strength(grade) as f32)
+        self.ware.crock.map(|c| c.uses as f32 / self.lasting(c) as f32)
+    }
+
+    /// Сколько варок выдержит такой горшок.
+    fn lasting(&self, crock: Crock) -> u32 {
+        self.earth.strength(crock.grade) * if crock.glazed { 3 } else { 2 } / 2
+    }
+
+    /// Блестит ли горшок: такой вышел из печи.
+    pub fn glazed(&self) -> bool {
+        self.ware.crock.is_some_and(|c| c.glazed)
     }
 
     /// Сорт глины у сохнущего и у готового горшка.
     pub fn crock_grades(&self) -> [u8; 2] {
-        [self.ware.raw, self.ware.crock].map(|w| w.map_or(0, |w| w.1))
+        [self.ware.raw.map_or(0, |w| w.1), self.ware.crock.map_or(0, |c| c.grade)]
     }
 
     /// Нет ни горшка, ни заготовки.
@@ -69,6 +89,11 @@ impl World {
         let Some(dryness) = self.drying() else {
             return false;
         };
+        let glazed = self.furnace().is_some();
+        if self.furnace().is_some_and(|k| !k.lit()) {
+            return false;
+        }
+        self.notice_brick(i);
         let grade = self.ware.raw.take().map_or(0, |raw| raw.1);
         let name = self.settlers[i].name;
         if dryness < 1.0 {
@@ -82,7 +107,7 @@ impl World {
             self.stats.cracked += 1;
         } else {
             self.witness(i, Truth::DryHardens);
-            (self.ware.crock, self.ware.shards_until) = (Some((0, grade)), 0);
+            (self.ware.crock, self.ware.shards_until) = (Some(Crock { uses: 0, grade, glazed }), 0);
             self.stats.pots += 1;
             self.deed(i, crate::Deed::Haul, None);
             self.log(format!("{name}: горшок готов, теперь можно варить"));
@@ -92,9 +117,10 @@ impl World {
 
     /// Каждая варка старит горшок.
     pub(crate) fn wear_crock(&mut self) {
-        let Some((uses, grade)) = &mut self.ware.crock else { return };
-        *uses += 1;
-        if *uses >= self.earth.strength(*grade) {
+        let Some(crock) = &mut self.ware.crock else { return };
+        crock.uses += 1;
+        let crock = *crock;
+        if crock.uses >= self.lasting(crock) {
             self.ware.crock = None;
             self.ware.shards_until = self.tick + SHARD_TICKS;
             self.log("Старый горшок раскололся".into());
@@ -103,12 +129,12 @@ impl World {
 
     /// Пережил ли горшок из тёмной глины срок, за который светлый раскололся бы.
     pub(crate) fn outlasted(&self) -> bool {
-        self.ware.crock.is_some_and(|(uses, grade)| grade == 2 && uses > self.earth.strength(0))
+        self.ware.crock.is_some_and(|c| c.grade == 2 && !c.glazed && c.uses > self.earth.strength(0))
     }
 
     #[cfg(test)]
     pub(crate) fn give_crock(&mut self) {
-        self.ware.crock = Some((0, 1));
+        self.ware.crock = Some(Crock { uses: 0, grade: 1, glazed: false });
     }
 
     /// Нужна ли поселению глина.
@@ -118,6 +144,7 @@ impl World {
             _ if have >= LAYER => 0.0,
             _ if self.potless() => 0.45,
             _ if self.wants_bricks() => 0.30,
+            _ if have == 0 && self.wants_bowl() => 0.30,
             _ => 0.0,
         }
     }
@@ -159,6 +186,6 @@ impl World {
     /// Стоит ли горшок в огне прямо сейчас.
     pub fn baking(&self) -> bool {
         let at_it = |s: &Settler| s.plan.front() == Some(&crate::Action::Harden) && s.work > 0;
-        self.settlers.iter().any(|s| at_it(s) && s.pos.distance(Hex::ORIGIN) <= 1)
+        self.settlers.iter().any(|s| at_it(s) && s.pos.distance(self.forge_place()) <= 1)
     }
 }

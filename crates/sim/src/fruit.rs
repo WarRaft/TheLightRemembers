@@ -4,13 +4,15 @@
 //! и становится законом: один цвет и одна форма — всегда одно и то же. Но для
 //! людей свойства нет, пока его никто не узнал, и само оно себя не выдаёт.
 
-use crate::lore::Belief;
+use crate::lore::{Belief, Truth};
 use crate::settler::Trait;
 use crate::world::GROWTH_MAX;
 use crate::{Item, Settler, Terrain, World, noise};
 
 const INEDIBLE: &str = "сырым не съесть";
 const FEELING_TICKS: u64 = 1_500;
+/// Доля жирных видов.
+const OILY: f32 = 0.2;
 /// С такого голода едят и то, от чего было плохо.
 const STARVING: f32 = 85.0;
 
@@ -180,12 +182,14 @@ pub struct Savour {
     pub gift: Gift,
     /// От -1, вреда, до 1, пользы.
     pub force: f32,
+    /// Жирный: из такого давят масло. Сырой и варёный одинаково пачкают пальцы.
+    pub oily: bool,
 }
 
 impl Savour {
     pub fn label(&self) -> String {
         if !self.edible {
-            return INEDIBLE.into();
+            return if self.oily { format!("{INEDIBLE}, жирный") } else { INEDIBLE.into() };
         }
         let taste = match self.taste {
             t if t > 0.35 => Some("сладкий"),
@@ -196,7 +200,8 @@ impl Savour {
             s if s < 35.0 => "почти не сытный",
             _ => "утоляет голод",
         };
-        let parts: Vec<&str> = [self.effect(), Some(filling), taste].into_iter().flatten().collect();
+        let fat = self.oily.then_some("жирный");
+        let parts: Vec<&str> = [self.effect(), Some(filling), taste, fat].into_iter().flatten().collect();
         parts.join(", ")
     }
 
@@ -255,6 +260,10 @@ impl Law {
         // До первого горшка живут тем, чего больше всего и что уносят в одной руке: иначе никто бы не дожил.
         let handy = |k: &Kind| size_of(seed, k.index()) != Size::Big;
         let staples = [staple(seed, |_| true), staple(seed, handy)];
+        // Хоть один нередкий вид жирный в любом мире: иначе до лампы не дойти.
+        let mut common: Vec<Kind> = Kind::all().collect();
+        common.sort_by(|a, b| abundance(seed, *b).total_cmp(&abundance(seed, *a)));
+        let oily = Some(common[(noise::hash(seed ^ 349, 0, 0, 0) % 4) as usize].index());
         std::array::from_fn(|i| {
             let roll = |salt: u64, k| noise::hash01(seed ^ salt, i as i64, k, 0);
             let nature = Nature {
@@ -273,12 +282,20 @@ impl Law {
                     gift: gifts[(roll(salt, 2) * 5.0) as usize],
                     // Сильное встречается реже слабого.
                     force: swing * swing.abs(),
+                    oily: oily == Some(i) || roll(347, 0) < OILY,
                 }
             };
             // В одном мире сырым не съесть каждый седьмой вид, в другом почти каждый второй.
             let tough = 0.15 + 0.25 * noise::hash01(seed ^ 331, 0, 0, 0);
             let raw = match staples.iter().all(|s| s.is_none_or(|s| s.index() != i)) && roll(337, 0) < tough {
-                true => Savour { edible: false, satiety: 0.0, taste: 0.0, gift: Gift::Vigor, force: 0.0 },
+                true => Savour {
+                    edible: false,
+                    satiety: 0.0,
+                    taste: 0.0,
+                    gift: Gift::Vigor,
+                    force: 0.0,
+                    oily: savour(223, 0.0, 0.0).oily,
+                },
                 false => savour(227, 20.0, 70.0),
             };
             Law { nature, raw, stewed: savour(223, 45.0, 85.0), tried: [false; 2] }
@@ -395,6 +412,10 @@ impl World {
     /// Стоит ли нести домой: если сырым противно, может, хоть сварить.
     pub(crate) fn worth_carrying(&self, s: &Settler, kind: Kind) -> f32 {
         let stewed = |stewed| self.esteem(s, Food { kind, stewed });
+        // Жирное пойдёт на масло, каким бы оно ни было на вкус.
+        if s.holds(Truth::Press) && s.knows_fat(kind) {
+            return stewed(false).max(stewed(true)).max(0.5);
+        }
         // Варить не в чем, а сырым не съесть: такое и нести незачем.
         if self.crock().is_none() && self.too_tough(s, kind) {
             return 0.0;

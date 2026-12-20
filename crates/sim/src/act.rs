@@ -6,12 +6,13 @@ use crate::fruit::{Place, Size};
 use crate::house::{BED_FIBER, Furniture};
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
+use crate::oil::OIL_FIRE;
 use crate::plan::{Into, Who};
 use crate::settler::{Garment, Side, TORCH_TICKS, Trait};
 use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
-use crate::world::{LAMP_COST, Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
+use crate::world::{Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
 const PICK_TICKS: u32 = 25;
@@ -28,6 +29,9 @@ const BIND_TICKS: u32 = 100;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
 const STOKE_TICKS: u32 = 15;
+const PRESS_TICKS: u32 = 110;
+const LAMP_TICKS: u32 = 130;
+const STAKE_TICKS: u32 = 20;
 const HARDEN_TICKS: u32 = 120;
 const BAKE_TICKS: u32 = 140;
 const SOW_TICKS: u32 = 45;
@@ -214,6 +218,8 @@ impl World {
                         "Смотрите, горит!"
                     } else if item == CLAY {
                         "Ком стал как камень!"
+                    } else if self.settlers[i].speech.is_some_and(|s| s.0 == "Жир вспыхнул!") {
+                        "Жир вспыхнул!"
                     } else {
                         "Нет, это не горит"
                     };
@@ -256,7 +262,7 @@ impl World {
                 if self.twist(i) { Done } else { Failed }
             }
             Action::Forge => {
-                if self.settlers[i].ore.is_none() || !self.hot() {
+                if self.settlers[i].ore.is_none() || !self.forge_lit() {
                     return Failed;
                 }
                 if !labour(work, FORGE_TICKS) {
@@ -269,6 +275,24 @@ impl World {
                     return Going;
                 }
                 if self.stoke(i) { Done } else { Failed }
+            }
+            Action::Press(fruit, n) => {
+                if self.settlers[i].carried(Item::Fruit(fruit)) < n || !self.settlers[i].has_stone {
+                    return Failed;
+                }
+                if !labour(work, PRESS_TICKS) {
+                    return Going;
+                }
+                if self.press(i, fruit, n) { Done } else { Failed }
+            }
+            Action::Lamp => {
+                if self.settlers[i].carried(CLAY) == 0 || !self.hot() {
+                    return Failed;
+                }
+                if !labour(work, LAMP_TICKS) {
+                    return Going;
+                }
+                if self.make_lamp(i) { Done } else { Failed }
             }
             Action::Haft => {
                 if self.settlers[i].blade.is_none() {
@@ -352,7 +376,7 @@ impl World {
                 if self.mould(i) { Done } else { Failed }
             }
             Action::Harden => {
-                if self.drying().is_none() || !self.hot() {
+                if self.drying().is_none() || !self.forge_lit() {
                     return Failed;
                 }
                 if !labour(work, HARDEN_TICKS) {
@@ -444,6 +468,8 @@ impl World {
                 *self.stock_mut(Item::Stew(kind)) += STEW_PER_POT;
                 self.stats.stews += 1;
                 self.served(i, kind);
+                self.drip(i, kind);
+                self.notice_brick(i);
                 self.wear_crock();
                 if !self.is_high() && self.tick > self.table_until + TABLE_PAUSE {
                     self.table_until = self.tick + TABLE_TICKS;
@@ -851,21 +877,32 @@ impl World {
             }
             Action::Craft(piece, hex) => self.craft(i, piece, hex, work),
             Action::Stuff(hex) => self.stuff(i, hex, work),
-            Action::Build(hex) => {
-                let wood = self.settlers[i].carried(Item::Wood(Cut::Stick));
-                if !self.sites.contains(&hex) || wood < LAMP_COST {
+            Action::Build(item, hex) => {
+                let asked = self.sites.contains(&hex);
+                let free =
+                    self.is_safe(hex) && self.lamps.iter().all(|l| l.pos != hex) && self.furniture_at(hex).is_none();
+                let lamp = item == Item::Lamp;
+                let Some(left) = self.settlers[i].carried(item).checked_sub(1) else { return Failed };
+                if !free || !(asked || lamp) {
                     return Failed;
                 }
-                let left = wood - LAMP_COST;
-                let (_, fuel) = self.kindle(i, Cut::Stick, LAMP_COST, f32::MAX);
-                self.settlers[i].carry = (left > 0).then_some((Item::Wood(Cut::Stick), left));
+                if !labour(work, STAKE_TICKS) {
+                    return Going;
+                }
+                let fuel = if lamp { OIL_FIRE } else { self.kindle(i, Cut::Stick, 1, f32::MAX).1 };
+                self.settlers[i].carry = (left > 0).then_some((item, left));
                 self.sites.retain(|&h| h != hex);
-                self.lamps.push(Lamp { pos: hex, fuel });
+                self.lamps.push(Lamp { pos: hex, fuel, oil: lamp });
                 let name = self.settlers[i].name;
-                self.log(format!("{name}: новый фонарь горит"));
+                self.log(format!("{name}: {}", if lamp { "лампа горит" } else { "факел воткнут в землю" }));
                 Done
             }
         }
+    }
+
+    /// Горит ли огонь там, где куют и обжигают.
+    fn forge_lit(&self) -> bool {
+        self.furnace().map_or_else(|| self.hot(), |k| k.lit())
     }
 
     /// Тот, с кем говорят, если он здесь и в состоянии слушать.
@@ -1122,6 +1159,17 @@ impl World {
                 }
             }
             Into::Hearth => return Failed,
+            Into::Kiln(hex) => {
+                let Item::Wood(cut) = item else { return Failed };
+                if self.furnace().is_none_or(|k| k.pos != hex) {
+                    return Failed;
+                }
+                let (used, fire) = self.kindle(i, cut, n, f32::MAX);
+                n = used;
+                if let Some(kiln) = &mut self.kiln {
+                    kiln.feed(fire);
+                }
+            }
             Into::Pot if self.crock().is_none() => return Failed,
             Into::Pot => match (self.pot, item) {
                 (None, Item::Fruit(f)) => self.pot = Some(f.kind),
@@ -1131,7 +1179,16 @@ impl World {
                 let Some(k) = self.lamps.iter().position(|l| l.pos == hex) else {
                     return Failed;
                 };
+                // Лампа горит маслом, а факел в земле не кормят: его проще сменить.
+                if k > 0 && (item != Item::Oil || !self.lamps[k].oil) {
+                    return Failed;
+                }
                 let fire = match (item, Fuel::of(item)) {
+                    (Item::Oil, _) => OIL_FIRE * n as f32,
+                    (Item::Fruit(f), _) if self.savour(crate::Food { kind: f.kind, stewed: false }).oily => {
+                        self.flare(i);
+                        0.6 * n as f32
+                    }
                     (Item::Wood(cut), _) => {
                         // Сколько поленьев понадобится, заранее не угадать: подбрасывают по одному.
                         let (used, fire) = self.kindle(i, cut, n, self.lamps[k].capacity() - self.lamps[k].fuel);

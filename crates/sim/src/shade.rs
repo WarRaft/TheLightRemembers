@@ -27,9 +27,9 @@ pub(crate) const WRESTLE_TICKS: u32 = 10;
 const WARY_DISTANCE: u32 = 5;
 /// А в прилив подбирается к самой кромке.
 const TIDE_DISTANCE: u32 = 2;
-/// Сколько дров тень высасывает из фонаря за тик: сытого хватает ненадолго.
+/// Сколько дров тень высасывает из лампы за тик: сытого хватает ненадолго.
 const SIP: f32 = 1.0 / 40.0;
-/// Издалека ли тень чует фонарь.
+/// Издалека ли тень чует лампу.
 const THIRST_RANGE: u32 = 24;
 const LOSE_INTEREST: u32 = 26;
 /// Сколько тиков тень бродит рядом, если ей ничего не досталось.
@@ -46,7 +46,7 @@ pub const MELT_MAX: f32 = FEAR_MAX as f32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ilk {
-    /// Гасит факелы, а в прилив пьёт фонари.
+    /// Гасит факелы, а в прилив пьёт лампы.
     Snuffer,
     /// Хватает тех, кто остался без света.
     Snatcher,
@@ -498,7 +498,7 @@ impl World {
         }
     }
 
-    /// Фонарь, к которому тянет эту тень, и круг его света.
+    /// Лампа, к которой тянет эту тень, и круг его света.
     /// Костёр тени не по зубам, а жажда бывает только у гасящих и только в прилив.
     fn lamp_to_drink(&self, k: usize) -> Option<(Hex, u32)> {
         let Shade { ilk, pos, scare, calls, burnt, .. } = self.shades[k];
@@ -524,7 +524,7 @@ impl World {
         lamp.fuel = (lamp.fuel - SIP).max(0.0);
         if lamp.fuel == 0.0 {
             self.stats.snuffed += 1;
-            self.log("Тень выпила фонарь".into());
+            self.log("Тень выпила свет лампы".into());
         }
     }
 

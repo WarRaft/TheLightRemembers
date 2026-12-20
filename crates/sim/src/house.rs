@@ -244,6 +244,7 @@ impl World {
             && !self.sites.contains(&hex)
             && self.chores.iter().all(|c| c.0 != hex)
             && self.lamps.iter().all(|l| l.pos != hex)
+            && self.kiln.as_ref().is_none_or(|k| k.pos != hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))
     }
 
@@ -279,7 +280,7 @@ impl World {
     /// Стол непроходим, поэтому он не должен ничего перегородить,
     /// а вокруг него нужно место для лавок.
     pub(crate) fn table_spot(&self) -> Option<Hex> {
-        let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable());
+        let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable()) && !self.blocked(h);
         let home = self.around_fire(HOME_RADIUS);
         ring(3)
             .filter(|&h| self.vacant(h) && home.contains(&h) && self.settlers.iter().all(|s| s.pos != h))

@@ -261,6 +261,7 @@ impl World {
             || self.hallowed(hex)
             || self.sites.contains(&hex)
             || self.lamps.iter().any(|l| l.pos == hex)
+            || self.kiln.as_ref().is_some_and(|k| k.pos == hex)
     }
 
     /// Копают ли здесь без просьбы: двор берегут.
@@ -400,12 +401,16 @@ impl World {
 
     /// Нужны ли ещё кирпичи и знает ли кто-нибудь, как их делать.
     pub(crate) fn wants_bricks(&self) -> bool {
-        self.hearth.len() < HEARTH && self.settlers.iter().any(|s| s.holds(Truth::Burns(Fuel::Clay)))
+        let baker = |s: &Settler| s.holds(Truth::Burns(Fuel::Clay));
+        (self.hearth.len() < HEARTH || self.wants_kiln()) && self.settlers.iter().any(baker)
     }
 
     /// Сколько кирпичей нести к костру за раз: что лежит в запасе или сколько обжигают.
     pub(crate) fn bricks_for(&self, s: &Settler) -> u32 {
-        let space = (HEARTH - self.hearth.len()) as u32;
+        self.load_of_bricks(s, (HEARTH - self.hearth.len()) as u32)
+    }
+
+    pub(crate) fn load_of_bricks(&self, s: &Settler, space: u32) -> u32 {
         let held = s.carried(Item::Cube(Matter::Brick));
         let ready = if held > 0 { held } else { self.cubes_in_stock(Matter::Brick) };
         space.min(if ready > 0 { ready } else { LAYER })
@@ -472,7 +477,7 @@ impl World {
     /// Копать и мостить по просьбе, ровнять двор, обкладывать костёр кирпичом.
     pub(crate) fn weigh_soil(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if matches!(s.goal, Goal::Lay(_) | Goal::Line) {
+        if matches!(s.goal, Goal::Lay(_) | Goal::Line | Goal::Raise(_)) {
             return options.push((s.goal, 0.6));
         }
         if self.is_high() || s.carry.is_some_and(|c| !matches!(c.0, Item::Cube(_))) {
@@ -501,6 +506,7 @@ impl World {
         if self.hearth.len() < HEARTH && s.carry.is_none() && fed && ready && !busy(Goal::Line) {
             options.push((Goal::Line, 0.34));
         }
+        self.weigh_kiln(i, options);
         let enough = self.cubes_in_stock(Matter::Turf) + self.spare(Matter::Clay) >= LAYER;
         if let Some(hex) = self.hollow().filter(|&h| enough && !busy(Goal::Lay(h)) && walk(h).is_some()) {
             options.push((Goal::Lay(hex), 0.26));
@@ -515,6 +521,7 @@ impl World {
                 self.store_cubes(&cubes);
             }
             Into::Hearth => return self.line_hearth(i, n),
+            Into::Kiln(hex) => return matter == Matter::Brick && self.raise_kiln(i, n, hex),
             Into::Lamp(_) => {
                 let Some(fuel) = Fuel::of(Item::Cube(matter)) else { return false };
                 self.witness(i, Truth::Burns(fuel));

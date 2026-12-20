@@ -16,7 +16,7 @@ impl World {
     fn walkable(&self, hex: Hex, bold: bool) -> bool {
         hex != Hex::ORIGIN
             && match self.tiles.get(&hex) {
-                Some(tile) => tile.terrain.passable() && (bold || self.is_safe(hex)) && self.table() != Some(hex),
+                Some(tile) => tile.terrain.passable() && (bold || self.is_safe(hex)) && !self.blocked(hex),
                 None => bold,
             }
     }
@@ -127,7 +127,7 @@ impl World {
                 return;
             }
             for next in hex.neighbors() {
-                if self.table() == Some(next) {
+                if self.blocked(next) {
                     continue;
                 }
                 let wall = self.tiles.get(&next).is_some_and(|t| !t.terrain.passable());

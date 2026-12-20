@@ -1,4 +1,5 @@
 mod figure;
+mod hint;
 mod hud;
 mod pen;
 mod produce;
@@ -38,6 +39,7 @@ async fn main() {
     let mut speed = 1;
     let mut resume_speed = 1;
     let mut debt = 0.0;
+    let mut grabbed: Option<Vec2> = None;
 
     loop {
         let dt = get_frame_time().min(0.1);
@@ -57,6 +59,16 @@ async fn main() {
             let anchor = camera.to_plane(mouse);
             camera.zoom = (camera.zoom * (wheel.signum() * 0.08).exp()).clamp(16.0, 150.0);
             camera.center += anchor - camera.to_plane(mouse);
+        }
+        // Нажатое колесо тащит карту: место, за которое взялись, остаётся под курсором.
+        if is_mouse_button_pressed(MouseButton::Middle) && !hud.covers(mouse) {
+            (grabbed, follow) = (Some(mouse), false);
+        }
+        if let Some(last) = grabbed.filter(|_| is_mouse_button_down(MouseButton::Middle)) {
+            camera.center += camera.to_plane(last) - camera.to_plane(mouse);
+            grabbed = Some(mouse);
+        } else {
+            grabbed = None;
         }
         let pointed = camera.to_plane(mouse);
         let hovered = Hex::from_plane(pointed.x, pointed.y);
