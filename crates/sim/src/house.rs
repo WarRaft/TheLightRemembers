@@ -1,7 +1,7 @@
 //! Дом: мебель, которую люди сами мастерят, сами расставляют и считают своей.
 
 use crate::plan::Action;
-use crate::{Cut, Hex, Item, Settler, Slots, Terrain, World, noise};
+use crate::{Cut, Hex, Item, Settler, Slots, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -174,15 +174,14 @@ impl World {
 
     /// Ровное свободное место. У самого огня не строят: там готовят и греются.
     pub(crate) fn vacant(&self, hex: Hex) -> bool {
-        let open = |t: &crate::Tile| {
-            matches!(t.terrain, Terrain::Grass | Terrain::Dirt) && t.pelts == 0 && t.logs == 0 && t.crop.is_none()
-        };
+        let open = |t: &crate::Tile| t.plain() && t.heap.is_empty();
         hex.distance(Hex::ORIGIN) >= 2
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)
             && self.furniture_at(hex).is_none()
             && !self.hallowed(hex)
             && !self.sites.contains(&hex)
+            && self.chores.iter().all(|c| c.0 != hex)
             && self.lamps.iter().all(|l| l.pos != hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))
     }

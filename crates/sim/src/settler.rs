@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
 use crate::society::{Deed, Grudge};
+use crate::soil::{LAYER, Matter, Pile};
 use crate::wood::{Cut, Ember, Logs};
 use crate::{Action, Hex, Outburst, Piece, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit};
@@ -17,14 +18,15 @@ pub enum Item {
     Wood(Cut),
     Fiber,
     Pelt,
-    Clay,
+    /// Кубики почвы или кирпичи; каких они сортов, см. `Settler::cubes`.
+    Cube(Matter),
     Fruit(Fruit),
     /// Порция похлёбки из плодов этого вида.
     Stew(Kind),
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 3;
+    const PLAIN: usize = Cut::ALL.len() + 5;
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * 4;
 
     pub fn index(self) -> usize {
@@ -32,7 +34,7 @@ impl Item {
             Item::Wood(cut) => cut as usize,
             Item::Fiber => Cut::ALL.len(),
             Item::Pelt => Cut::ALL.len() + 1,
-            Item::Clay => Cut::ALL.len() + 2,
+            Item::Cube(matter) => Cut::ALL.len() + 2 + matter as usize,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * 4 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * 4 + 3,
         }
@@ -62,7 +64,7 @@ impl Item {
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
             Item::Fruit(f) => f.size.fits(hands),
             Item::Stew(_) => hands,
-            Item::Clay => 1 + 2 * hands,
+            Item::Cube(_) => LAYER * hands,
         }
     }
 
@@ -71,7 +73,7 @@ impl Item {
             Item::Wood(cut) => cut.label().into(),
             Item::Fiber => "трава".into(),
             Item::Pelt => "тёмный мех".into(),
-            Item::Clay => "глина".into(),
+            Item::Cube(matter) => matter.label().into(),
             Item::Fruit(f) => {
                 let size = match f.size {
                     Size::Small => "мелкий ",
@@ -249,6 +251,10 @@ pub enum Goal {
     Stoke,
     /// Перебрать грубую вещь в доски.
     Refit(Piece, Hex),
+    /// Уложить кубики почвы на гекс.
+    Lay(Hex),
+    /// Обложить костёр кирпичом.
+    Line,
     /// Слепить горшок.
     Mould,
     /// Поставить горшок в огонь.
@@ -313,6 +319,7 @@ impl Goal {
             | Goal::Build(h)
             | Goal::Furnish(_, h)
             | Goal::Inscribe(h)
+            | Goal::Lay(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -331,6 +338,7 @@ impl Goal {
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) => true,
+            (Goal::Lay(_), Goal::Lay(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
             (Goal::Drive(_), Goal::Drive(_)) => true,
             _ => self == other,
@@ -357,6 +365,8 @@ impl Goal {
                 | Goal::Twist
                 | Goal::Bind
                 | Goal::Mould
+                | Goal::Lay(_)
+                | Goal::Line
                 | Goal::Forge
                 | Goal::Stoke
                 | Goal::Haft
@@ -386,12 +396,15 @@ impl Goal {
             Goal::Twist => "скрутить верёвку",
             Goal::Bind => "связать палку и скол",
             Goal::Mould => "слепить горшок",
+            Goal::Lay(_) => "замостить землю",
+            Goal::Line => "обложить костёр",
             Goal::Forge => "испытать руду огнём",
             Goal::Stoke => "подбросить горючей руды",
             Goal::Haft => "насадить тесло",
             Goal::Refit(..) => "перебрать в доски",
             Goal::Harden => "обжечь горшок",
-            Goal::Gather(Item::Clay, _) => "набрать глины",
+            Goal::Gather(Item::Cube(Matter::Clay), _) => "накопать глины",
+            Goal::Gather(Item::Cube(_), _) => "накопать земли",
             Goal::Gather(Item::Fiber, _) => "нарвать травы",
             Goal::Gather(Item::Pelt, _) => "подобрать мех",
             Goal::Gather(..) => "собрать плоды",
@@ -408,6 +421,7 @@ impl Goal {
             Goal::Probe(_, Thing::Rock, _) => "потрогать скалу",
             Goal::Probe(_, Thing::Water, _) => "потрогать воду",
             Goal::Probe(_, Thing::Clay, _) => "помять глину",
+            Goal::Probe(_, Thing::Turf, _) => "поковырять землю",
             Goal::Probe(_, Thing::Vein, _) => "расковырять жилу",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
@@ -490,6 +504,8 @@ pub struct Settler {
     pub(crate) read: Vec<u32>,
     /// Каких пород дрова в руках.
     pub(crate) logs: Logs,
+    /// Каких сортов почва в руках.
+    pub(crate) cubes: Pile,
     /// Что заткнуто за пояс.
     pub has_stick: bool,
     pub has_stone: bool,
@@ -580,6 +596,7 @@ impl Settler {
             assays: Vec::new(),
             read: Vec::new(),
             logs: Logs::default(),
+            cubes: Pile::default(),
             has_stick: false,
             has_stone: false,
             has_flake: false,

@@ -2,11 +2,12 @@ mod figure;
 mod hud;
 mod pen;
 mod produce;
+mod soil;
 mod view;
 
 use hud::{Command, Hud};
 use macroquad::prelude::*;
-use tlr_sim::{Hex, World, world};
+use tlr_sim::{Chore, Hex, World, world};
 use view::{Camera, View};
 
 const TICK: f32 = 1.0 / world::TICKS_PER_SECOND as f32;
@@ -73,6 +74,11 @@ async fn main() {
         }
         if on_world && is_mouse_button_pressed(MouseButton::Right) {
             world.toggle_site(hovered);
+        }
+        for (key, chore) in [(KeyCode::Q, Chore::Dig), (KeyCode::E, Chore::Fill)] {
+            if on_world && is_key_pressed(key) {
+                world.toggle_chore(hovered, chore);
+            }
         }
         for (key, value) in [(KeyCode::Key1, 1), (KeyCode::Key2, 3), (KeyCode::Key3, 10)] {
             if is_key_pressed(key) {

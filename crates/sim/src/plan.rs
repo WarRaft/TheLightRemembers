@@ -10,14 +10,15 @@ use std::collections::VecDeque;
 
 use crate::Pursuit;
 use crate::act::ROPE_FIBER;
-use crate::clay::POT_CLAY;
+use crate::clay::{CLAY, POT_CLAY};
 use crate::craft::Craft;
 use crate::fruit::Place as Grows;
 use crate::house::BED_FIBER;
-use crate::lore::{Thing, Tool, Truth};
+use crate::lore::{Fuel, Thing, Tool, Truth};
 use crate::memory::POST_WOOD;
 use crate::settler::{TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
+use crate::soil::Matter;
 use crate::world::LAMP_COST;
 use crate::{Cut, Fruit, Goal, Hex, Item, Outburst, Piece, Quest, Settler, Slots, Spell, World};
 
@@ -26,6 +27,8 @@ pub enum Into {
     Stock,
     Pot,
     Lamp(Hex),
+    /// Кирпичи вокруг костра.
+    Hearth,
 }
 
 /// Тот, к кому подходят: он сам ходит, поэтому это не точка.
@@ -64,6 +67,10 @@ pub enum Action {
     Haft,
     /// Переделать грубый стол или лавку из досок.
     Refit(Piece, Hex),
+    /// Укладывать кубики почвы на гекс.
+    Lay(Matter, u32, Hex),
+    /// Обжигать глину, что в руках.
+    Bake(u32),
     /// Лепить горшок.
     Mould,
     /// Держать горшок в огне.
@@ -163,6 +170,8 @@ struct Sketch<'a> {
     knows_torch: bool,
     /// Знает, что из полена выходит доска.
     joiner: bool,
+    /// Знает, что глина в огне каменеет.
+    baker: bool,
     /// Знает, как отбить скол, скрутить верёвку и связать топор.
     chipper: bool,
     twister: bool,
@@ -247,6 +256,8 @@ impl Sketch<'_> {
                 self.rope = true;
             }
             Action::Mould => self.spend(POT_CLAY),
+            Action::Lay(_, n, _) => self.spend(n),
+            Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Bind => (self.axe, self.stick, self.flake, self.rope) = (true, false, false, false),
             Action::Hew(n) => self.carry = Some((Item::Wood(Cut::Plank), n)),
             Action::LightTorch => (self.torch, self.fresh_torch) = (true, true),
@@ -308,7 +319,9 @@ impl Action {
             Action::Refit(piece, hex) => {
                 vec![Fact::Holding(Item::Wood(Cut::Plank), piece.wood().1), Fact::Near(hex, 1)]
             }
-            Action::Mould => vec![Fact::Holding(Item::Clay, POT_CLAY), BY_FIRE],
+            Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
+            Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
+            Action::Bake(n) => vec![Fact::Holding(CLAY, n), BY_FIRE],
             Action::Harden => vec![Fact::HandsFree, BY_FIRE],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
@@ -355,6 +368,8 @@ impl Action {
             | Action::Twist
             | Action::Bind
             | Action::Mould
+            | Action::Lay(..)
+            | Action::Bake(_)
             | Action::Forge
             | Action::Stoke
             | Action::Haft
@@ -406,6 +421,8 @@ impl Action {
             Action::Twist => "скручивать",
             Action::Bind => "вязать",
             Action::Mould => "лепить",
+            Action::Lay(..) => "укладывать",
+            Action::Bake(_) => "обжигать",
             Action::Forge => "ковать",
             Action::Stoke => "подбросить",
             Action::Haft => "насаживать",
@@ -466,11 +483,14 @@ impl Action {
                     Into::Pot => "горшок",
                     Into::Lamp(Hex::ORIGIN) => "костёр",
                     Into::Lamp(_) => "фонарь",
+                    Into::Hearth => "кладку у костра",
                 };
                 format!("{} в {place}", item.label())
             }
             Action::Extract(Tool::Hand, thing, _) => thing.object().into(),
             Action::Extract(tool, thing, _) => format!("{} {}", thing.object(), tool.label()),
+            Action::Lay(matter, n, _) => format!("{} ×{n}", matter.label()),
+            Action::Bake(_) => "глину".into(),
             Action::Hew(_) => "доски теслом".into(),
             Action::Twist => "верёвку".into(),
             Action::Bind => "топор".into(),
@@ -545,6 +565,7 @@ impl World {
             beside: None,
             heedless: s.heedless(),
             knows_torch: s.knows_torch(),
+            baker: s.holds(Truth::Burns(Fuel::Clay)),
             joiner: s.holds(Truth::Yields(Tool::Adze, Thing::Billet)),
             prospector: s.holds(Truth::Yields(Tool::Stone, Thing::Vein)),
             smith: s.holds(Truth::Blade) && self.makes(s, Craft::Smithing),
@@ -609,12 +630,21 @@ impl World {
                     Action::Extract(if sharp { Tool::Flake } else { Tool::Hand }, Thing::Grass, hex)
                 }
                 Item::Pelt => Action::PickUp(hex),
-                Item::Clay => Action::Extract(Tool::Hand, Thing::Clay, hex),
+                Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
+                Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
+                Item::Cube(Matter::Brick) => return None,
                 Item::Stew(_) => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
+            Goal::Lay(hex) => {
+                let (matter, n) = self.cubes_for(s, hex)?;
+                vec![Fact::Done(Action::Lay(matter, n, hex))]
+            }
+            Goal::Line => {
+                vec![Fact::Done(Action::Put(Item::Cube(Matter::Brick), self.bricks_for(s), Into::Hearth))]
+            }
             Goal::Mould => vec![Fact::Done(Action::Mould)],
             Goal::Forge => vec![Fact::Done(Action::Forge)],
             Goal::Stoke => vec![Fact::Done(Action::Stoke)],
@@ -743,6 +773,7 @@ impl World {
             Fact::Near(to, reach) => Action::Go { to, reach },
             Fact::Holding(item, n) if self.stock(item) >= n => Action::Take(item, n),
             Fact::Holding(Item::Wood(Cut::Plank), n) if sketch.joiner => Action::Hew(n),
+            Fact::Holding(Item::Cube(Matter::Brick), n) if sketch.baker => Action::Bake(n),
             Fact::Holding(..) => return None,
             Fact::Armed(Tool::Stone) => Action::Extract(Tool::Hand, Thing::Rock, self.nearest_rock(sketch.pos)?),
             Fact::Armed(Tool::Flake) if sketch.chipper => {

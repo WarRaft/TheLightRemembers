@@ -6,6 +6,7 @@ use tlr_sim::{Action, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Too
 
 use crate::pen::Pen;
 use crate::produce;
+use crate::soil;
 use crate::view::Look;
 
 const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
@@ -323,7 +324,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let y = 0.95 + 0.32 * blow;
             (vec2(0.22, y - 0.08), vec2(0.36, y))
         }
-        Some(Action::Pick(..) | Action::Extract(..) | Action::PickUp(_)) if working => {
+        Some(Action::Pick(..) | Action::Extract(..) | Action::PickUp(_) | Action::Lay(..)) if working => {
             let reach = (t * 6.0).sin() * 0.10;
             (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
         }
@@ -336,7 +337,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let press = (t * 5.0).sin() * 0.04;
             (vec2(0.10 + press, 0.64), vec2(0.36 - press, 0.66))
         }
-        Some(Action::Harden) if working => (vec2(0.20, 0.60), vec2(0.42, 0.58 + 0.03 * (t * 3.0).sin())),
+        Some(Action::Harden | Action::Bake(_)) if working => {
+            (vec2(0.20, 0.60), vec2(0.42, 0.58 + 0.03 * (t * 3.0).sin()))
+        }
         Some(Action::Craft(..) | Action::Refit(..)) if working => {
             (vec2(0.30, 0.42), vec2(0.36, 0.72 + 0.22 * (t * 9.0).sin()))
         }
@@ -449,7 +452,7 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
                 pen.limb(vec2(0.18, 0.58), vec2(x - 0.04, 0.98), 0.03, paint(0.50, 0.66, 0.28));
             }
         }
-        Some((Item::Clay, _)) => produce::lump(pen, vec2(0.18, 0.74), 0.17, look),
+        Some((Item::Cube(_), _)) => soil::stack(pen, vec2(0.20, 0.72), 0.12, &s.held_cubes(), look),
         Some((Item::Pelt, _)) => {
             pen.oval(vec2(0.18, 0.70), vec2(0.20, 0.11), paint(0.24, 0.20, 0.34));
             pen.oval(vec2(0.16, 0.74), vec2(0.15, 0.06), paint(0.34, 0.29, 0.46));
@@ -547,7 +550,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         }
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         // Горшок в огне двигают палкой.
-        Some(Action::Harden) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
+        Some(Action::Harden | Action::Bake(_)) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
         Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..) | Action::Refit(..)) => {
             // Камнем, как молотком.

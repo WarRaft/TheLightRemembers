@@ -5,10 +5,11 @@ use macroquad::prelude::*;
 use tlr_sim::fruit::{Hue, Shape, Size};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
-use tlr_sim::{Aspect, Breed, Cut, Fruit, Fuel, Kind, Note, Settler, Thing, Tool, Truth};
+use tlr_sim::{Aspect, Breed, Cube, Cut, Fruit, Fuel, Kind, Matter, Note, Settler, Thing, Tool, Truth};
 
 use crate::figure::darker;
 use crate::pen::Pen;
+use crate::soil;
 use crate::view::Look;
 
 pub fn hue(h: Hue) -> Color {
@@ -92,8 +93,6 @@ pub fn bowl(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
     fruit(pen, at + vec2(0.0, 0.52) * r, r * 0.34, kind, look);
 }
 
-pub const CLAY: Color = Color::new(0.63, 0.35, 0.24, 1.0);
-
 /// Горшок дном в `at`. Сырой тёмный, сухой бледный, обожжённый рыжий.
 pub fn crock(pen: &Pen, at: Vec2, r: f32, skin: Color, look: Look) {
     let skin = look.paint(skin);
@@ -103,17 +102,19 @@ pub fn crock(pen: &Pen, at: Vec2, r: f32, skin: Color, look: Look) {
     pen.oval(at + vec2(0.0, 1.24) * r, vec2(0.56, 0.14) * r, darker(skin, 0.35));
 }
 
-/// 0 — только вылеплен, 1 — сухой.
-pub fn raw_clay(dryness: f32) -> Color {
-    let mix = |wet: f32, dry: f32| wet + (dry - wet) * dryness;
-    Color::new(mix(0.40, 0.80), mix(0.23, 0.66), mix(0.17, 0.54), 1.0)
+/// 0 — только вылеплен, 1 — сухой: высыхая, глина светлеет, но сорт её виден.
+pub fn raw_clay(dryness: f32, grade: u8) -> Color {
+    darker(soil::color(Cube { matter: Matter::Clay, grade }), 0.75 + 0.75 * dryness)
 }
 
-pub const FIRED: Color = Color::new(0.80, 0.42, 0.22, 1.0);
+/// Обожжённая глина того же цвета, что и кирпич из неё.
+fn fired(grade: u8) -> Color {
+    soil::color(Cube { matter: Matter::Brick, grade })
+}
 
 /// Обожжённый горшок: чем он старше, тем больше копоти и трещин.
-pub fn old_crock(pen: &Pen, at: Vec2, r: f32, wear: f32, brew: Option<Kind>, look: Look) {
-    crock(pen, at, r, darker(FIRED, 1.0 - 0.35 * wear), look);
+pub fn old_crock(pen: &Pen, at: Vec2, r: f32, (wear, grade): (f32, u8), brew: Option<Kind>, look: Look) {
+    crock(pen, at, r, darker(fired(grade), 1.0 - 0.35 * wear), look);
     let cracks =
         [(-0.45, 0.95, -0.25), (0.40, 1.0, 0.62), (0.05, 0.90, -0.08), (-0.70, 0.75, -0.62), (0.66, 0.8, 0.48)];
     let dark = look.paint(Color::new(0.14, 0.08, 0.06, 1.0));
@@ -129,7 +130,7 @@ pub fn old_crock(pen: &Pen, at: Vec2, r: f32, wear: f32, brew: Option<Kind>, loo
 }
 
 pub fn shards(pen: &Pen, at: Vec2, r: f32, look: Look) {
-    let skin = look.paint(FIRED);
+    let skin = look.paint(fired(1));
     for (x, y, k, c) in [(-0.7, 0.1, 1.0, 0.8), (0.1, -0.15, 1.2, 1.0), (0.75, 0.2, 0.8, 0.9)] {
         let c0 = at + vec2(x, y) * r;
         let edge = [vec2(-0.45, -0.1), vec2(0.35, -0.25), vec2(0.5, 0.2), vec2(-0.1, 0.45)];
@@ -137,9 +138,13 @@ pub fn shards(pen: &Pen, at: Vec2, r: f32, look: Look) {
     }
 }
 
+/// Глина и земля вообще, когда речь не об одном сорте.
+const CLAY: Cube = Cube { matter: Matter::Clay, grade: 1 };
+const TURF: Cube = Cube { matter: Matter::Turf, grade: 1 };
+
 /// Ком сырой глины.
 pub fn lump(pen: &Pen, at: Vec2, r: f32, look: Look) {
-    let skin = look.paint(CLAY);
+    let skin = look.paint(soil::color(CLAY));
     pen.oval(at, vec2(1.0, 0.72) * r, darker(skin, 0.75));
     pen.oval(at + vec2(-0.1, 0.12) * r, vec2(0.8, 0.5) * r, skin);
 }
@@ -480,6 +485,10 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                     chunk(pen, c, 0.04, ANY, look);
                 }
                 Thing::Clay => lump(pen, c, 0.07, look),
+                Thing::Turf => {
+                    pen.oval(c - vec2(0.0, 0.03), vec2(0.085, 0.035), look.paint(soil::color(TURF)));
+                    blades(pen, c, look.paint(soil::color(TURF)));
+                }
                 Thing::Water => pen.oval(c, vec2(0.07, 0.04), paint(0.20, 0.40, 0.75)),
             }
             match tool {
@@ -500,8 +509,9 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 // Вмятина от пальцев.
                 (_, Thing::Clay) => {
                     lump(pen, at + vec2(right, 0.0), 0.07, look);
-                    pen.dot(at + vec2(right, 0.015), 0.022, look.paint(darker(CLAY, 0.45)));
+                    pen.dot(at + vec2(right, 0.015), 0.022, look.paint(darker(soil::color(CLAY), 0.45)));
                 }
+                (_, Thing::Turf) => soil::cube(pen, at + vec2(right, 0.0), 0.06, TURF, look),
                 (_, Thing::Fiber) => rope(pen, at + vec2(right, 0.0), 0.055, look),
                 (Tool::Stone, Thing::Rock) => flake(pen, at + vec2(right, 0.0), vec2(0.3, 0.95), 0.06, look),
                 (_, Thing::Grass) => blades(pen, at + vec2(right, 0.0), paint(0.62, 0.55, 0.25)),
@@ -534,7 +544,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 Aspect::Soak => rope(pen, c, 0.06, look),
                 Aspect::Knot => axe(pen, c - vec2(0.0, 0.08), vec2(0.0, 1.0), 0.34, 0.0, look),
                 Aspect::Temper => lump(pen, c, 0.07, look),
-                Aspect::Hearth => crock(pen, c - vec2(0.0, 0.06), 0.07, raw_clay(1.0), look),
+                Aspect::Hearth => crock(pen, c - vec2(0.0, 0.06), 0.07, raw_clay(1.0, 1), look),
                 Aspect::Heat => blaze(pen, c, look),
                 Aspect::Blow => chunk(pen, c, 0.06, ANY, look),
                 Aspect::Edge => blade(pen, c, vec2(0.0, -1.0), 0.06, ANY, 0.0, look),
@@ -550,13 +560,20 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
         }
         Note::Truth(Truth::WetCracks | Truth::DryHardens) => {
             let wet = matches!(note, Note::Truth(Truth::WetCracks));
-            let skin = raw_clay(if wet { 0.0 } else { 1.0 });
+            let skin = raw_clay(if wet { 0.0 } else { 1.0 }, 1);
             crock(pen, at + vec2(left, -0.06), 0.07, skin, look);
             blaze(pen, at, look);
             let end = at + vec2(right, 0.0);
-            if wet { shards(pen, end, 0.06, look) } else { crock(pen, end - vec2(0.0, 0.06), 0.07, FIRED, look) }
+            if wet { shards(pen, end, 0.06, look) } else { crock(pen, end - vec2(0.0, 0.06), 0.07, fired(1), look) }
         }
         Note::Truth(Truth::Burns(fuel)) => {
+            if *fuel == Fuel::Clay {
+                // Ком, огонь — и кирпич.
+                soil::cube(pen, at + vec2(left, 0.0), 0.06, CLAY, look);
+                blaze(pen, at, look);
+                let brick = Cube { matter: Matter::Brick, ..CLAY };
+                return soil::cube(pen, at + vec2(right, 0.0), 0.06, brick, look);
+            }
             if *fuel == Fuel::Wood {
                 piece(left, Cut::Stick);
             }

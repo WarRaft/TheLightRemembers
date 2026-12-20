@@ -61,6 +61,8 @@ impl Pursuit {
             | Goal::Twist
             | Goal::Dress(_)
             | Goal::Mould
+            | Goal::Lay(_)
+            | Goal::Line
             | Goal::Harden
             | Goal::Build(_)
             | Goal::Forge

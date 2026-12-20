@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use crate::act::ROPE_FIBER;
+use crate::clay::CLAY;
 use crate::craft::Craft;
 use crate::fruit::{Place as Grows, Size};
 use crate::house::BED_FIBER;
@@ -15,6 +16,7 @@ use crate::lore::{Fuel, Thing, Tool, Truth};
 use crate::settler::{Side, Trait, Wear};
 use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
+use crate::soil::{LAYER, Matter};
 use crate::world::{LAMP_COST, STEP_TICKS, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Goal, Hex, Item, Piece, Quest, Settler, Slots, Terrain, Tide, World, noise};
 
@@ -265,6 +267,7 @@ impl World {
             self.weigh_records(i, &mut options);
             self.weigh_crafts(i, &mut options);
             self.weigh_clay(i, &mut options);
+            self.weigh_soil(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             let seat = self.seat_for(s).is_some();
@@ -326,7 +329,9 @@ impl World {
         for (h, d) in self.reachable(s.pos, s.torch > 0 || s.heedless()) {
             for spot in h.neighbors().into_iter().chain([h]) {
                 let thing = self.tiles.get(&spot).and_then(Thing::at);
-                let Some(thing) = thing.filter(|t| t.reach() == spot.distance(h)) else {
+                let dug = |t: &Thing| matches!(t, Thing::Turf | Thing::Clay);
+                let thing = thing.filter(|t| t.reach() == spot.distance(h) && (!dug(t) || self.quarry(spot)));
+                let Some(thing) = thing else {
                     continue;
                 };
                 let best: &mut Option<(u32, i32, i32)> = &mut nearest[thing as usize];
@@ -346,7 +351,8 @@ impl World {
         self.weigh_wonder(i, safe, &around, options);
 
         let others = |item| self.others_after(i, |g| matches!(g, Goal::Gather(k, _) if k == item));
-        let need = |item| if s.room(item) > 0 { self.need(item) / (1.0 + 0.4 * others(item)) } else { 0.0 };
+        let fits = |item| s.room(item) >= if matches!(item, Item::Cube(_)) { LAYER } else { 1 };
+        let need = |item| if fits(item) { self.need(item) / (1.0 + 0.4 * others(item)) } else { 0.0 };
         let mut push = |item, nearest: Option<(u32, i32, i32)>, vital| {
             let Some((d, q, r)) = nearest else { return };
             let score = self.worth_the_walk(s, safe, need(item), d, vital);
@@ -358,7 +364,10 @@ impl World {
             push(Item::Fiber, around[Thing::Grass as usize], false);
         }
         if s.holds(Truth::Yields(Tool::Hand, Thing::Clay)) {
-            push(Item::Clay, around[Thing::Clay as usize], false);
+            push(CLAY, around[Thing::Clay as usize], false);
+        }
+        if s.holds(Truth::Yields(Tool::Hand, Thing::Turf)) {
+            push(Item::Cube(Matter::Turf), around[Thing::Turf as usize], false);
         }
         if need(Item::Pelt) > 0.0 {
             let dist = self.reachable(s.pos, s.torch > 0 || s.heedless());
@@ -890,7 +899,9 @@ impl World {
         let ropeless = self.settlers.iter().any(twister);
         match item {
             Item::Fiber if bare(item) || lacks(Piece::Bed) || ropeless => 0.4 * lack(self.stock(item), 6.0),
-            Item::Clay => self.clay_need(),
+            Item::Cube(Matter::Clay) => self.clay_need(),
+            // Не видно глины — копают глубже: под травой она бывает почти всегда.
+            Item::Cube(Matter::Turf) if self.stock(item) < 4 * LAYER => self.turf_need().max(0.7 * self.clay_need()),
             Item::Pelt if bare(item) => 0.8 * lack(self.stock(item), 8.0),
             _ => 0.0,
         }

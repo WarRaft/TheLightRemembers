@@ -7,12 +7,14 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Hex, Item, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World, world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Matter, Piece, Regard, Settler, Sign, Slots, Tool, Truth, Wear, World,
+    world,
 };
 
 use crate::figure;
 use crate::pen::Pen;
 use crate::produce;
+use crate::soil;
 use crate::view::{Camera, FLAME, Look, View};
 
 const PALE: Color = Color::new(0.90, 0.86, 0.80, 1.0);
@@ -154,12 +156,9 @@ impl Hud {
         let dots = [
             (Item::Fiber, "Трава", Color::new(0.55, 0.74, 0.34, 1.0)),
             (Item::Pelt, "Мех", Color::new(0.52, 0.45, 0.72, 1.0)),
-            (Item::Clay, "Глина", produce::CLAY),
         ];
-        // Глину показывают, только пока она лежит у костра.
-        let dots = dots.into_iter().filter(|d| d.0 != Item::Clay || world.stock(d.0) > 0);
         let labels: Vec<(String, Color)> =
-            dots.map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color)).collect();
+            dots.into_iter().map(|(item, name, color)| (format!("{name} {}", world.stock(item)), color)).collect();
         let total: f32 = labels.iter().map(|l| self.width(&l.0, 16.0) + 30.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
         let count =
@@ -169,6 +168,10 @@ impl Hud {
         // Дерево тоже видно без слов: палки, поленья, брёвна, доски.
         let timber: Vec<(Cut, u32)> = Cut::ALL.map(|c| (c, world.stock(Item::Wood(c)))).to_vec();
         let timber: Vec<_> = timber.into_iter().filter(|t| t.1 > 0 || t.0 == Cut::Stick).collect();
+        // И почва: в горке видны все её сорта.
+        let earth: Vec<(Matter, u32)> = Matter::ALL.map(|m| (m, world.stock(Item::Cube(m)))).to_vec();
+        let earth: Vec<_> = earth.into_iter().filter(|e| e.1 > 0).collect();
+        let soils: f32 = earth.iter().map(|e| self.width(&e.1.to_string(), 16.0) + 46.0).sum();
         let woods: f32 = timber.iter().map(|t| self.width(&t.1.to_string(), 16.0) + 42.0).sum();
         // Справа нужно место для кнопок скорости и карточки: что не влезло, уходит в «ещё».
         let kinds = larder.len();
@@ -179,7 +182,7 @@ impl Hud {
             let more = if rest > 0 { format!("ещё {rest}") } else { String::new() };
             let foods: f32 = larder.iter().map(|l| self.width(&l.1.to_string(), 16.0) + 34.0).sum();
             let tail = if rest > 0 { self.width(&more, 13.0) + 12.0 } else { 0.0 };
-            let width = 172.0 + woods + total + foods + tail;
+            let width = 172.0 + woods + soils + total + foods + tail;
             if width <= room || larder.pop().is_none() {
                 break (width, more);
             }
@@ -213,6 +216,15 @@ impl Hud {
             let n = n.to_string();
             self.text(&n, x + 23.0, y, 16.0, PALE);
             x += self.width(&n, 16.0) + 42.0;
+        }
+        for (matter, n) in earth {
+            let pen = Pen { at: vec2(x + 4.0, y - 6.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            for (k, c) in world.stocked_cubes(matter, 3).into_iter().enumerate() {
+                soil::cube(&pen, vec2(-5.0 + 8.0 * k as f32, 0.0), 6.0, c, BRIGHT);
+            }
+            let n = n.to_string();
+            self.text(&n, x + 23.0, y, 16.0, PALE);
+            x += self.width(&n, 16.0) + 46.0;
         }
         for (label, color) in &labels {
             draw_circle(x, y - 5.0, 5.0, *color);
@@ -296,7 +308,7 @@ impl Hud {
             self.text(line, MARGIN + 1.0, y + 1.0, 16.0, BLACK.with_alpha(alpha));
             self.text(line, MARGIN, y, 16.0, PALE.with_alpha(alpha));
         }
-        let keys = "ЛКМ выбрать    ПКМ попросить фонарь    WASD, колесо камера    Пробел пауза    C к костру";
+        let keys = "ЛКМ выбрать    ПКМ попросить фонарь    Q копать    E мостить    WASD, колесо камера    Пробел пауза    C к костру";
         let y = screen_height() - 14.0;
         self.text(keys, MARGIN + 1.0, y + 1.0, 14.0, BLACK);
         self.text(keys, MARGIN, y, 14.0, PALE.with_alpha(0.8));

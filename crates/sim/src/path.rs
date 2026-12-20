@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use crate::{Hex, HexMap, HexSet, Settler, Terrain, World};
+use crate::{Cube, Hex, HexMap, HexSet, Matter, Settler, Terrain, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
 /// Цена шага по виденному и в черноту.
@@ -87,8 +87,13 @@ impl World {
                 let mut opened = false;
                 while at != Hex::ORIGIN {
                     if let Some(tile) = self.tiles.get_mut(&at).filter(|t| !t.terrain.passable()) {
-                        (tile.terrain, tile.growth, tile.crop) = (Terrain::Dirt, 0, None);
-                        (tile.logs, tile.bare) = (0, false);
+                        // Утёс обвалился до плиты, а у воды намыло отмель.
+                        if tile.terrain == Terrain::Water {
+                            tile.soils.push(Cube { matter: Matter::Clay, grade: 0 });
+                        }
+                        (tile.logs, tile.bare, tile.vein) = (0, false, None);
+                        tile.heap.clear();
+                        tile.surface();
                         opened = true;
                     }
                     at = came[&at].0;

@@ -1,6 +1,6 @@
 //! Исполнение действий: что каждый глагол делает с миром.
 
-use crate::clay::POT_CLAY;
+use crate::clay::{CLAY, POT_CLAY};
 use crate::craft::Craft;
 use crate::fruit::{Place, Size};
 use crate::house::{BED_FIBER, Furniture};
@@ -28,6 +28,9 @@ const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
 const STOKE_TICKS: u32 = 15;
 const HARDEN_TICKS: u32 = 120;
+const BAKE_TICKS: u32 = 140;
+/// На один кубик.
+const LAY_TICKS: u32 = 12;
 /// Столько волокна уходит на верёвку.
 pub(crate) const ROPE_FIBER: u32 = 3;
 /// Нет палки — факелом служит головня, и костру это дороже.
@@ -177,6 +180,8 @@ impl World {
                 if let Item::Wood(cut) = item {
                     let for_fire = matches!(self.settlers[i].goal, Goal::Refuel(_) | Goal::Cook | Goal::Burn(_));
                     self.take_logs(i, cut, n, for_fire);
+                } else if let Item::Cube(matter) = item {
+                    self.take_cubes(i, matter, n);
                 } else {
                     *self.stock_mut(item) -= n;
                 }
@@ -196,6 +201,8 @@ impl World {
                 if trying && matches!(progress, Done) {
                     let line = if matches!(item, Item::Wood(_)) {
                         "Смотрите, горит!"
+                    } else if item == CLAY {
+                        "Ком стал как камень!"
                     } else {
                         "Нет, это не горит"
                     };
@@ -206,10 +213,12 @@ impl World {
             Action::Extract(tool, thing, hex) => {
                 // Кору снимают один раз.
                 let bare = (tool, thing) == (Tool::Flake, Thing::Trunk) && self.tiles.get(&hex).is_some_and(|t| t.bare);
-                if bare || self.tiles.get(&hex).and_then(Thing::at) != Some(thing) || !self.settlers[i].wields(tool) {
+                let dug = matches!(thing, Thing::Clay | Thing::Turf) && self.built_on(hex);
+                let there = self.tiles.get(&hex).is_some_and(|t| t.offers(thing));
+                if bare || dug || !there || !self.settlers[i].wields(tool) {
                     return Failed;
                 }
-                if !labour(work, thing.effort(tool)) {
+                if !labour(work, self.toil(tool, thing, hex)) {
                     return Going;
                 }
                 self.extract(i, hex, tool, thing);
@@ -275,8 +284,23 @@ impl World {
                 self.log(format!("{name}: {} теперь из досок", piece.label()));
                 Done
             }
+            Action::Lay(matter, n, hex) => {
+                if !labour(work, LAY_TICKS * n) {
+                    return Going;
+                }
+                if self.lay(i, matter, n, hex) { Done } else { Failed }
+            }
+            Action::Bake(_) => {
+                if self.settlers[i].carried(CLAY) == 0 || self.lamps[0].fuel <= 2.0 {
+                    return Failed;
+                }
+                if !labour(work, BAKE_TICKS) {
+                    return Going;
+                }
+                if self.bake(i) { Done } else { Failed }
+            }
             Action::Mould => {
-                if self.settlers[i].carried(Item::Clay) < POT_CLAY || self.drying().is_some() {
+                if self.settlers[i].carried(CLAY) < POT_CLAY || self.drying().is_some() {
                     return Failed;
                 }
                 if !labour(work, MOULD_TICKS) {
@@ -800,8 +824,7 @@ impl World {
         self.spend_logs(i, cost, false);
         self.settlers[i].carry = (left > 0).then_some((Item::Wood(cut), left));
         if let Some(tile) = self.tiles.get_mut(&hex) {
-            (tile.terrain, tile.growth, tile.crop) = (Terrain::Dirt, 0, None);
-            tile.logs = 0;
+            (tile.growth, tile.crop, tile.logs) = (0, None, 0);
         }
         let owner = (piece != Piece::Table).then_some(me);
         self.furniture.push(Furniture { pos: hex, piece, owner, done: piece != Piece::Bed, fine: false });
@@ -980,6 +1003,13 @@ impl World {
         if have < n {
             return Failed;
         }
+        if let Item::Cube(matter) = item {
+            let useful = into == Into::Stock && item == CLAY && n >= POT_CLAY;
+            if useful && self.settlers[i].goal == Goal::Return {
+                self.deed(i, Deed::Haul, None);
+            }
+            return if self.put_cubes(i, matter, n, into) { Done } else { Failed };
+        }
         match into {
             Into::Stock => {
                 // То, что ни сырым, ни варёным есть нельзя, в запас не кладут.
@@ -995,7 +1025,6 @@ impl World {
                 let useful = match item {
                     Item::Wood(Cut::Log) => true,
                     Item::Wood(_) | Item::Pelt => n >= 4,
-                    Item::Clay => n >= POT_CLAY,
                     Item::Fruit(f) => !trash && (n >= 4 || f.size == Size::Big),
                     _ => false,
                 };
@@ -1003,6 +1032,7 @@ impl World {
                     self.deed(i, Deed::Haul, None);
                 }
             }
+            Into::Hearth => return Failed,
             Into::Pot if self.crock().is_none() => return Failed,
             Into::Pot => match (self.pot, item) {
                 (None, Item::Fruit(f)) => self.pot = Some(f.kind),
@@ -1040,6 +1070,9 @@ impl World {
             self.settlers[i].speech = Some(("Нет, не выходит", self.tick + 30));
             return;
         }
+        if matches!(thing, Thing::Clay | Thing::Turf) {
+            return self.dig(i, hex);
+        }
         let roll = noise::hash(self.seed ^ 263, hex.q as i64, hex.r as i64, self.tick as i64);
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
@@ -1051,7 +1084,7 @@ impl World {
             (Tool::Stone, Thing::Rock) => s.has_flake = true,
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {
-                (tile.terrain, tile.growth) = (Terrain::Grass, 0);
+                tile.surface();
                 tile.logs = 1 + (roll % 3) as u32;
             }
             _ => {
@@ -1064,8 +1097,6 @@ impl World {
                     }
                     Thing::Log if n > 0 => tile.logs -= 1,
                     Thing::Trunk => tile.bare = true,
-                    // Глины у воды сколько угодно.
-                    Thing::Clay => {}
                     _ => tile.growth = 0,
                 }
                 if matches!(item, Item::Wood(_)) {

@@ -5,10 +5,11 @@
 //! - **Опыт.** Действие и предмет, которые ещё не сводили вместе. Этим занимаются на досуге: любознательные чаще, остальные реже.
 
 use crate::act::ROPE_FIBER;
+use crate::clay::CLAY;
 use crate::craft::Craft;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
-use crate::{Action, Cut, Goal, Hex, Item, Settler, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World, noise};
 
 const FEELING_TICKS: u64 = 1_500;
 /// Дальше этого ради опыта не ходят.
@@ -72,7 +73,9 @@ impl World {
         let spare = |item: Item| item.food().is_none() || self.meals() > self.settlers.len() as f32;
         // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
         let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
-        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Pelt].into_iter().chain(Item::foods());
+        let stuff = [Item::Wood(Cut::Stick), Item::Fiber, Item::Pelt, CLAY, Item::Cube(Matter::Turf)]
+            .into_iter()
+            .chain(Item::foods());
         let stuff = stuff.filter(|&k| self.stock(k) > 0 && untried(k) && (spare(k) || fading > 0.6));
         let stuff: Vec<Item> = stuff.collect();
         if !trying && s.carry.is_none() && !stuff.is_empty() {
@@ -152,7 +155,10 @@ impl World {
                     _ => around[thing as usize],
                 };
                 let Some((d, q, r)) = spot else { continue };
-                if thing.gives(tool).is_none_or(|(item, _)| s.room(item) > 0) {
+                if thing
+                    .gives(tool)
+                    .is_none_or(|(item, n)| s.room(item) >= if matches!(item, Item::Cube(_)) { n } else { 1 })
+                {
                     found.push((Goal::Probe(tool, thing, Hex::new(q, r)), d));
                 }
             }
@@ -201,6 +207,9 @@ impl World {
             Action::Extract(Tool::Hand, Thing::Grass, _) if s.has_flake => {
                 (Truth::Yields(Tool::Flake, Thing::Grass), "Скол срезал целый пук!")
             }
+            Action::Pick(_, hex) if self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Grass) => {
+                (Truth::Yields(Tool::Hand, Thing::Turf), "Вывернулся целый ком земли!")
+            }
             Action::Extract(_, Thing::Grass, _) | Action::Stuff(_) => {
                 (Truth::Yields(Tool::Hand, Thing::Fiber), "Трава скрутилась в жгут!")
             }
@@ -209,6 +218,7 @@ impl World {
             }
             Action::Put(item, _, Into::Stock) => match Fuel::of(item) {
                 Some(fuel @ Fuel::Wood) => (Truth::Burns(fuel), "Упала в огонь — и горит!"),
+                Some(fuel @ Fuel::Clay) => (Truth::Burns(fuel), "Ком упал в огонь и окаменел!"),
                 Some(fuel) => (Truth::Burns(fuel), "Выронил в огонь…"),
                 None => return,
             },

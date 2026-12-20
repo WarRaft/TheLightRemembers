@@ -8,12 +8,14 @@ use tlr_sim::fruit::{Crop, Place as Grows};
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Fallen, Furniture, Hex, HexMap, Piece, Settler, Shade, Tablet, Terrain, Tile, World, noise, record, world,
+    Action, Chore, Cube, Fallen, Furniture, Hex, HexMap, Matter, Piece, Settler, Shade, Tablet, Terrain, Tile, World,
+    noise, record, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
 use crate::pen::Pen;
 use crate::produce;
+use crate::soil;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
@@ -222,6 +224,18 @@ impl View {
             let pulse = 0.5 + 0.3 * (self.time * 3.0).sin();
             draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, FLAME.with_alpha(pulse));
         }
+        for &(hex, chore) in world.chores() {
+            let at = camera.to_screen(hex.to_plane());
+            let pulse = 0.6 + 0.3 * (self.time * 3.0).sin();
+            let c = if chore == Chore::Dig { Color::new(0.90, 0.62, 0.36, 1.0) } else { FLAME };
+            draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, c.with_alpha(pulse));
+            // Стрелка вниз — выкопать, вверх — уложить.
+            let up = if chore == Chore::Dig { -1.0 } else { 1.0 };
+            let pen = Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 };
+            pen.limb(vec2(0.0, -0.20 * up), vec2(0.0, 0.10 * up), 0.08, c.with_alpha(pulse));
+            let head = [vec2(-0.18, 0.06 * up), vec2(0.18, 0.06 * up), vec2(0.0, 0.32 * up)];
+            pen.shape(&head, c.with_alpha(pulse));
+        }
         if world.tile(hovered).is_some() {
             let at = camera.to_screen(hovered.to_plane());
             draw_poly_lines(at.x, at.y, 6, camera.zoom, 30.0, 1.5, WHITE.with_alpha(0.25));
@@ -351,9 +365,14 @@ impl View {
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
         for (hex, tile) in world.tiles() {
-            if matches!(tile.terrain, Terrain::Tree | Terrain::Bush | Terrain::Rock | Terrain::Grass | Terrain::Clay)
+            if tile.terrain.open() {
+                self.draw_cover(camera, hex, tile);
+            }
+            if !tile.terrain.open() && tile.terrain != Terrain::Water
+                || tile.crop.is_some()
                 || tile.pelts > 0
                 || tile.logs > 0
+                || !tile.heap.is_empty()
             {
                 things.push((hex.to_plane().into(), Thing::Plant(hex, tile)));
             }
@@ -389,7 +408,7 @@ impl View {
                 Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
                 Thing::Light(0) => {
                     let lamp = &world.lamps()[0];
-                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.sweltering());
+                    self.draw_fire(p, camera.zoom, lamp.fuel / lamp.capacity(), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
                 }
                 Thing::Light(i) => self.draw_lantern(p, camera.zoom, world.lamps()[i].fuel > 0.0, i),
@@ -399,6 +418,24 @@ impl View {
                 Thing::Shade(s) => self.draw_shade(p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
             }
+        }
+    }
+
+    /// Фактура верхнего слоя: по ней сорт виден и там, где цвета почти не различить.
+    fn draw_cover(&self, camera: &Camera, hex: Hex, tile: &Tile) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        match tile.top() {
+            Some(c) if c.matter == Matter::Turf => {
+                // Воспоминание неподвижно: ветер есть только на свету.
+                let sway = (self.time * 1.3 + hex.q as f32 * 2.3 + hex.r as f32).sin() * 0.05 * look.warmth;
+                soil::grass(&pen, hex, c, tile.growth as f32 / world::GROWTH_MAX as f32, sway, look);
+            }
+            Some(c) => soil::clay(&pen, hex, c, look),
+            None => soil::floor(&pen, hex, look),
         }
     }
 
@@ -464,14 +501,6 @@ impl View {
                 draw_circle(p.x + z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.32));
                 draw_circle(p.x + sway * 0.7, p.y - z * 0.30, z * 0.31, leaf(0.42));
             }
-            // Мокрые комья и лужицы: с голой землёй не спутать.
-            Terrain::Clay => {
-                let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
-                pen.oval(vec2(0.22, 0.18), vec2(0.24, 0.09), look.paint(Color::new(0.30, 0.34, 0.44, 1.0)));
-                for (k, (x, y)) in [(-0.34, 0.12), (0.10, -0.28), (-0.12, 0.34)].into_iter().enumerate() {
-                    produce::lump(&pen, vec2(x, y), 0.13 + 0.05 * roll(5 + k as u64), look);
-                }
-            }
             Terrain::Rock => {
                 let top: Vec<Vec2> = (0..7)
                     .map(|k| {
@@ -497,20 +526,11 @@ impl View {
                     produce::druse(&pen, vec2(0.0, -0.14), 0.26, lode.ore, lode.left, look);
                 }
             }
-            Terrain::Grass if tile.growth > 30 => {
-                // Чем гуще трава, тем больше и выше пучки.
-                let lush = tile.growth as f32 / world::GROWTH_MAX as f32;
-                let blade = look.paint(Color::new(0.36, 0.60 + 0.1 * roll(6), 0.26, 1.0));
-                for k in 0..(lush * 6.0) as u64 {
-                    let root = p + vec2(roll(20 + k) - 0.5, roll(30 + k) - 0.5) * z * 1.1;
-                    for lean in [-0.07, 0.01, 0.08] {
-                        let tip = root + vec2(lean * z + sway * 0.6, -z * (0.10 + 0.16 * lush));
-                        let half = vec2(z * 0.018, 0.0);
-                        draw_triangle(root - half, root + half, tip, blade);
-                    }
-                }
-            }
             _ => {}
+        }
+        if !tile.heap.is_empty() {
+            let pen = Pen { at: self.camera.to_screen(hex.to_plane()), scale: z, flip: 1.0, turn: 0.0 };
+            soil::stack(&pen, vec2(0.0, -0.10), 0.20, &tile.heap, look);
         }
         for k in 0..tile.logs {
             let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
@@ -565,11 +585,20 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, level: f32, sweltering: bool) {
-        for k in 0..8 {
-            let a = k as f32 / 8.0 * std::f32::consts::TAU;
-            let stone = p + vec2(a.cos() * 0.58, a.sin() * 0.42) * z;
-            draw_circle(stone.x, stone.y, z * 0.13, Color::new(0.42, 0.34, 0.30, 1.0));
+    fn draw_fire(&self, p: Vec2, z: f32, level: f32, sweltering: bool, hearth: &[Cube]) {
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let around = tlr_sim::soil::HEARTH;
+        for k in 0..around {
+            // Дальние первыми, чтобы ближние их закрывали.
+            let step = k.div_ceil(2);
+            let turn = if k % 2 == 0 { step as f32 } else { -(step as f32) };
+            let a = (0.25 + turn / around as f32) * std::f32::consts::TAU;
+            let at = vec2(a.cos() * 0.62, a.sin() * 0.44);
+            // Камни по одному уступают место кирпичам, начиная с ближних.
+            match hearth.get(around - 1 - k) {
+                Some(&brick) => soil::cube(&pen, at, 0.17, brick, self.look(Hex::ORIGIN)),
+                None => pen.dot(at, 0.13, Color::new(0.42, 0.34, 0.30, 1.0)),
+            }
         }
         let log = Color::new(0.30, 0.17, 0.09, 1.0);
         draw_line(p.x - z * 0.4, p.y + z * 0.12, p.x + z * 0.4, p.y - z * 0.1, z * 0.16, log);
@@ -593,15 +622,16 @@ impl View {
     fn draw_crockery(&self, world: &World, p: Vec2, z: f32) {
         let look = self.look(Hex::ORIGIN);
         let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let [raw, fired] = world.crock_grades();
         if let Some(dryness) = world.drying() {
             let at = if world.baking() { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
-            produce::crock(&pen, at, 0.24, produce::raw_clay(dryness), look);
+            produce::crock(&pen, at, 0.24, produce::raw_clay(dryness, raw), look);
         }
         if world.shards() {
             produce::shards(&pen, vec2(0.42, -0.50), 0.13, look);
         }
         if let Some(wear) = world.crock() {
-            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, wear, world.pot(), look);
+            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired), world.pot(), look);
         }
     }
 
@@ -911,6 +941,7 @@ impl View {
             | Action::Pick(_, h)
             | Action::Drink(h)
             | Action::Craft(_, h)
+            | Action::Lay(_, _, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
@@ -926,7 +957,9 @@ impl View {
                 let at = self.body(s);
                 Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
-            Action::Cook | Action::WarmUp | Action::Pastime(_) => Some(camera.to_screen(Vec2::ZERO).x),
+            Action::Cook | Action::Bake(_) | Action::WarmUp | Action::Pastime(_) => {
+                Some(camera.to_screen(Vec2::ZERO).x)
+            }
             _ => None,
         }
     }
@@ -1001,13 +1034,7 @@ fn shadow(p: Vec2, radius: f32) {
 fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
     let grain = 0.94 + 0.12 * noise::hash01(99, hex.q as i64, hex.r as i64, 0);
     let c = match tile.terrain {
-        Terrain::Grass | Terrain::Tree => {
-            let t = tile.growth as f32 / world::GROWTH_MAX as f32;
-            Color::new(0.45 - 0.22 * t, 0.42 + 0.06 * t, 0.25 - 0.04 * t, 1.0)
-        }
-        Terrain::Bush => Color::new(0.30, 0.44, 0.22, 1.0),
-        Terrain::Dirt => Color::new(0.46, 0.36, 0.26, 1.0),
-        Terrain::Clay => Color::new(0.56, 0.31, 0.22, 1.0),
+        Terrain::Floor => soil::FLOOR,
         Terrain::Rock => Color::new(0.34, 0.33, 0.37, 1.0),
         Terrain::Water => {
             let (x, y) = hex.to_plane();
@@ -1016,6 +1043,8 @@ fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
             let wave = 0.05 * (t * 1.6 + x * 0.9 + y * 0.6).sin();
             Color::new(0.14 + wave, 0.32 + wave, 0.54 + wave, 1.0)
         }
+        // Под деревом и кустом та же земля, что и на открытом месте.
+        _ => tile.top().map_or(soil::FLOOR, soil::color),
     };
     Color::new(c.r * grain, c.g * grain, c.b * grain, 1.0)
 }

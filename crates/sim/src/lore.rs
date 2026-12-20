@@ -4,8 +4,8 @@
 //! вместе с ним, если не успел разойтись в разговорах. О незнакомом судят по
 //! сходству — цвету и форме — и поэтому нередко ошибаются.
 
-use crate::clay::POT_CLAY;
 use crate::fruit::{Food, Gift, Kind, Savour};
+use crate::soil::{LAYER, Matter};
 use crate::wood::{BILLETS_PER_LOG, Cut};
 use crate::{Item, Settler, Terrain, Tile, Value, World};
 
@@ -65,7 +65,7 @@ impl Tool {
             Tool::Adze => false,
             Tool::Flake => matches!(thing, Thing::Trunk | Thing::Log | Thing::Grass),
             Tool::Axe => matches!(thing, Thing::Trunk | Thing::Log),
-            Tool::Stick | Tool::Stone => thing != Thing::Clay,
+            Tool::Stick | Tool::Stone => !matches!(thing, Thing::Clay | Thing::Turf),
             Tool::Hand => true,
         }
     }
@@ -88,16 +88,27 @@ pub enum Thing {
     Grass,
     Rock,
     Water,
+    /// Земля, с которой срезана или ещё не поднялась трава.
+    Turf,
     Clay,
     /// Жила руды в скале.
     Vein,
 }
 
 impl Thing {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
     /// То, что встречается под открытым небом.
-    pub(crate) const WILD: [Thing; 8] =
-        [Thing::Tree, Thing::Trunk, Thing::Log, Thing::Grass, Thing::Rock, Thing::Water, Thing::Clay, Thing::Vein];
+    pub(crate) const WILD: [Thing; 9] = [
+        Thing::Turf,
+        Thing::Tree,
+        Thing::Trunk,
+        Thing::Log,
+        Thing::Grass,
+        Thing::Rock,
+        Thing::Water,
+        Thing::Clay,
+        Thing::Vein,
+    ];
 
     /// Что здесь можно тронуть. Плоды берут иначе, их не добывают.
     pub fn at(tile: &Tile) -> Option<Thing> {
@@ -107,6 +118,7 @@ impl Thing {
             Terrain::Tree if tile.sticks > 0 => Some(Thing::Tree),
             Terrain::Tree => Some(Thing::Trunk),
             Terrain::Grass if tile.lush() => Some(Thing::Grass),
+            Terrain::Grass => Some(Thing::Turf),
             Terrain::Rock if tile.vein.is_some() => Some(Thing::Vein),
             Terrain::Rock => Some(Thing::Rock),
             Terrain::Water => Some(Thing::Water),
@@ -119,8 +131,10 @@ impl Thing {
     pub fn yields_to(self, tool: Tool) -> bool {
         matches!(
             (tool, self),
-            (Tool::Hand, Thing::Tree | Thing::Log | Thing::Fiber | Thing::Grass | Thing::Rock | Thing::Clay)
-                | (Tool::Stick, Thing::Tree)
+            (
+                Tool::Hand,
+                Thing::Tree | Thing::Log | Thing::Fiber | Thing::Grass | Thing::Rock | Thing::Clay | Thing::Turf
+            ) | (Tool::Stick, Thing::Tree)
                 | (Tool::Stone, Thing::Rock | Thing::Vein)
                 | (Tool::Flake, Thing::Trunk | Thing::Grass)
                 | (Tool::Axe, Thing::Trunk | Thing::Log)
@@ -138,7 +152,8 @@ impl Thing {
             (Tool::Flake, Thing::Trunk) => (Item::Wood(Cut::Bark), 3),
             (Tool::Hand, Thing::Grass) => (Item::Fiber, 2),
             (Tool::Flake, Thing::Grass) => (Item::Fiber, 4),
-            (Tool::Hand, Thing::Clay) => (Item::Clay, POT_CLAY),
+            (Tool::Hand, Thing::Clay) => (Item::Cube(Matter::Clay), LAYER),
+            (Tool::Hand, Thing::Turf) => (Item::Cube(Matter::Turf), LAYER),
             _ => return None,
         })
     }
@@ -172,6 +187,7 @@ impl Thing {
             Thing::Rock => "из скалы",
             Thing::Water => "из воды",
             Thing::Clay => "из глины",
+            Thing::Turf => "из земли",
             Thing::Vein => "из жилы",
         }
     }
@@ -188,6 +204,7 @@ impl Thing {
             Thing::Rock => "по скале",
             Thing::Water => "по воде",
             Thing::Clay => "по глине",
+            Thing::Turf => "по земле",
             Thing::Vein => "по жиле",
         }
     }
@@ -200,6 +217,9 @@ pub enum Fuel {
     Fiber,
     Pelt,
     Fruit,
+    Turf,
+    /// Не горит, а каменеет.
+    Clay,
 }
 
 impl Fuel {
@@ -209,7 +229,9 @@ impl Fuel {
             Item::Fiber => Some(Fuel::Fiber),
             Item::Pelt => Some(Fuel::Pelt),
             Item::Fruit(_) => Some(Fuel::Fruit),
-            Item::Stew(_) | Item::Clay => None,
+            Item::Cube(Matter::Turf) => Some(Fuel::Turf),
+            Item::Cube(Matter::Clay) => Some(Fuel::Clay),
+            Item::Stew(_) | Item::Cube(Matter::Brick) => None,
         }
     }
 
@@ -248,7 +270,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 22] = [
+    pub const VITAL: [Truth; 24] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -267,6 +289,8 @@ impl Truth {
         Truth::Yields(Tool::Hand, Thing::Clay),
         Truth::WetCracks,
         Truth::DryHardens,
+        Truth::Yields(Tool::Hand, Thing::Turf),
+        Truth::Burns(Fuel::Clay),
         Truth::Yields(Tool::Stone, Thing::Vein),
         Truth::Blade,
         Truth::Adze,
@@ -277,14 +301,17 @@ impl Truth {
     pub fn futile(self) -> bool {
         match self {
             Truth::Yields(tool, thing) => !thing.yields_to(tool),
-            Truth::Burns(fuel) => fuel != Fuel::Wood,
+            Truth::Burns(fuel) => !matches!(fuel, Fuel::Wood | Fuel::Clay),
             _ => false,
         }
     }
 
     /// Знание о том, что делают руками: в карточке оно рядом с секретами ремёсел.
     pub fn of_craft(self) -> bool {
-        matches!(self, Truth::Axe | Truth::Blade | Truth::Adze | Truth::WetCracks | Truth::DryHardens)
+        matches!(
+            self,
+            Truth::Axe | Truth::Blade | Truth::Adze | Truth::WetCracks | Truth::DryHardens | Truth::Burns(Fuel::Clay)
+        )
     }
 
     /// Вещь и её свойство.
@@ -299,6 +326,7 @@ impl Truth {
             Truth::Adze => ("лезвие, палка, верёвка", "тесло"),
             Truth::Yields(Tool::Hand, Thing::Fiber) => ("волокно", "верёвка"),
             Truth::Yields(Tool::Hand, Thing::Clay) => ("глина", "мнётся в руках"),
+            Truth::Yields(Tool::Hand, Thing::Turf) => ("земля", "копается руками"),
             Truth::WetCracks => ("сырая глина в огне", "трескается"),
             Truth::DryHardens => ("сухая глина в огне", "горшок"),
             Truth::Yields(Tool::Hand, Thing::Grass) => ("трава", "даёт волокно"),
@@ -320,6 +348,8 @@ impl Truth {
             }
             Truth::Burns(Fuel::Wood) => ("палка", "горит и светит"),
             Truth::Burns(Fuel::Fiber) => ("трава", "вспыхивает и гаснет"),
+            Truth::Burns(Fuel::Turf) => ("земля", "глушит огонь"),
+            Truth::Burns(Fuel::Clay) => ("ком глины в огне", "кирпич"),
             Truth::Burns(Fuel::Pelt) => ("тёмный мех", "чадит и не горит"),
             Truth::Burns(Fuel::Fruit) => ("плод", "шипит и не горит"),
         };

@@ -1,14 +1,15 @@
 use std::collections::{HashMap, VecDeque};
 
-use crate::clay::{Earth, Ware};
+use crate::clay::Ware;
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
 use crate::ore::Ores;
 use crate::settler::{Garment, NAMES, Trait};
+use crate::soil::{self, Earth, Pile};
 use crate::tide::Sea;
 use crate::vigil::Watch;
 use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Lode, Pursuit};
+use crate::{Aspect, Chore, Cube, Lode, Matter, Pursuit};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -53,6 +54,12 @@ pub struct Tile {
     pub bare: bool,
     /// Жила в скале: блестит, поэтому её видно сразу.
     pub vein: Option<Lode>,
+    /// Слои почвы снизу вверх; виден только последний.
+    pub(crate) soils: Vec<Cube>,
+    /// Под почвой вода, а не скала.
+    pub(crate) wet: bool,
+    /// Лежащие сверху кубики, которых на слой пока мало.
+    pub heap: Vec<Cube>,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -61,6 +68,11 @@ fn branches(roll: u64) -> u32 {
 }
 
 impl Tile {
+    /// Верхний слой почвы. На воде и утёсе его нет.
+    pub fn top(&self) -> Option<Cube> {
+        self.soils.last().copied()
+    }
+
     /// Трава, годная на пряжу. С запасом: сборщик приминает её, подходя.
     pub fn lush(&self) -> bool {
         self.growth >= GROWTH_MAX / 5 * 4
@@ -133,6 +145,9 @@ pub struct Stats {
     pub by_trial: u32,
     /// Сколько горючей руды ушло в костёр.
     pub smouldered: u32,
+    /// Уложенные слои почвы и обожжённые кирпичи.
+    pub paved: u32,
+    pub bricks: u32,
     /// Неудачи в ремёслах и утраченные секреты.
     pub flops: u32,
     pub forgotten: u32,
@@ -162,7 +177,13 @@ pub struct World {
     pub(crate) settlers: Vec<Settler>,
     /// Запас у костра, по `Item as usize`.
     stock: [u32; Item::COUNT],
-    /// Законы глины и всё, что из неё вылепили.
+    /// Запас почвы у костра, по `Cube::index`.
+    pub(crate) cubes: Pile,
+    /// Кирпичи, которыми обложен костёр.
+    pub(crate) hearth: Vec<Cube>,
+    /// Где игрок просит копать и мостить.
+    pub(crate) chores: Vec<(Hex, Chore)>,
+    /// Законы почвы и всё, что вылепили из глины.
     pub(crate) earth: Earth,
     pub(crate) ware: Ware,
     /// Какие секреты ремёсел помнит хоть кто-то, по `Aspect`.
@@ -215,8 +236,13 @@ impl World {
     fn uninhabited(seed: u64) -> Self {
         let mut tiles = HexMap::default();
         for h in Hex::ORIGIN.neighbors().into_iter().chain([Hex::ORIGIN]) {
-            let tile = Tile {
-                terrain: Terrain::Dirt,
+            // У костра земля как земля, только без деревьев, воды и утёсов.
+            let mut soils = soil::strata(seed, h, 0.0);
+            if soils.is_empty() {
+                soils.push(Cube { matter: Matter::Clay, grade: 0 });
+            }
+            let mut tile = Tile {
+                terrain: Terrain::Clay,
                 growth: 0,
                 dark_since: None,
                 pelts: 0,
@@ -226,7 +252,11 @@ impl World {
                 logs: 0,
                 bare: false,
                 vein: None,
+                soils,
+                wet: false,
+                heap: Vec::new(),
             };
+            tile.surface();
             tiles.insert(h, tile);
         }
         let mut world = Self {
@@ -240,6 +270,9 @@ impl World {
             sites: Vec::new(),
             settlers: Vec::new(),
             stock: [0; Item::COUNT],
+            cubes: Pile::default(),
+            hearth: Vec::new(),
+            chores: Vec::new(),
             earth: Earth::new(seed),
             ware: Ware::default(),
             secrets: [false; Aspect::COUNT],
@@ -283,7 +316,7 @@ impl World {
 
     fn habitable(&self) -> bool {
         let near = self.reachable(Hex::new(1, 0), false);
-        let clay = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Clay);
+        let clay = |h: &Hex| self.quarry(*h) && self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Clay);
         near.keys().any(|h| h.distance(Hex::ORIGIN) >= 8) && near.keys().any(clay)
     }
 
@@ -350,9 +383,11 @@ impl World {
 
     fn burn(&mut self) {
         let mut died = None;
+        let appetite = self.appetite();
         for lamp in &mut self.lamps {
             let was_lit = lamp.fuel > 0.0;
-            lamp.fuel = (lamp.fuel - lamp.burn_per_tick()).max(0.0);
+            let rate = if lamp.is_fire() { appetite } else { 1.0 };
+            lamp.fuel = (lamp.fuel - rate * lamp.burn_per_tick()).max(0.0);
             if was_lit && lamp.fuel == 0.0 {
                 died = Some(lamp.is_fire());
             }
@@ -418,7 +453,8 @@ impl World {
         self.tiles
             .entry(hex)
             .or_insert_with(|| {
-                let terrain = terrain::generate(dark, hex, tick as f32 / MEMORY_TICKS as f32);
+                let drift = tick as f32 / MEMORY_TICKS as f32;
+                let terrain = terrain::generate(dark, hex, drift);
                 let roll = noise::hash(dark, hex.q as i64, hex.r as i64, tick as i64);
                 // Земля у костра отдала своё ещё в первый день: богатства — дальше, во тьме.
                 let spent = tick > MEMORY_TICKS && hex.distance(Hex::ORIGIN) <= HOME_RANGE;
@@ -441,12 +477,38 @@ impl World {
                 };
                 let breed = Breed::sprout(seed, noise::hash01(roll, 1, 0, 0));
                 // Валежник прибивает к свету и там, где лес уже вырублен.
-                let open = matches!(terrain, Terrain::Grass | Terrain::Dirt) && crop.is_none();
+                let open = terrain.open() && crop.is_none();
                 let share = 0.01 + 0.03 * noise::hash01(seed ^ 269, 0, 0, 0);
                 let fallen = open && hex.distance(Hex::ORIGIN) > 3 && noise::hash01(roll, 2, 0, 0) < share;
                 let (sticks, logs) = (branches(roll), fallen as u32);
                 let vein = ores.sprout(roll).filter(|_| terrain == Terrain::Rock);
-                Tile { terrain, growth, dark_since: None, pelts: 0, crop, breed, sticks, logs, bare: false, vein }
+                let mut soils = if terrain.passable() { soil::strata(dark, hex, drift) } else { Vec::new() };
+                // Где что-то выросло, там есть и земля.
+                let rooted = !open && terrain.passable();
+                if rooted && soils.last().is_none_or(|c| c.matter != Matter::Turf) {
+                    soils.push(Cube { matter: Matter::Turf, grade: 0 });
+                }
+                let (pelts, bare, wet) = (0, false, terrain == Terrain::Water);
+                let mut tile = Tile {
+                    terrain,
+                    growth,
+                    dark_since: None,
+                    pelts,
+                    crop,
+                    breed,
+                    sticks,
+                    logs,
+                    bare,
+                    vein,
+                    soils,
+                    wet,
+                    heap: Vec::new(),
+                };
+                if open {
+                    tile.surface();
+                    tile.growth = growth;
+                }
+                tile
             })
             .terrain
     }
@@ -461,6 +523,7 @@ impl World {
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
+        self.chores.retain(|c| tiles.contains_key(&c.0));
         self.furniture.retain(|f| tiles.contains_key(&f.pos));
     }
 
@@ -471,12 +534,15 @@ impl World {
                 continue;
             };
             let roll = noise::hash(self.seed ^ 7, hex.q as i64, hex.r as i64, self.tick as i64);
+            // На средней земле — раз в столько тиков, на жирной чаще.
+            let vigour = self.earth.vigour(tile);
+            let thrives = |pause: u64| ((roll % (1_000 * pause)) as f32) < 1_000.0 * vigour;
             match tile.terrain {
                 Terrain::Grass if tile.growth < GROWTH_MAX => {
-                    tile.growth += roll.is_multiple_of(20) as u8;
+                    tile.growth += thrives(20) as u8;
                 }
                 Terrain::Bush | Terrain::Tree if tile.growth < GROWTH_MAX && tile.crop.is_some() => {
-                    tile.growth += roll.is_multiple_of(60) as u8;
+                    tile.growth += thrives(60) as u8;
                     // Дозрело: новый урожай, и размеры бросаются заново.
                     if tile.growth == GROWTH_MAX
                         && let Some(crop) = &mut tile.crop
@@ -654,10 +720,14 @@ impl World {
     }
 
     pub fn stock(&self, item: Item) -> u32 {
-        if let Item::Wood(cut) = item { self.woodpile[cut as usize].iter().sum() } else { self.stock[item.index()] }
+        match item {
+            Item::Wood(cut) => self.woodpile[cut as usize].iter().sum(),
+            Item::Cube(matter) => self.cubes_in_stock(matter),
+            _ => self.stock[item.index()],
+        }
     }
 
-    /// Дрова лежат отдельно, по породам: см. `woodpile`.
+    /// Дрова и почва лежат отдельно, по сортам: см. `woodpile` и `cubes`.
     pub(crate) fn stock_mut(&mut self, item: Item) -> &mut u32 {
         &mut self.stock[item.index()]
     }
@@ -867,7 +937,7 @@ mod tests {
             let mut world = still_world();
             for q in 1..=distance + 1 {
                 world.remember(Hex::new(q, 0));
-                world.tiles.get_mut(&Hex::new(q, 0)).unwrap().terrain = Terrain::Dirt;
+                world.tiles.get_mut(&Hex::new(q, 0)).unwrap().terrain = Terrain::Clay;
             }
             light_post(&mut world, Hex::new(distance, 0));
             world.spawn(Hex::new(distance + 1, 0));
@@ -918,6 +988,165 @@ mod tests {
         assert!(world.lamps.iter().any(|l| l.pos == site), "{:?}", world.log);
     }
 
+    fn give_clay(world: &mut World, grades: [u32; 3]) {
+        world.settlers[0].cubes = Pile::default();
+        for (grade, n) in grades.into_iter().enumerate() {
+            world.settlers[0].cubes[Cube { matter: Matter::Clay, grade: grade as u8 }.index()] = n;
+        }
+        world.settlers[0].carry = Some((Item::Cube(Matter::Clay), grades.iter().sum()));
+    }
+
+    const fn turf(grade: u8) -> Cube {
+        Cube { matter: Matter::Turf, grade }
+    }
+
+    const fn clay(grade: u8) -> Cube {
+        Cube { matter: Matter::Clay, grade }
+    }
+
+    /// Ровный гекс во дворе с такими слоями.
+    fn plot(world: &mut World, hex: Hex, soils: &[Cube]) {
+        let tile = world.tiles.get_mut(&hex).unwrap();
+        (tile.logs, tile.pelts, tile.vein, tile.wet) = (0, 0, None, false);
+        tile.soils = soils.to_vec();
+        tile.surface();
+    }
+
+    #[test]
+    fn layers_lie_in_order() {
+        let (mut top, mut all) = ([0u32; 7], 0.0f32);
+        for seed in 0..40 {
+            for (q, r) in (-20..20).flat_map(|q| (-20..20).map(move |r| (q, r))) {
+                let hex = Hex::new(q, r);
+                if terrain::generate(seed, hex, 0.0).passable() {
+                    let soils = soil::strata(seed, hex, 0.0);
+                    // Снизу вверх: Г3 Г2 Г1 Т1 Т2 Т3, и каждого слоя не больше одного.
+                    let rank = |c: &Cube| if c.matter == Matter::Clay { 2 - c.grade } else { 3 + c.grade };
+                    assert!(soils.windows(2).all(|w| rank(&w[0]) < rank(&w[1])), "{soils:?}");
+                    top[soils.last().map_or(6, |c| rank(c) as usize)] += 1;
+                    all += 1.0;
+                }
+            }
+        }
+        let share = top.map(|n| n as f32 / all);
+        println!("Г3 Г2 Г1 Т1 Т2 Т3 скала: {share:.3?}");
+        let green: f32 = share[3..6].iter().sum();
+        assert!((0.60..0.90).contains(&green) && share[6] < 0.08 && share[..6].iter().all(|&s| s > 0.02), "{share:?}");
+    }
+
+    #[test]
+    fn digging_ends_at_the_rock() {
+        let mut world = wise(1);
+        let hex = Hex::new(2, 0);
+        plot(&mut world, hex, &[clay(2), clay(0), turf(1)]);
+        let mut seen = Vec::new();
+        for (matter, want) in [(Matter::Turf, turf(1)), (Matter::Clay, clay(0)), (Matter::Clay, clay(2))] {
+            world.settlers[0].carry = None;
+            let thing = if matter == Matter::Turf { Thing::Turf } else { Thing::Clay };
+            assert!(world.tiles[&hex].offers(thing));
+            world.extract(0, hex, Tool::Hand, thing);
+            assert_eq!(world.settlers[0].carry, Some((Item::Cube(matter), soil::LAYER)));
+            assert_eq!(world.settlers[0].held_cubes(), vec![want; 3]);
+            seen.push(world.tiles[&hex].terrain);
+        }
+        assert_eq!(seen, [Terrain::Clay, Terrain::Clay, Terrain::Floor]);
+        // Глубже не копнуть, но ходить по плите можно.
+        assert!(Thing::at(&world.tiles[&hex]).is_none() && Terrain::Floor.passable() && !Terrain::Floor.opaque());
+    }
+
+    #[test]
+    fn any_cubes_make_a_layer_and_the_majority_paints_it() {
+        let mut world = wise(1);
+        let hex = Hex::new(2, 0);
+        plot(&mut world, hex, &[]);
+        world.tiles.get_mut(&hex).unwrap().terrain = Terrain::Water;
+        // Два кубика тёмной глины и один земли: в воде вырастает глина.
+        world.cubes[turf(0).index()] = 1;
+        world.cubes[clay(2).index()] = 2;
+        for (matter, n) in [(Matter::Clay, 2), (Matter::Turf, 1)] {
+            assert_eq!(world.tiles[&hex].terrain, Terrain::Water);
+            world.take_cubes(0, matter, n);
+            world.settlers[0].carry = Some((Item::Cube(matter), n));
+            assert!(world.lay(0, matter, n, hex));
+        }
+        assert_eq!((world.tiles[&hex].top(), world.tiles[&hex].terrain), (Some(clay(2)), Terrain::Clay));
+        assert!(world.tiles[&hex].heap.is_empty() && world.settlers[0].carry.is_none());
+        // Слой отдаёт кубики одного цвета, а под ним снова вода.
+        world.extract(0, hex, Tool::Hand, Thing::Clay);
+        assert_eq!(world.settlers[0].held_cubes(), vec![clay(2); 3]);
+        assert_eq!(world.tiles[&hex].terrain, Terrain::Water);
+        assert_eq!(soil::prevailing(&[turf(0), clay(0), clay(1)]), Some(clay(1)), "поровну решает последний");
+    }
+
+    #[test]
+    fn a_pot_is_as_strong_as_most_of_its_clay() {
+        let mut world = wise(1);
+        let mut lasts = |clay| {
+            world.ware = Ware::default();
+            give_clay(&mut world, clay);
+            assert!(world.mould(0));
+            let grade = world.crock_grades()[0];
+            (grade, world.earth.strength(grade))
+        };
+        let (weak, strong) = (lasts([2, 0, 1]), lasts([1, 0, 2]));
+        assert_eq!((weak.0, strong.0), (0, 2));
+        assert!(strong.1 > weak.1);
+    }
+
+    #[test]
+    fn players_request_is_dug_and_filled() {
+        let mut world = wise(1);
+        world.lamps[0].fuel = ENDLESS;
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        let (from, to) = (Hex::new(3, 0), Hex::new(-3, 0));
+        plot(&mut world, from, &[clay(1), turf(2)]);
+        plot(&mut world, to, &[clay(0)]);
+        world.toggle_chore(from, Chore::Dig);
+        until(&mut world, 3_000, "выкопано", |w| w.tiles[&from].top() == Some(clay(1)));
+        assert!(world.chores.is_empty());
+        world.cubes[turf(2).index()] = 6;
+        world.toggle_chore(to, Chore::Fill);
+        until(&mut world, 3_000, "уложено", |w| w.chores.is_empty());
+        assert_eq!(world.tiles[&to].top(), Some(turf(2)));
+        // Повторная просьба отменяет первую, а на костре не копают.
+        world.toggle_chore(to, Chore::Dig);
+        world.toggle_chore(to, Chore::Dig);
+        world.toggle_chore(Hex::ORIGIN, Chore::Dig);
+        assert!(world.chores.is_empty());
+    }
+
+    #[test]
+    fn bricks_make_the_fire_thrifty() {
+        let mut world = wise(1);
+        world.cubes[clay(2).index()] = 3;
+        assert_eq!(
+            chain(&world, Goal::Line),
+            ["идти костёр", "взять глина ×3", "обжигать глину", "положить кирпич в кладку у костра"]
+                .into_iter()
+                .skip(1)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(world.appetite(), 1.0);
+        for n in 1..=3 {
+            give_clay(&mut world, [0, 0, 3]);
+            assert!(world.bake(0) && world.line_hearth(0, 3));
+            assert_eq!(world.hearth.len(), 3 * n);
+        }
+        assert!(world.settlers[0].carry.is_none() && (0.6..0.85).contains(&world.appetite()));
+    }
+
+    #[test]
+    fn rich_soil_grows_faster() {
+        let mut world = still_world();
+        let hexes = [Hex::new(2, 0), Hex::new(0, 2), Hex::new(-2, 0)];
+        for (hex, soil) in hexes.into_iter().zip([turf(0), turf(2), clay(1)]) {
+            plot(&mut world, hex, &[soil]);
+        }
+        run(&mut world, 1_000);
+        let [poor, rich, bare] = hexes.map(|h| world.tiles[&h].growth);
+        assert!(rich > poor && poor > 0 && bare == 0, "{poor} {rich} {bare}");
+    }
+
     fn chain(world: &World, goal: Goal) -> Vec<String> {
         let plan = world.plan(&world.settlers[0], goal).unwrap();
         plan.iter().map(|a| format!("{} {}", a.verb(), a.object(world))).collect()
@@ -929,12 +1158,12 @@ mod tests {
         (world.ware, world.settlers[0].carry) = (Ware::default(), None);
         assert!(world.plan(&world.settlers[0], Goal::Cook).is_none(), "без горшка не варят");
         // Сырой горшок огонь разрывает.
-        world.settlers[0].carry = Some((Item::Clay, POT_CLAY));
+        give_clay(&mut world, [0, 0, POT_CLAY]);
         assert!(world.mould(0) && world.settlers[0].carry.is_none());
         assert!(world.fire_clay(0) && world.crock().is_none() && world.shards());
         assert!(!world.fire_clay(0), "обжигать больше нечего");
         // Сухой становится горшком.
-        world.settlers[0].carry = Some((Item::Clay, POT_CLAY));
+        give_clay(&mut world, [0, 0, POT_CLAY]);
         world.mould(0);
         while world.drying().unwrap() < 1.0 {
             world.dry();
@@ -1714,7 +1943,7 @@ mod tests {
         for q in 1..=20 {
             world.remember(Hex::new(q, 0));
             let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
-            (tile.terrain, tile.crop) = (Terrain::Dirt, None);
+            (tile.terrain, tile.crop) = (Terrain::Clay, None);
         }
         world.settlers[0].pos = Hex::new(20, 0);
         until(&mut world, 60, "прозрение", |w| !w.settlers[0].heedless());
@@ -1866,7 +2095,7 @@ mod tests {
         for q in 1..=14 {
             world.remember(Hex::new(q, 0));
             let tile = world.tiles.get_mut(&Hex::new(q, 0)).unwrap();
-            (tile.terrain, tile.crop) = (Terrain::Dirt, None);
+            (tile.terrain, tile.crop) = (Terrain::Clay, None);
         }
         let nature = Nature { size: Size::Big, place: Place::Ground, deviance: 0.0, step: 2.0 };
         world.laws[RED_ROUND.index()].nature = nature;

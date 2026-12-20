@@ -3,48 +3,44 @@
 
 use crate::craft::Craft;
 use crate::settler::Trait;
-use crate::{Goal, Hex, Item, Settler, Thing, Tool, Truth, World, noise};
+use crate::soil::{LAYER, Matter, prevailing};
+use crate::{Goal, Hex, Item, Settler, Thing, Tool, Truth, World};
 
 /// Столько глины уходит на горшок.
 pub(crate) const POT_CLAY: u32 = 3;
+pub(crate) const CLAY: Item = Item::Cube(Matter::Clay);
 /// Сколько тиков у костра лежат черепки.
 const SHARD_TICKS: u64 = 1_800;
-
-/// Закон глины этого мира. Бросается один раз, когда мир рождается.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Earth {
-    /// За сколько тиков сохнет вылепленное.
-    drying: u32,
-    /// Сколько варок выдерживает горшок.
-    strength: u32,
-}
-
-impl Earth {
-    pub(crate) fn new(seed: u64) -> Earth {
-        let roll = |k, min: f32, max: f32| (min + (max - min) * noise::hash01(seed ^ 271, k, 0, 0)) as u32;
-        Earth { drying: roll(0, 500.0, 1_500.0), strength: roll(1, 12.0, 36.0) }
-    }
-}
 
 /// Что из глины есть у костра.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Ware {
-    /// Вылепленный горшок: сколько тиков он уже сохнет.
-    raw: Option<u32>,
-    /// Готовый горшок: сколько раз в нём варили.
-    crock: Option<u32>,
+    /// Вылепленный горшок: сколько тиков он уже сохнет и из какой глины.
+    raw: Option<(u32, u8)>,
+    /// Готовый горшок: сколько раз в нём варили и из какой он глины.
+    crock: Option<(u32, u8)>,
     shards_until: u64,
 }
 
 impl World {
     /// Сохнущий горшок: 0 — только вылеплен, 1 — сухой.
     pub fn drying(&self) -> Option<f32> {
-        self.ware.raw.map(|t| (t as f32 / self.earth.drying as f32).min(1.0))
+        self.ware.raw.map(|(t, _)| (t as f32 / self.earth.drying as f32).min(1.0))
     }
 
     /// Готовый горшок: 0 — новый, к 1 вот-вот треснет.
     pub fn crock(&self) -> Option<f32> {
-        self.ware.crock.map(|n| n as f32 / self.earth.strength as f32)
+        self.ware.crock.map(|(n, grade)| n as f32 / self.earth.strength(grade) as f32)
+    }
+
+    /// Сорт глины у сохнущего и у готового горшка.
+    pub fn crock_grades(&self) -> [u8; 2] {
+        [self.ware.raw, self.ware.crock].map(|w| w.map_or(0, |w| w.1))
+    }
+
+    /// Нет ни горшка, ни заготовки.
+    pub(crate) fn potless(&self) -> bool {
+        self.ware.crock.is_none() && self.ware.raw.is_none()
     }
 
     pub fn shards(&self) -> bool {
@@ -52,19 +48,19 @@ impl World {
     }
 
     pub(crate) fn dry(&mut self) {
-        if let Some(t) = &mut self.ware.raw {
+        if let Some((t, _)) = &mut self.ware.raw {
             *t += 1;
         }
     }
 
     /// Глина в руках становится сырым горшком.
     pub(crate) fn mould(&mut self, i: usize) -> bool {
-        let left = self.settlers[i].carried(Item::Clay).checked_sub(POT_CLAY);
-        let Some(left) = left.filter(|_| self.ware.raw.is_none()) else {
+        if self.settlers[i].carried(CLAY) < POT_CLAY || self.ware.raw.is_some() {
             return false;
-        };
-        self.settlers[i].carry = (left > 0).then_some((Item::Clay, left));
-        self.ware.raw = Some(0);
+        }
+        // Глину мешают любую: какой выйдет горшок, решает большинство.
+        let clay = self.spend_cubes(i, Matter::Clay, POT_CLAY);
+        self.ware.raw = prevailing(&clay).map(|c| (0, c.grade));
         true
     }
 
@@ -73,7 +69,7 @@ impl World {
         let Some(dryness) = self.drying() else {
             return false;
         };
-        self.ware.raw = None;
+        let grade = self.ware.raw.take().map_or(0, |raw| raw.1);
         let name = self.settlers[i].name;
         if dryness < 1.0 {
             self.witness(i, Truth::WetCracks);
@@ -86,7 +82,7 @@ impl World {
             self.stats.cracked += 1;
         } else {
             self.witness(i, Truth::DryHardens);
-            (self.ware.crock, self.ware.shards_until) = (Some(0), 0);
+            (self.ware.crock, self.ware.shards_until) = (Some((0, grade)), 0);
             self.stats.pots += 1;
             self.deed(i, crate::Deed::Haul, None);
             self.log(format!("{name}: горшок готов, теперь можно варить"));
@@ -96,9 +92,9 @@ impl World {
 
     /// Каждая варка старит горшок.
     pub(crate) fn wear_crock(&mut self) {
-        let Some(uses) = &mut self.ware.crock else { return };
+        let Some((uses, grade)) = &mut self.ware.crock else { return };
         *uses += 1;
-        if *uses >= self.earth.strength {
+        if *uses >= self.earth.strength(*grade) {
             self.ware.crock = None;
             self.ware.shards_until = self.tick + SHARD_TICKS;
             self.log("Старый горшок раскололся".into());
@@ -107,13 +103,18 @@ impl World {
 
     #[cfg(test)]
     pub(crate) fn give_crock(&mut self) {
-        self.ware.crock = Some(0);
+        self.ware.crock = Some((0, 1));
     }
 
     /// Нужна ли поселению глина.
     pub(crate) fn clay_need(&self) -> f32 {
-        let enough = self.ware.crock.is_some() || self.ware.raw.is_some() || self.stock(Item::Clay) >= POT_CLAY;
-        if enough { 0.0 } else { 0.45 }
+        let have = self.stock(CLAY);
+        match () {
+            _ if have >= LAYER => 0.0,
+            _ if self.potless() => 0.45,
+            _ if self.wants_bricks() => 0.30,
+            _ => 0.0,
+        }
     }
 
     /// Ждёт ли человек, пока горшок высохнет. Торопливый узнаёт про трещины на деле.
@@ -128,7 +129,7 @@ impl World {
             return options.push((s.goal, 0.6));
         }
         let busy = self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Mould | Goal::Harden));
-        if busy || self.is_high() || !self.makes(s, Craft::Pottery) || s.carry.is_some_and(|c| c.0 != Item::Clay) {
+        if busy || self.is_high() || !self.makes(s, Craft::Pottery) || s.carry.is_some_and(|c| c.0 != CLAY) {
             return;
         }
         // Кто не знает, что выйдет, берётся за это только из любопытства.
@@ -143,7 +144,7 @@ impl World {
             }
             Some(_) => {}
             None => {
-                let clay = self.stock(Item::Clay).max(s.carried(Item::Clay)) >= POT_CLAY;
+                let clay = self.stock(CLAY).max(s.carried(CLAY)) >= POT_CLAY;
                 let knows = s.holds(Truth::Yields(Tool::Hand, Thing::Clay));
                 if clay && knows && self.ware.crock.is_none() {
                     options.push((Goal::Mould, eager));
