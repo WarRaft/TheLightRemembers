@@ -219,6 +219,8 @@ pub struct Stats {
     /// Сколько раз стучали, переняли ритм и сколько раз кто-то свалился с хмеля.
     pub jams: u32,
     pub drums: u32,
+    pub duets: u32,
+    pub encores: u32,
     pub tunes: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
@@ -3711,6 +3713,103 @@ mod tests {
             played += 1;
         }
         assert!((14..=28).contains(&played) && world.second_crock().is_some());
+    }
+
+    #[test]
+    fn spirits_rise_and_fall_and_people_learn_what_helps() {
+        let world = wise(3);
+        // Хандра приходит волнами, и у переменчивых она глубже.
+        let mut people: Vec<_> = world.settlers.iter().collect();
+        people.sort_by(|a, b| a.temper().total_cmp(&b.temper()));
+        let dark = |s: &Settler| (0..40_000u64).step_by(100).filter(|&t| s.gloom(t) > 0.15).count();
+        let (steady, moody) = (people[0], people[people.len() - 1]);
+        assert!(dark(moody) > dark(steady) && dark(moody) > 20 && dark(moody) < 300, "{}", dark(moody));
+
+        let mut world = wise(3);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        let best =
+            crate::spirit::Solace::ALL.into_iter().max_by(|a, b| s.efficacy(*a).total_cmp(&s.efficacy(*b))).unwrap();
+        // Кто ещё не пробовал, тот ничего о себе не знает.
+        assert!(s.solace_known().next().is_none());
+        let goal = match best {
+            crate::spirit::Solace::Music => Goal::Drum,
+            crate::spirit::Solace::Drink => Goal::Quaff,
+            crate::spirit::Solace::Company => Goal::Gathering,
+            crate::spirit::Solace::Solitude | crate::spirit::Solace::Work => Goal::Alone,
+        };
+        (s.goal, s.work, s.strain) = (goal, 1, 80.0);
+        for _ in 0..400 {
+            world.tick += 1;
+            world.weather(0);
+        }
+        let s = &world.settlers[0];
+        assert!(
+            s.strain < 80.0 && s.solace_known().any(|k| k.1 == s.efficacy(crate::spirit::Solace::of(goal, s).unwrap()))
+        );
+        // Узнав, что помогает, в следующий раз за это и берутся.
+        let s = &mut world.settlers[0];
+        s.strain = 90.0;
+        let k = crate::spirit::Solace::of(goal, s).unwrap();
+        let mut options = vec![(goal, 0.2)];
+        world.seek_solace(&world.settlers[0], &mut options);
+        assert_eq!(options[0].1 > 0.2, world.settlers[0].efficacy(k) > 0.6);
+    }
+
+    #[test]
+    fn a_second_drummer_joins_in_time_and_stops_with_the_lead() {
+        use crate::rhythm::Surface;
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        let lead = world.settlers[0].id;
+        (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Drum, [Action::Drum(Surface::Stone)].into());
+        let mut lw = 0;
+        for _ in 0..27 {
+            world.perform(0, Action::Drum(Surface::Stone), &mut lw);
+            world.settlers[0].work = lw;
+        }
+        (world.settlers[1].goal, world.settlers[1].plan) = (Goal::Join(lead), [Action::Drum(Surface::Stone)].into());
+        let mut fw = 0;
+        world.perform(1, Action::Drum(Surface::Stone), &mut fw);
+        world.settlers[1].work = fw;
+        assert_eq!(fw, lw + 1, "вступает с той же доли");
+        // Ведущий закончил, и второй умолкает.
+        world.settlers[0].goal = Goal::Idle;
+        assert!(matches!(world.perform(1, Action::Drum(Surface::Stone), &mut fw), crate::act::Progress::Done));
+        assert_eq!(world.stats.duets, 1);
+    }
+
+    #[test]
+    fn music_lovers_miss_it_and_ask_for_it() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        world.settlers[1].tune = Some(crate::rhythm::Tune {
+            beats: crate::rhythm::Rhythm { low: 1 | 1 << 8, high: 1 << 4 | 1 << 12 },
+            draft: None,
+            by: world.settlers[1].id,
+            bars: 0,
+        });
+        world.settlers[0].ardour = 0.8;
+        for _ in 0..6_000 {
+            world.tick += 1;
+            world.weather(0);
+        }
+        assert!(world.settlers[0].misses_music());
+        let mut options = Vec::new();
+        world.weigh_spirit(0, &mut options);
+        let id = world.settlers[1].id;
+        assert!(options.iter().any(|o| o.0 == Goal::Encore(id)), "{options:?}");
+        assert!(world.ask_encore(0, id) && world.settlers[1].encore.is_some());
+        // А кто к музыке равнодушен, тот и не скучает.
+        world.settlers[1].ardour = 0.0;
+        world.weather(1);
+        assert!(!world.settlers[1].misses_music());
     }
 
     #[test]

@@ -77,6 +77,10 @@ pub enum Action {
     Whittle,
     /// Натянуть кожу на горшок.
     Stretch,
+    /// Сидеть одному и думать.
+    Brood,
+    /// Попросить этого человека сыграть.
+    Encore(u32),
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
     /// Снять с палки высохшее.
@@ -415,6 +419,8 @@ impl Action {
                 vec![Fact::HandsFree, BY_FIRE]
             }
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Brood => vec![],
+            Action::Encore(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), BY_FIRE],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -519,7 +525,8 @@ impl Action {
             Action::Peer | Action::Beckon | Action::Read(_) | Action::Inquire(_) => Slots::LEGS.and(Slots::HEAD),
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
-            Action::Remember(_) => Slots::ALL,
+            Action::Remember(_) | Action::Brood => Slots::ALL,
+            Action::Encore(_) => Slots::HEAD,
             Action::Haul(_) | Action::Struggle | Action::Fan => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
@@ -547,6 +554,8 @@ impl Action {
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
             Action::Stretch => "натягивать",
+            Action::Brood => "сидеть одному",
+            Action::Encore(_) => "просить сыграть",
             Action::Unearth(_) => "раскапывать",
             Action::TakeDown(_) => "снимать",
             Action::Broach(_) => "открывать",
@@ -645,6 +654,7 @@ impl Action {
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
             Action::Stretch => "кожу".into(),
+            Action::Brood => String::new(),
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
@@ -700,7 +710,7 @@ impl Action {
             Action::Peer => "во тьму".into(),
             Action::Confront(id) => format!("обиду: {}", name(id)),
             Action::Apologize(_) => "прощения".into(),
-            Action::Persuade(id, _) | Action::Comfort(id) => name(id),
+            Action::Persuade(id, _) | Action::Comfort(id) | Action::Encore(id) => name(id),
             Action::Give(id) => format!("еду: {}", name(id)),
             Action::Break(Outburst::Cry) => "навзрыд".into(),
             Action::Break(Outburst::Rage) => "на всех".into(),
@@ -833,6 +843,13 @@ impl World {
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Stretch => vec![Fact::Done(Action::Stretch)],
+            Goal::Join(id) => {
+                let lead = self.person(id)?;
+                let (surface, ..) = lead.drumming()?;
+                vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Drum(self.second_surface(s, surface)))]
+            }
+            Goal::Alone => vec![Fact::Near(self.lonely_spot(s)?, 0), Fact::Done(Action::Brood)],
+            Goal::Encore(id) => vec![Fact::Done(Action::Encore(id))],
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

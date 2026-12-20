@@ -6,6 +6,7 @@ use crate::produce::Age;
 use std::cell::RefCell;
 use tlr_sim::fruit::State;
 use tlr_sim::rhythm::STEPS;
+use tlr_sim::spirit::Solace;
 
 use macroquad::prelude::*;
 use tlr_sim::lore::Source;
@@ -546,7 +547,13 @@ impl Hud {
                 let grudges = sorest(s).count();
                 let sore = if grudges > 0 { 31.0 + 36.0 * grudges as f32 } else { 0.0 };
                 let people = world.settlers().len().saturating_sub(1);
-                370.0 + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32 + 36.0 * people as f32 + sore
+                let solace = s.solace_known().map(|k| k.1 >= 1.0).collect::<Vec<_>>();
+                let lines = solace.contains(&true) as u32 + solace.contains(&false) as u32 + (s.ardour > 0.25) as u32;
+                370.0
+                    + 19.0 * lines as f32
+                    + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
+                    + 36.0 * people as f32
+                    + sore
             }
             Tab::Things => 468.0 + part(s.embers.len(), WOOD_ROW),
             Tab::World => 142.0 + part(worldly(s), truth_row(s)) + part(vain(s).len(), VAIN_ROW),
@@ -695,6 +702,29 @@ impl Hud {
         for (name, value) in feelings {
             self.gauge(name, value / 100.0, x, y, width, grade(value / 100.0));
             y += 21.0;
+        }
+        // Что человек узнал о себе: чем спасаться, когда тяжело.
+        let known: Vec<_> = s.solace_known().collect();
+        if !known.is_empty() {
+            let (good, bad): (Vec<_>, Vec<_>) = known.iter().partition(|k| k.1 >= 1.0);
+            let names = |v: &[&(Solace, f32)]| v.iter().map(|k| k.0.label()).collect::<Vec<_>>().join(", ");
+            if !good.is_empty() {
+                self.text(&self.clip(&format!("Помогает: {}", names(&good)), 14.0, width), x, y, 14.0, GOOD);
+                y += 19.0;
+            }
+            if !bad.is_empty() {
+                self.text(&self.clip(&format!("Не помогает: {}", names(&bad)), 14.0, width), x, y, 14.0, FAIR);
+                y += 19.0;
+            }
+        }
+        if s.ardour > 0.25 {
+            let line = if s.misses_music() {
+                "Любит музыку и скучает по ней"
+            } else {
+                "Любит музыку"
+            };
+            self.text(line, x, y, 14.0, if s.misses_music() { FAIR } else { PALE });
+            y += 19.0;
         }
         y += 12.0;
         self.text("На душе", x, y, 14.0, DIM);

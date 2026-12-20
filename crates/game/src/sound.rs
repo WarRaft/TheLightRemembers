@@ -107,8 +107,9 @@ impl Band {
     /// Сыграть то, что сейчас стучат. `near` — насколько стучащий близко к зрителю, 0..1.
     pub async fn play(&mut self, world: &World, speed: u32, near: impl Fn(&tlr_sim::Settler) -> f32) {
         let now = get_time();
-        let all = world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, near(s))));
-        let Some((s, (surface, beats, bar), near)) = all.max_by(|a, b| a.2.total_cmp(&b.2)) else {
+        let mut all: Vec<_> = world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, near(s)))).collect();
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let Some(&(s, (_, _, bar), near)) = all.first() else {
             self.last = None;
             return;
         };
@@ -122,8 +123,19 @@ impl Band {
             return;
         }
         (self.last, self.until) = (Some((s.id, bar)), now + SPAN as f64);
-        let sway = (s.tipsy / 25.0) as u32;
-        if let Ok(sound) = load_sound_from_bytes(&wav(&render(surface, beats, sway))).await {
+        // Вдвоём стучат в один круг: их слышно вместе, каждого со своего места.
+        let mut mix: Vec<f32> = Vec::new();
+        for &(who, (surface, beats, _), loud) in all.iter().take(2) {
+            let part = render(surface, beats, (who.tipsy / 25.0) as u32);
+            mix.resize(mix.len().max(part.len()), 0.0);
+            for (m, p) in mix.iter_mut().zip(part) {
+                *m += p * loud / near.max(0.01);
+            }
+        }
+        for m in &mut mix {
+            *m = m.clamp(-1.0, 1.0);
+        }
+        if let Ok(sound) = load_sound_from_bytes(&wav(&mix)).await {
             play_sound(&sound, PlaySoundParams { looped: false, volume: near });
             self.recent.push_back(sound);
         }

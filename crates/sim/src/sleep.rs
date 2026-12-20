@@ -93,7 +93,7 @@ impl Goal {
     fn din(self) -> u32 {
         match self {
             Goal::Forge => 8,
-            Goal::Drum => 6,
+            Goal::Drum | Goal::Join(_) => 6,
             Goal::Fell(_) | Goal::Probe(Tool::Axe, ..) => 7,
             Goal::Probe(Tool::Stone | Tool::Adze | Tool::Wedge, ..) => 6,
             Goal::Pastime(p) => Action::Pastime(p).din(),

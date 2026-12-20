@@ -66,6 +66,7 @@ impl World {
         for (goal, score) in &mut options {
             *score = self.settlers[i].sway(*goal, *score);
         }
+        self.seek_solace(&self.settlers[i], &mut options);
         options.retain(|&(goal, score)| !self.too_merry(&self.settlers[i], goal, score));
         let current = self.settlers[i].goal;
         let now = self.tick;
@@ -337,6 +338,7 @@ impl World {
             self.weigh_brew(i, &mut options);
             self.weigh_rhythm(i, &mut options);
             self.weigh_drum(i, &mut options);
+            self.weigh_spirit(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);

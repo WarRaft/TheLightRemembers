@@ -104,6 +104,23 @@ impl Rhythm {
         new
     }
 
+    /// Как звучат двое вместе: глухие удары за обоими, звонкие поверх.
+    pub fn with(self, other: Rhythm) -> Rhythm {
+        let low = self.low | other.low;
+        Rhythm { low, high: (self.high | other.high) & !low }
+    }
+
+    /// Отвечает ли второй первому: бьёт в его паузы, а на его ударах молчит. Общая первая доля не мешает.
+    fn answers(self, lead: Rhythm) -> f32 {
+        let (mine, theirs) = (self.low | self.high, lead.low | lead.high);
+        if mine == 0 {
+            return 0.0;
+        }
+        let clash = (mine & theirs & !1).count_ones() as f32;
+        let gaps = (mine & !theirs).count_ones() as f32;
+        gaps / (gaps + 1.5 * clash + 0.5)
+    }
+
     /// Какая доля шагов совпадает.
     fn likeness(self, other: Rhythm) -> f32 {
         (0..STEPS).filter(|&k| self.stroke(k) == other.stroke(k)).count() as f32 / STEPS as f32
@@ -194,7 +211,7 @@ pub struct Tune {
 
 impl Settler {
     /// Тянет ли стучать: у каждого своё, 0..1.
-    fn musical(&self) -> f32 {
+    pub(crate) fn musical(&self) -> f32 {
         let joy = if self.is(Trait::Cheerful) || self.is(Trait::Idle) { 0.2 } else { 0.0 };
         (noise::hash01(self.face ^ 397, 0, 0, 0) + joy).min(1.0)
     }
@@ -210,6 +227,11 @@ impl Settler {
     fn weary(&self, beats: Rhythm) -> f32 {
         let alike = |old: Rhythm| ((old.likeness(beats) - 0.7) / 0.3).max(0.0);
         self.worn.iter().map(|w| alike(w.0) * w.1).fold(0.0, f32::max).min(0.6)
+    }
+
+    /// Насколько ладно выходит вдвоём с ведущим.
+    fn relishes_with(&self, lead: Rhythm, mine: Rhythm) -> f32 {
+        0.55 * lead.with(mine).harmony(self.ear()) + 0.45 * mine.answers(lead) - self.weary(mine)
     }
 
     pub(crate) fn relishes(&self, beats: Rhythm) -> f32 {
@@ -257,6 +279,29 @@ impl World {
         }
     }
 
+    /// Чем подыграть, если ведущий занял это.
+    pub(crate) fn second_surface(&self, s: &Settler, taken: Surface) -> Surface {
+        let mine = self.surface(s);
+        let single = matches!(mine, Surface::Pot | Surface::Drum);
+        if mine != taken || !single {
+            return mine;
+        }
+        let other = |x: &Surface| *x != taken && !matches!(x, Surface::Pot | Surface::Drum) && self.sounds(*x);
+        Surface::ALL.into_iter().find(other).unwrap_or(Surface::Stone)
+    }
+
+    /// Кому этот человек подыгрывает, если ведущий ещё стучит.
+    pub(crate) fn lead_of(&self, i: usize) -> Option<usize> {
+        let Goal::Join(id) = self.settlers[i].goal else { return None };
+        self.settlers.iter().position(|o| o.id == id && o.goal == Goal::Drum && o.drumming().is_some())
+    }
+
+    /// Кто подыгрывает этому человеку.
+    fn partner_of(&self, i: usize) -> Option<usize> {
+        let id = self.settlers[i].id;
+        self.settlers.iter().position(|o| o.goal == Goal::Join(id) && o.drumming().is_some())
+    }
+
     /// По чему этот человек стал бы стучать из того, что есть.
     pub(crate) fn surface(&self, s: &Settler) -> Surface {
         if self.drum.is_some() {
@@ -281,7 +326,7 @@ impl World {
 
     pub(crate) fn weigh_rhythm(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if s.goal == Goal::Drum {
+        if matches!(s.goal, Goal::Drum | Goal::Join(_)) {
             return options.push((s.goal, 0.5));
         }
         if s.carry.is_some() || self.is_high() {
@@ -289,8 +334,16 @@ impl World {
         }
         // Под складный стук ноги сами идут в пляс.
         let heard = self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= SIGHT);
-        if let Some((surface, beats, _)) = heard.filter_map(Settler::drumming).next() {
+        let lead = heard.filter(|o| o.goal == Goal::Drum).find_map(|o| o.drumming().map(|d| (o, d)));
+        if let Some((o, (surface, beats, _))) = lead {
             let pull = surface.depth();
+            // Кто сам стучит, тот подыгрывает, а не пляшет.
+            let joined = self.settlers.iter().any(|x| x.goal == Goal::Join(o.id));
+            let rested = s.drummed_at.is_none_or(|at| self.tick > at + REST / 2);
+            if s.tune.is_some() && s.holds(Truth::Beat) && s.musical() > 0.25 && !joined && rested {
+                let love = 0.25 * s.ardour;
+                options.push((Goal::Join(o.id), 0.16 + love + 0.35 * s.boredom / 100.0));
+            }
             if s.relishes(beats) + pull > 0.6
                 && let Some(dance) = PASTIMES.iter().position(|p| p.verb == "плясать")
             {
@@ -298,7 +351,8 @@ impl World {
             }
             return;
         }
-        let rested = s.drummed_at.is_none_or(|at| self.tick > at + REST);
+        let asked = s.encore.is_some_and(|e| e.1 > self.tick);
+        let rested = asked || s.drummed_at.is_none_or(|at| self.tick > at + REST);
         let quiet = s.merry() || !self.would_disturb(s);
         if !rested || !quiet || s.fatigue > 70.0 || self.others_after(i, |g| g == Goal::Drum) > 0.0 {
             return;
@@ -311,7 +365,9 @@ impl World {
         }
         let feast = if self.tick < self.feast_until { 0.12 } else { 0.0 };
         let pull = pull + if self.drum.is_some() { 0.2 } else { 0.0 };
-        options.push((Goal::Drum, (0.10 + 0.45 * s.boredom / 100.0) * (0.5 + pull) + feast));
+        // Кто любит музыку, тот по ней скучает, а просьбу уважают.
+        let longing = 0.5 * s.ardour * s.hush / 100.0 + if asked { 0.35 } else { 0.0 };
+        options.push((Goal::Drum, (0.10 + 0.45 * s.boredom / 100.0) * (0.5 + pull) + feast + longing));
     }
 
     /// Сколько кругов простучит за раз.
@@ -324,6 +380,7 @@ impl World {
         let seed = self.seed ^ noise::hash(421, self.settlers[i].id as i64, self.tick as i64, 0);
         let s = &mut self.settlers[i];
         s.drummed_at = Some(self.tick);
+        s.encore = None;
         let by = s.id;
         s.tune.get_or_insert_with(|| Tune { beats: Rhythm::noise(seed), draft: None, by, bars: 0 }).draft = None;
         self.stats.jams += 1;
@@ -333,15 +390,30 @@ impl World {
     pub(crate) fn turn_around(&mut self, i: usize, surface: Surface) {
         let Some(mut tune) = self.settlers[i].tune else { return };
         let played = tune.draft.unwrap_or(tune.beats);
-        for j in 0..self.settlers.len() {
-            let (o, s) = (&self.settlers[j], &self.settlers[i]);
-            if j != i && !o.asleep() && self.loudness(s.din(), s.pos, o.pos) > 0.15 {
-                self.listen_to(j, played, surface);
+        let lead = self.lead_of(i).and_then(|j| self.settlers[j].drumming()).map(|d| d.1);
+        // Слушают ведущего вместе с тем, кто ему отвечает.
+        if lead.is_none() {
+            let partner = self.partner_of(i).and_then(|j| self.settlers[j].drumming());
+            let heard = partner.map_or(played, |p| played.with(p.1));
+            let both = partner.is_some();
+            for j in 0..self.settlers.len() {
+                let (o, s) = (&self.settlers[j], &self.settlers[i]);
+                let busy = self.partner_of(i) == Some(j);
+                if j != i && !busy && !o.asleep() && self.loudness(s.din(), s.pos, o.pos) > 0.15 {
+                    self.listen_to(j, heard, surface, both);
+                }
             }
         }
         let s = &mut self.settlers[i];
+        let liking = |s: &Settler, r: Rhythm| lead.map_or(s.relishes(r), |l| s.relishes_with(l, r));
+        if lead.is_some_and(|l| liking(s, tune.beats) > 0.7 && s.relishes(l.with(tune.beats)) > 0.6) {
+            s.feel(("сыгрались", 6.0), self.tick + FEELING_TICKS);
+        }
+        // Кто играет, тот и сам не скучает по музыке, и привязывается к ней.
+        s.hush = (s.hush - 6.0).max(0.0);
+        s.ardour = (s.ardour + 0.01 * s.musical()).min(1.0);
         if let Some(draft) = tune.draft.take()
-            && s.relishes(draft) >= s.relishes(tune.beats)
+            && liking(s, draft) >= liking(s, tune.beats)
         {
             if draft != tune.beats {
                 // Переделанное до неузнаваемости становится своим.
@@ -353,7 +425,7 @@ impl World {
         s.boredom = (s.boredom - 3.0).max(0.0);
         tune.bars += 1;
         // Пока не ладится, пробуют через раз, а сложившееся лишь украшают в конце четвёрки.
-        let fine = s.relishes(tune.beats) > GROOVE;
+        let fine = liking(s, tune.beats) > GROOVE;
         if if fine { tune.bars % 4 == 3 } else { tune.bars % 2 == 1 } {
             let seed = self.seed ^ noise::hash(431, s.id as i64, self.tick as i64, 0);
             // Приевшееся перекраивают смелее.
@@ -368,17 +440,20 @@ impl World {
     }
 
     /// Ладный стук радует, надоевший и бестолковый раздражают.
-    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface) {
+    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, both: bool) {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let grumbles = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0) < 0.06;
         let s = &mut self.settlers[j];
-        let (joy, weary) = (s.relishes(beats) + surface.depth(), s.weary(beats));
+        let (joy, weary) = (s.relishes(beats) + surface.depth() + if both { 0.06 } else { 0.0 }, s.weary(beats));
         s.hear(beats);
         s.tapped |= surface == Surface::Pot;
+        s.hush = (s.hush - 2.0).max(0.0);
         s.boredom = (s.boredom - 2.0 * joy.max(0.0)).max(0.0);
         let line = match () {
             _ if joy > 0.65 => {
-                s.feel(("складный ритм", 6.0), until);
+                let love = 6.0 + 6.0 * s.ardour;
+                s.feel((if both { "двое сыграли складно" } else { "складный ритм" }, love), until);
+                self.delight(j, joy);
                 return;
             }
             _ if weary > 0.3 => {
@@ -446,6 +521,17 @@ mod tests {
         all.sort_by_key(|r| (r.low, r.high));
         all.dedup();
         assert!(all.len() > 35, "{}", all.len());
+    }
+
+    #[test]
+    fn a_partner_answers_in_the_gaps() {
+        let lead = Rhythm { low: 1 | 1 << 8, high: 1 << 4 | 1 << 12 };
+        let echo = lead;
+        let answer = Rhythm { low: 0, high: 1 << 2 | 1 << 6 | 1 << 10 | 1 << 14 };
+        assert!(answer.answers(lead) > 0.8 && echo.answers(lead) < 0.3);
+        // Вместе глухой удар перекрывает звонкий на той же доле.
+        let both = lead.with(Rhythm { low: 0, high: 1 });
+        assert!(both.deep(0) && both.strikes(4) && !both.strikes(2));
     }
 
     #[test]

@@ -45,6 +45,10 @@ impl Outburst {
 
 impl Settler {
     /// Выносливость у всех разная, и по лицу её не прочесть.
+    pub(crate) fn frailty_now(&self) -> f32 {
+        self.frailty()
+    }
+
     fn frailty(&self) -> f32 {
         0.75 + 0.6 * noise::hash01(self.face, 11, 0, 0)
     }
@@ -57,13 +61,15 @@ impl World {
     }
 
     pub(crate) fn bear(&mut self, i: usize) {
+        self.weather(i);
         let safe = self.is_safe(self.settlers[i].pos);
         let racket = self.annoyance(&self.settlers[i]);
         // Пока опасно, люди держатся: срываются потом.
         let holding = !safe || self.is_high() || self.lamps[0].fuel < 6.0;
         let s = &mut self.settlers[i];
         let over = |need: f32, rate: f32| if need > 85.0 { rate } else { 0.0 };
-        let sum = |sign: f32| s.moodlets.iter().map(|m| (m.value * sign).max(0.0)).sum::<f32>();
+        let own = |m: &&crate::settler::Moodlet| !crate::spirit::WEATHER.contains(&m.label);
+        let sum = |sign: f32| s.moodlets.iter().filter(own).map(|m| (m.value * sign).max(0.0)).sum::<f32>();
         let sore: f32 = s.grudges.iter().map(|g| g.hurt).sum();
         // Сама жизнь у кромки понемногу тянет силы, и это никогда не прекращается.
         let load = 0.006

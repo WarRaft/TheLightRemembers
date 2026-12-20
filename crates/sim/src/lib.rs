@@ -31,6 +31,7 @@ pub mod social;
 pub mod society;
 pub mod soil;
 pub mod sound;
+pub mod spirit;
 pub mod spoil;
 pub mod strain;
 pub mod taste;

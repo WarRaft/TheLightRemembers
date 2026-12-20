@@ -100,8 +100,9 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let drumming = s.drumming();
-    // Стучат сидя.
-    let seated = motion.rest == Rest::Bench || drumming.is_some();
+    // Стучат и думают в одиночестве сидя.
+    let brooding = s.work > 0 && s.plan.front() == Some(&Action::Brood);
+    let seated = motion.rest == Rest::Bench || drumming.is_some() || brooding;
     let drop = if seated { SIT } else { 0.0 };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
 
@@ -189,7 +190,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
     held(&pen, s, look, hands.1, motion.pace < 0.2, t);
     // Вспоминая, склоняют голову.
-    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
+    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_) | Action::Brood));
     let bowed = grieving
         || s.strain > strain::TROUBLED
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));

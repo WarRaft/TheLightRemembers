@@ -30,6 +30,7 @@ const TWIST_TICKS: u32 = 70;
 const BIND_TICKS: u32 = 100;
 const WHITTLE_TICKS: u32 = 80;
 const STRETCH_TICKS: u32 = 110;
+const BROOD_TICKS: u32 = 260;
 const SLICE_TICKS: u32 = 50;
 const TAKE_DOWN_TICKS: u32 = 25;
 const BROACH_TICKS: u32 = 40;
@@ -425,6 +426,18 @@ impl World {
                 }
                 if self.whittle(i) { Done } else { Failed }
             }
+            Action::Brood => {
+                if !labour(work, BROOD_TICKS) {
+                    return Going;
+                }
+                Done
+            }
+            Action::Encore(id) => {
+                if !labour(work, 20) {
+                    return Going;
+                }
+                if self.ask_encore(i, id) { Done } else { Failed }
+            }
             Action::Stretch => {
                 let s = &self.settlers[i];
                 if !s.has_rope || s.carried(Item::Pelt) == 0 || self.second_crock().is_none() {
@@ -461,15 +474,26 @@ impl World {
                 if !self.sounds(surface) {
                     return Failed;
                 }
+                let lead = self.lead_of(i);
                 if *work == 0 {
                     self.make_merry(i, true);
                     self.strike_up(i);
+                    // Подыгрывающий вступает с того же места круга.
+                    if let Some(j) = lead {
+                        *work = self.settlers[j].work;
+                        self.stats.duets += 1;
+                    }
+                }
+                // Ведущий умолк, и подыгрывать больше некому.
+                if self.settlers[i].goal != Goal::Drum && lead.is_none() {
+                    self.pass_on(i);
+                    return Done;
                 }
                 *work += 1;
                 if work.is_multiple_of(BAR) {
                     self.turn_around(i, surface);
                 }
-                if *work < BAR * self.bars(&self.settlers[i]) {
+                if lead.is_some() || *work < BAR * self.bars(&self.settlers[i]) {
                     return Going;
                 }
                 self.pass_on(i);

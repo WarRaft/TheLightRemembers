@@ -328,6 +328,12 @@ pub enum Goal {
     Whittle,
     /// Натянуть мех на второй горшок.
     Stretch,
+    /// Подыграть тому, кто уже стучит.
+    Join(u32),
+    /// Отойти и побыть одному.
+    Alone,
+    /// Попросить сыграть.
+    Encore(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -417,6 +423,7 @@ impl Goal {
             (Goal::Drink(_), Goal::Drink(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
+            (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
@@ -460,6 +467,9 @@ impl Goal {
                 | Goal::Broach(_)
                 | Goal::Quaff
                 | Goal::Drum
+                | Goal::Join(_)
+                | Goal::Alone
+                | Goal::Encore(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -505,6 +515,9 @@ impl Goal {
             Goal::Broach(_) => "открыть пенное",
             Goal::Quaff => "выпить пенного",
             Goal::Drum => "постучать",
+            Goal::Join(_) => "подыграть",
+            Goal::Alone => "побыть одному",
+            Goal::Encore(_) => "попросить сыграть",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -682,6 +695,14 @@ pub struct Settler {
     pub(crate) drummed_at: Option<u64>,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
+    /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
+    pub ardour: f32,
+    pub hush: f32,
+    /// Кто попросил сыграть и до каких пор просьба в силе.
+    pub(crate) encore: Option<(u32, u64)>,
+    /// Что помогает, когда тяжело, по своему опыту, и сколько тиков это пробовал.
+    pub solace: [Option<f32>; 5],
+    pub(crate) trials: [u32; 5],
     pub grudges: Vec<Grudge>,
     /// Что известно о чужих вкусах.
     pub palates: Vec<Palate>,
@@ -782,6 +803,11 @@ impl Settler {
             worn: Vec::new(),
             drummed_at: None,
             tapped: false,
+            ardour: 0.0,
+            hush: 0.0,
+            encore: None,
+            solace: [None; 5],
+            trials: [0; 5],
             grudges: Vec::new(),
             palates: Vec::new(),
             relish: None,
