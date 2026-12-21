@@ -553,6 +553,7 @@ impl Hud {
                     + solace.contains(&false) as u32
                     + (s.ardour > 0.25) as u32
                     + s.song.is_some() as u32
+                    + !world.sung_names(s).is_empty() as u32
                     + s.reckoning.burned as u32
                     + s.superstitions().count() as u32;
                 370.0
@@ -738,6 +739,12 @@ impl Hud {
                 Theme::Fallen(name) => format!("Поёт «{words}» — в память: {name}"),
                 _ => format!("Поёт «{words}»"),
             };
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        let sung = world.sung_names(s);
+        if !sung.is_empty() {
+            let line = format!("Помнит песни тех, кого нет: {}", sung.join(", "));
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }

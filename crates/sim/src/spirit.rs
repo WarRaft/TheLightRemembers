@@ -44,7 +44,7 @@ impl Solace {
     pub fn of(goal: Goal, s: &Settler) -> Option<Solace> {
         let singing = |p: u8| matches!(PASTIMES[p as usize].verb, "петь" | "плясать");
         Some(match goal {
-            Goal::Drum | Goal::Join(_) | Goal::Chant(_) => Solace::Music,
+            Goal::Drum | Goal::Join(_) | Goal::Chant(_) | Goal::Recall(_) => Solace::Music,
             Goal::Pastime(p) if singing(p) => Solace::Music,
             Goal::Quaff => Solace::Drink,
             Goal::Talk(..) | Goal::Gathering => Solace::Company,

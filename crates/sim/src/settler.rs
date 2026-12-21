@@ -338,6 +338,8 @@ pub enum Goal {
     Encore(u32),
     Chant(u32),
     Lull(u32),
+    /// Спеть у огня песню того, кого нет.
+    Recall(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -430,7 +432,7 @@ impl Goal {
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
                 true
             }
-            (Goal::Lull(_), Goal::Lull(_)) => true,
+            (Goal::Lull(_), Goal::Lull(_)) | (Goal::Recall(_), Goal::Recall(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
@@ -479,6 +481,7 @@ impl Goal {
                 | Goal::Encore(_)
                 | Goal::Chant(_)
                 | Goal::Lull(_)
+                | Goal::Recall(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -529,6 +532,7 @@ impl Goal {
             Goal::Encore(_) => "попросить сыграть",
             Goal::Chant(_) => "подпевать",
             Goal::Lull(_) => "убаюкать",
+            Goal::Recall(_) => "спеть о том, кого нет",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -706,6 +710,9 @@ pub struct Settler {
     pub(crate) drummed_at: Option<u64>,
     /// Свой напев и когда в последний раз пел под стук.
     pub song: Option<Song>,
+    /// Чужие песни, которые помнит, и та, которую подхватывает у огня.
+    pub(crate) refrains: Vec<crate::recall::Refrain>,
+    pub(crate) learning: Option<crate::recall::Refrain>,
     pub(crate) sang_at: Option<u64>,
     /// Сколько тиков напевает без стука, и кто пел колыбельную уснувшему.
     pub(crate) hum: u32,
@@ -828,6 +835,8 @@ impl Settler {
             worn: Vec::new(),
             drummed_at: None,
             song: None,
+            refrains: Vec::new(),
+            learning: None,
             sang_at: None,
             hum: 0,
             lulled_by: None,

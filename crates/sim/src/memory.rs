@@ -36,6 +36,8 @@ pub struct Fallen {
     /// Песня, которую сложили у столбика все вместе, и сколько кругов её пели хором.
     pub song: Option<crate::song::Melody>,
     pub(crate) choir: u32,
+    /// Когда у огня в последний раз пели об этом человеке.
+    pub(crate) sung_at: Option<u64>,
 }
 
 impl Fallen {
@@ -91,6 +93,7 @@ impl World {
         }
         self.stats.deaths += 1;
         self.log(format!("{}: {news}", dead.name));
+        self.songs_lost(&dead);
         for i in 0..self.settlers.len() {
             let bond = self.bond(self.settlers[i].id, dead.id);
             // По близким горюют сильнее, но пусто становится всем.
@@ -114,6 +117,7 @@ impl World {
             taken: keepsake.is_some() && !self.is_safe(dead.pos),
             song: None,
             choir: 0,
+            sung_at: None,
             keepsake,
         });
     }

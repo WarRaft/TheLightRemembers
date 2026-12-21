@@ -222,6 +222,9 @@ pub struct Stats {
     pub jams: u32,
     pub drums: u32,
     pub duets: u32,
+    /// Сколько раз садился третий и сколько раз втроём выходило складно.
+    pub trios: u32,
+    pub trio_grooves: u32,
     pub encores: u32,
     pub tunes: u32,
     /// Сколько раз пели под стук и сколько раз перенимали напев.
@@ -233,6 +236,10 @@ pub struct Stats {
     pub dirges: u32,
     /// Сколько песен сложили у столбиков хором.
     pub choirs: u32,
+    /// Сколько раз пели у огня песни павших, сколько раз их переняли и сколько песен забыли совсем.
+    pub recalls: u32,
+    pub handed: u32,
+    pub silenced: u32,
     /// Сколько раз уголь вспыхнул от ранней раскопки и сколько раз родилось правило «отпеть и открыть».
     pub flares: u32,
     pub rites: u32,
@@ -339,6 +346,8 @@ pub struct World {
     pub(crate) crumbs: Vec<Hex>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
+    /// Какую игру втроём уже отметили: когда начал ведущий.
+    pub(crate) trio_at: Option<u64>,
     pub(crate) tablets: Vec<Tablet>,
     pub(crate) last_sign: u32,
     /// Кто как относится к кому; ключ — от кого и к кому.
@@ -436,6 +445,7 @@ impl World {
             crumbs: Vec::new(),
             watch: None,
             fallen: Vec::new(),
+            trio_at: None,
             tablets: Vec::new(),
             last_sign: 0,
             regards: HashMap::new(),
@@ -3824,6 +3834,110 @@ mod tests {
         world.settlers[0].goal = Goal::Idle;
         assert!(matches!(world.perform(1, Action::Drum(Surface::Stone), &mut fw), crate::act::Progress::Done));
         assert_eq!(world.stats.duets, 1);
+    }
+
+    #[test]
+    fn a_third_drummer_hears_both_and_takes_another_voice() {
+        use crate::rhythm::Surface;
+        let mut world = wise(1);
+        world.settlers.truncate(3);
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.boredom) = (Hex::new(1, 0), None, 80.0);
+        }
+        let lead = world.settlers[0].id;
+        let mut works = [0; 3];
+        let surfaces = [Surface::Stone, Surface::Log, Surface::Cane];
+        let mut ready = false;
+        for k in 0..2_400 {
+            world.tick += 1;
+            if k == 0 || k == 30 || k == 70 {
+                let i = [0, 30, 70].iter().position(|&x| x == k).unwrap();
+                let goal = if i == 0 { Goal::Drum } else { Goal::Join(lead) };
+                (world.settlers[i].goal, world.settlers[i].plan) = (goal, [Action::Drum(surfaces[i])].into());
+            }
+            for i in 0..3 {
+                let surface = surfaces[i];
+                world.woodpile[Cut::Log as usize][0] = 5;
+                world.stock[Item::Cane.index()] = 5;
+                if !world.settlers[i].plan.is_empty() {
+                    // Ведущий играет без конца, чтобы было время сыграться.
+                    let mut work = if i == 0 && works[0] >= 140 { works[0] - 120 } else { works[i] };
+                    assert!(matches!(world.perform(i, Action::Drum(surface), &mut work), crate::act::Progress::Going));
+                    (works[i], world.settlers[i].work) = (work, work);
+                }
+            }
+            ready |= world.band_of(0).len() == 2;
+        }
+        assert!(ready && works[0] == works[1] && works[1] == works[2], "{works:?}");
+        assert_eq!((world.stats.duets, world.stats.trios, world.stats.trio_grooves), (1, 1, 1));
+        assert!(world.settlers.iter().all(|s| s.moodlets.iter().any(|m| m.label == "сыграли втроём")));
+        // Четвёртому места нет, а у третьего голос свой.
+        let taken = [Surface::Stone, Surface::Log];
+        assert!(!taken.contains(&world.spare_surface(&world.settlers[2], &taken)));
+    }
+
+    #[test]
+    fn a_song_outlives_its_singer_by_the_fire() {
+        let mut world = wise(1);
+        world.settlers.truncate(3);
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.boredom, s.loneliness) = (Hex::new(1, 0), None, 80.0, 50.0);
+        }
+        // Сосед слышал напев за работой, а новенький нет.
+        with_song(&mut world.settlers[2]);
+        let theirs = world.settlers[2].song.unwrap();
+        let gone = world.settlers[2].id;
+        world.change_bond(world.settlers[0].id, gone, 30.0);
+        for _ in 0..8 {
+            world.settlers[0].catch_refrain(gone, theirs);
+        }
+        let dead = world.settlers.pop().unwrap();
+        world.mourn(dead);
+        (world.fallen[0].mourned, world.tick) = (true, world.tick + 20_000);
+        let mut options = vec![];
+        world.weigh_recall(1, &mut options);
+        assert!(options.is_empty(), "чего не слышали, того не споют");
+        world.weigh_recall(0, &mut options);
+        assert_eq!(options[0].0, Goal::Recall(gone));
+        // Своё при этом не забывают.
+        with_song(&mut world.settlers[0]);
+        world.settlers[0].song.as_mut().unwrap().melody.notes = [6, 5, 4, 0, 6, 5, 4, 1];
+        let mut works = [0; 2];
+        let mut together = false;
+        for k in 0..crate::recall::RECALL_TICKS {
+            world.tick += 1;
+            for i in 0..2 {
+                if k == 0 || (k == 40 && i == 1) {
+                    let mut options = vec![];
+                    world.weigh_recall(i, &mut options);
+                    if let Some(&(goal, _)) = options.first() {
+                        (world.settlers[i].goal, world.settlers[i].plan) = (goal, [Action::Recall(gone)].into());
+                    }
+                }
+                if world.settlers[i].plan.is_empty() {
+                    continue;
+                }
+                let step = world.perform(i, Action::Recall(gone), &mut works[i]);
+                world.settlers[i].work = works[i];
+                let sung = world.settlers[i].singing().unwrap();
+                assert_eq!(sung.melody, theirs.melody);
+                if matches!(step, crate::act::Progress::Done) {
+                    world.settlers[i].goal = Goal::Idle;
+                }
+            }
+            together |= works[0] == works[1];
+        }
+        assert!(together && works[0] == works[1] && (world.stats.recalls, world.stats.handed) == (1, 1), "{works:?}");
+        assert!(world.settlers[0].song.unwrap().melody != theirs.melody);
+        assert_eq!(world.settlers[1].refrain(gone).unwrap().melody, theirs.melody);
+        assert!(world.settlers[0].moodlets.iter().any(|m| m.label == "голос, который помнят"));
+        // Пока помнит хоть кто-то, песня жива, а потом её не споёт никто.
+        let first = world.settlers.remove(0);
+        world.mourn(first);
+        assert!(world.still_sung(gone) && world.stats.silenced == 0);
+        let last = world.settlers.pop().unwrap();
+        world.mourn(last);
+        assert!(!world.still_sung(gone) && world.stats.silenced == 1);
     }
 
     #[test]

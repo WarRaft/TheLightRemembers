@@ -14,6 +14,8 @@ const RATE: f32 = 44_100.0;
 const SPAN: f32 = BAR as f32 / world::TICKS_PER_SECOND as f32;
 /// Последнему удару дают дозвучать.
 const TAIL: f32 = 0.35;
+/// Больше троих разом не играют.
+const BAND: usize = 3;
 
 /// Призвук: высота, громкость и за сколько секунд затухает.
 type Mode = (f32, f32, f32);
@@ -148,7 +150,7 @@ impl Band {
         let mut all: Vec<_> =
             world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, closeness(s)))).collect();
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let leads: Vec<u32> = all.iter().take(2).map(|x| x.0.id).collect();
+        let leads: Vec<u32> = all.iter().take(BAND).map(|x| x.0.id).collect();
         let singers: Vec<_> =
             world.settlers().iter().filter_map(|s| s.singing().map(|v| (s, v, closeness(s)))).collect();
         // Без стука слышно того, кто поёт ближе всех.
@@ -179,14 +181,17 @@ impl Band {
                 *m += p * gain / near.max(0.01);
             }
         };
-        // Вдвоём стучат в один круг: их слышно вместе, каждого со своего места.
-        for &(who, (surface, beats, _), loud) in all.iter().take(2) {
-            add(render(surface, beats, (who.tipsy / 25.0) as u32), loud);
+        // Вдвоём и втроём стучат в один круг: их слышно вместе, каждого со своего места.
+        // Трое громче двоих, но удары на одной доле не должны хрипеть.
+        let crowd = (2.0 / all.len().clamp(2, BAND) as f32).sqrt();
+        for &(who, (surface, beats, _), loud) in all.iter().take(BAND) {
+            add(render(surface, beats, (who.tipsy / 25.0) as u32), loud * crowd);
         }
-        // Подпевающих слышно вместе со стуком, а без стука одного поющего или хор у столбика.
+        // Подпевающих слышно вместе со стуком, а без стука одного поющего или хор у столбика и у огня.
         let post = solo.and_then(|x| x.1.post);
         let heard = |who: &tlr_sim::Settler, v: &Singing| match () {
-            _ if !all.is_empty() => v.lead.is_some_and(|l| leads.contains(&l)),
+            // Поющих у огня не заглушает и тот, кто стучит против теней.
+            _ if !all.is_empty() => v.lead.map_or(v.post.is_some(), |l| leads.contains(&l)),
             _ => who.id == id || (post.is_some() && v.post == post),
         };
         let voices: Vec<_> = singers.iter().filter(|x| heard(x.0, &x.1)).collect();

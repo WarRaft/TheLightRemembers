@@ -453,6 +453,11 @@ impl World {
                 Some(true) => Done,
                 Some(false) => Failed,
             },
+            Action::Recall(id) => match self.recall(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
             Action::Chant(_) => {
                 let lead = self.chant_lead(i);
                 if *work == 0 {
@@ -514,7 +519,11 @@ impl World {
                     self.make_merry(i, true);
                     self.strike_up(i);
                     self.ward_off(i);
-                    self.stats.duets += lead.is_some() as u32;
+                    if let Some(j) = lead {
+                        let second = self.band_of(j).iter().any(|&k| k != i);
+                        self.stats.duets += !second as u32;
+                        self.stats.trios += second as u32;
+                    }
                 }
                 // Ведущий умолк, и подыгрывать больше некому.
                 if self.settlers[i].goal != Goal::Drum && lead.is_none() {

@@ -21,6 +21,8 @@ pub const BAR: u32 = 20;
 const GROOVE: f32 = 0.72;
 /// Сколько тиков не тянет стучать снова.
 const REST: u64 = 2_500;
+/// С этого двоих приятно слушать, и тянет сесть третьим.
+const TRIO: f32 = 0.5;
 /// Сколько чужих и своих ритмов держит ухо.
 const MEMORY: usize = 8;
 const FEELING_TICKS: u64 = 1_500;
@@ -280,14 +282,15 @@ impl World {
         }
     }
 
-    /// Чем подыграть, если ведущий занял это.
-    pub(crate) fn second_surface(&self, s: &Settler, taken: Surface) -> Surface {
+    /// Чем подыграть, если это уже занято.
+    pub(crate) fn spare_surface(&self, s: &Settler, taken: &[Surface]) -> Surface {
         let mine = self.surface(s);
         let single = matches!(mine, Surface::Pot | Surface::Drum);
-        if mine != taken || !single {
+        // Вдвоём можно бить и по одинаковому, а втроём у каждого свой голос, если есть из чего выбрать.
+        if !taken.contains(&mine) || (!single && taken.len() < 2) {
             return mine;
         }
-        let other = |x: &Surface| *x != taken && !matches!(x, Surface::Pot | Surface::Drum) && self.sounds(*x);
+        let other = |x: &Surface| !taken.contains(x) && !matches!(x, Surface::Pot | Surface::Drum) && self.sounds(*x);
         Surface::ALL.into_iter().find(other).unwrap_or(Surface::Stone)
     }
 
@@ -303,9 +306,17 @@ impl World {
     }
 
     /// Кто подыгрывает этому человеку.
-    fn partner_of(&self, i: usize) -> Option<usize> {
-        let id = self.settlers[i].id;
-        self.settlers.iter().position(|o| o.goal == Goal::Join(id) && o.drumming().is_some())
+    pub(crate) fn band_of(&self, i: usize) -> Vec<usize> {
+        let goal = Goal::Join(self.settlers[i].id);
+        let plays = |j: &usize| self.settlers[*j].goal == goal && self.settlers[*j].drumming().is_some();
+        (0..self.settlers.len()).filter(plays).collect()
+    }
+
+    /// Что этот человек слышит от остальных, когда играет сам: второй и третий слушают и друг друга.
+    fn around_me(&self, i: usize) -> Option<Rhythm> {
+        let lead = self.lead_of(i)?;
+        let others = self.band_of(lead).into_iter().chain([lead]).filter(|&j| j != i);
+        others.filter_map(|j| self.settlers[j].drumming().map(|d| d.1)).reduce(Rhythm::with)
     }
 
     /// По чему этот человек стал бы стучать из того, что есть.
@@ -347,11 +358,20 @@ impl World {
         if let Some((o, (surface, beats, _))) = lead {
             let pull = surface.depth();
             // Кто сам стучит, тот подыгрывает, а не пляшет.
-            let joined = self.settlers.iter().any(|x| x.goal == Goal::Join(o.id));
+            let joined = self.settlers.iter().filter(|x| x.goal == Goal::Join(o.id)).count();
+            let duo = self.settlers.iter().find(|x| x.goal == Goal::Join(o.id)).and_then(|x| x.drumming());
+            // Третий подсаживается, когда двое уже играют и выходит неплохо.
+            let room = match (joined, duo) {
+                (0, _) => true,
+                (1, Some(d)) => s.relishes(beats.with(d.1)) > TRIO,
+                _ => false,
+            };
             let rested = s.drummed_at.is_none_or(|at| self.tick > at + REST / 2);
-            if s.tune.is_some() && s.holds(Truth::Beat) && s.musical() > 0.25 && !joined && rested {
+            if s.tune.is_some() && s.holds(Truth::Beat) && s.musical() > 0.25 && room && rested {
                 let love = 0.25 * s.ardour;
-                options.push((Goal::Join(o.id), 0.16 + love + 0.35 * s.boredom / 100.0));
+                // Где уже играют двое, там веселее.
+                let company = if joined > 0 { 0.10 } else { 0.0 };
+                options.push((Goal::Join(o.id), 0.16 + love + company + 0.35 * s.boredom / 100.0));
             }
             self.weigh_song(i, o, beats, options);
             if s.relishes(beats) + pull > 0.6
@@ -365,6 +385,10 @@ impl World {
         let rested = asked || s.drummed_at.is_none_or(|at| self.tick > at + REST);
         let quiet = s.merry() || !self.would_disturb(s);
         if !rested || !quiet || s.fatigue > 70.0 || self.others_after(i, |g| g == Goal::Drum) > 0.0 {
+            return;
+        }
+        // Пока у огня вспоминают песней, не стучат.
+        if self.recalling() {
             return;
         }
         let pull = s.musical();
@@ -400,19 +424,31 @@ impl World {
     pub(crate) fn turn_around(&mut self, i: usize, surface: Surface) {
         let Some(mut tune) = self.settlers[i].tune else { return };
         let played = tune.draft.unwrap_or(tune.beats);
-        let lead = self.lead_of(i).and_then(|j| self.settlers[j].drumming()).map(|d| d.1);
-        // Слушают ведущего вместе с тем, кто ему отвечает.
+        let lead = self.around_me(i);
+        // Слушают ведущего вместе с теми, кто ему отвечает.
         if lead.is_none() {
-            let partner = self.partner_of(i).and_then(|j| self.settlers[j].drumming());
-            let heard = partner.map_or(played, |p| played.with(p.1));
-            let both = partner.is_some();
+            let band = self.band_of(i);
+            let parts = band.iter().filter_map(|&j| self.settlers[j].drumming().map(|d| d.1));
+            let heard = parts.fold(played, Rhythm::with);
+            self.trio_grooves(i, &band, heard);
+            let players = 1 + band.len();
             let singer = self.singer_of(i);
             let sung = singer.and_then(|k| self.settlers[k].song.map(|s| (s.draft.unwrap_or(s.melody), s.theme)));
             for j in 0..self.settlers.len() {
                 let (o, s) = (&self.settlers[j], &self.settlers[i]);
-                let busy = self.partner_of(i) == Some(j) || singer == Some(j);
-                if j != i && !busy && !o.asleep() && self.loudness(s.din(), s.pos, o.pos) > 0.15 {
-                    self.listen_to(j, heard, surface, both, sung);
+                let busy = band.contains(&j) || singer == Some(j);
+                if o.asleep() || self.loudness(s.din(), s.pos, o.pos) <= 0.15 {
+                    continue;
+                }
+                // Как сосед поёт, запоминают все, кто слышит, и играющие тоже.
+                if let Some((k, song)) = singer.and_then(|k| self.settlers[k].song.map(|x| (k, x)))
+                    && k != j
+                {
+                    let who = self.settlers[k].id;
+                    self.settlers[j].catch_refrain(who, song);
+                }
+                if j != i && !busy {
+                    self.listen_to(j, heard, surface, players, sung);
                 }
             }
         }
@@ -451,15 +487,33 @@ impl World {
         }
     }
 
+    /// Втроём вышло складно, и это нравится всем троим. Отмечают один раз за игру.
+    fn trio_grooves(&mut self, i: usize, band: &[usize], heard: Rhythm) {
+        let started = self.settlers[i].drummed_at;
+        let trio: Vec<usize> = band.iter().copied().chain([i]).collect();
+        if trio.len() < 3 || self.trio_at == started || trio.iter().any(|&j| self.settlers[j].relishes(heard) < 0.6) {
+            return;
+        }
+        self.trio_at = started;
+        self.stats.trio_grooves += 1;
+        let names: Vec<&str> = trio.iter().map(|&j| self.settlers[j].name).collect();
+        self.log(format!("Втроём сыграли складно: {}", names.join(", ")));
+        for (n, &a) in trio.iter().enumerate() {
+            self.settlers[a].feel(("сыграли втроём", 9.0), self.tick + FEELING_TICKS);
+            for &b in &trio[n + 1..] {
+                self.change_bond(self.settlers[a].id, self.settlers[b].id, 3.0);
+            }
+        }
+    }
+
     /// Ладный стук радует, надоевший и бестолковый раздражают.
-    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, both: bool, sung: Option<(Melody, Theme)>) {
+    fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, players: usize, sung: Option<(Melody, Theme)>) {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let grumbles = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0) < 0.06;
         let s = &mut self.settlers[j];
         // Ладная песня поднимает и стук, а нестройная тянет вниз.
         let voice = sung.map_or(0.0, |(m, _)| 0.3 * (s.fancies(m, Some(beats)) - 0.55));
-        let (joy, weary) =
-            (s.relishes(beats) + surface.depth() + if both { 0.06 } else { 0.0 } + voice, s.weary(beats));
+        let (joy, weary) = (s.relishes(beats) + surface.depth() + 0.05 * (players - 1) as f32 + voice, s.weary(beats));
         // Песню о тех, кого нет, слушают тихо, и от неё светлее.
         if let Some((_, Theme::Fallen(_))) = sung {
             s.feel(("песня о тех, кого нет", 5.0), until);
@@ -473,7 +527,8 @@ impl World {
                 let love = 6.0 + 6.0 * s.ardour;
                 let what = match () {
                     _ if sung.is_some() => "песня под стук",
-                    _ if both => "двое сыграли складно",
+                    _ if players > 2 => "трое сыграли складно",
+                    _ if players > 1 => "двое сыграли складно",
                     _ => "складный ритм",
                 };
                 s.feel((what, love), until);

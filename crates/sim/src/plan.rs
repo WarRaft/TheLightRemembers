@@ -85,6 +85,8 @@ pub enum Action {
     Chant(u32),
     /// Петь колыбельную уснувшему.
     Lull(u32),
+    /// Петь у огня песню погибшего.
+    Recall(u32),
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
     /// Снять с палки высохшее.
@@ -425,6 +427,7 @@ impl Action {
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Brood => vec![],
             Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
+            Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 2)],
             Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), BY_FIRE],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -531,7 +534,7 @@ impl Action {
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
-            Action::Lull(_) => Slots::HEAD.and(Slots::LEGS),
+            Action::Lull(_) | Action::Recall(_) => Slots::HEAD.and(Slots::LEGS),
             Action::Haul(_) | Action::Struggle | Action::Fan => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
@@ -563,6 +566,7 @@ impl Action {
             Action::Encore(_) => "просить сыграть",
             Action::Chant(_) => "подпевать",
             Action::Lull(_) => "петь колыбельную",
+            Action::Recall(_) => "петь у огня",
             Action::Unearth(_) => "раскапывать",
             Action::TakeDown(_) => "снимать",
             Action::Broach(_) => "открывать",
@@ -709,7 +713,7 @@ impl Action {
             Action::Haul(_) => "тень на свет".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
-            Action::Carve(id, _) | Action::Remember(id) => {
+            Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
             Action::Inscribe(_) => "знак на коре".into(),
@@ -857,7 +861,11 @@ impl World {
             Goal::Join(id) => {
                 let lead = self.person(id)?;
                 let (surface, ..) = lead.drumming()?;
-                vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Drum(self.second_surface(s, surface)))]
+                let mut taken = vec![surface];
+                // Третий ищет себе ещё один голос.
+                let others = self.settlers.iter().filter(|o| o.id != s.id && o.goal == goal);
+                taken.extend(others.filter_map(|o| o.drumming().map(|d| d.0)));
+                vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Drum(self.spare_surface(s, &taken)))]
             }
             Goal::Alone => vec![Fact::Near(self.lonely_spot(s)?, 0), Fact::Done(Action::Brood)],
             Goal::Encore(id) => vec![Fact::Done(Action::Encore(id))],
@@ -866,6 +874,7 @@ impl World {
                 vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Chant(id))]
             }
             Goal::Lull(id) => vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Lull(id))],
+            Goal::Recall(id) => vec![Fact::Done(Action::Recall(id))],
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

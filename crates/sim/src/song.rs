@@ -171,7 +171,7 @@ pub struct Singing {
     pub loud: f32,
     /// Звучит ли нота на этой доле или поющий вдыхает.
     pub note: bool,
-    /// У чьего столбика поёт.
+    /// О ком поёт у столбика или у огня.
     pub post: Option<u32>,
 }
 
@@ -208,6 +208,15 @@ impl Settler {
 
     /// Что сейчас поёт и как: под стук, вполголоса за работой, колыбельную или у столбика.
     pub fn singing(&self) -> Option<Singing> {
+        // У огня поют не своё, а то, что помнят.
+        if let Some(&Action::Recall(id)) = self.plan.front()
+            && self.work > 0
+        {
+            let r = self.recalled(id)?;
+            let note = r.melody.notes[((self.work - 1) % BAR * STEPS / BAR / 2) as usize % NOTES] > 0;
+            let (pitch, bar) = (self.voice(), (self.work - 1) / BAR);
+            return Some(Singing { melody: r.melody, pitch, bar, lead: None, loud: 0.8, note, post: Some(id) });
+        }
         let song = self.song?;
         let (clock, lead, loud) = match self.plan.front() {
             Some(&Action::Chant(lead)) if self.work > 0 => (self.work, Some(lead), 1.0),

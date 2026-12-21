@@ -103,8 +103,13 @@ impl World {
         };
         let melody = song.draft.unwrap_or(song.melody);
         for j in 0..self.settlers.len() {
+            let who = self.settlers[i].id;
             let s = &mut self.settlers[j];
-            if j == i || s.asleep() || s.pos.distance(pos) > HUM_DIN + 1 || s.fancies(melody, None) < 0.62 {
+            if j == i || s.asleep() || s.pos.distance(pos) > HUM_DIN + 1 {
+                continue;
+            }
+            s.catch_refrain(who, song);
+            if s.fancies(melody, None) < 0.62 {
                 continue;
             }
             s.hush = (s.hush - 1.0).max(0.0);
@@ -213,6 +218,9 @@ impl World {
         let clock = lead.map_or(1, |j| self.settlers[j].hum);
         let s = &mut self.settlers[i];
         s.hum = clock;
+        if let Some(melody) = kept {
+            s.keep_lament(id, melody, name);
+        }
         s.sang_at = Some(self.tick);
         self.stats.dirges += 1;
         Some(Theme::Fallen(name).line())
@@ -233,6 +241,7 @@ impl World {
             let Some(song) = s.song.as_mut() else { continue };
             (song.melody, song.draft, song.theme) = (best, None, Theme::Fallen(name));
             song.verses += 1;
+            s.keep_lament(id, best, name);
             s.hush = (s.hush - 4.0).max(0.0);
             if n as u32 == round % choir.len() as u32 && s.speech.is_none() {
                 s.speech = Some((Theme::Fallen(name).line(), self.tick + BAR as u64 * 2));

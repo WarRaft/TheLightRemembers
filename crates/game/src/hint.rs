@@ -155,7 +155,8 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         let song = f.song.map(|_| "Есть песня, сложенная всеми вместе".to_string());
         let lines =
             [f.name.into(), format!("Снов у огня: {}", f.sleeps), format!("Причина: {}", f.cause), peace.into()];
-        return Some(lines.into_iter().chain(song).collect());
+        let alive = world.still_sung(f.id).then(|| "Помнят и то, как пелось при жизни".to_string());
+        return Some(lines.into_iter().chain(song).chain(alive).collect());
     }
     let tablet = world.tablet_at(hex)?;
     let signs = tablet.signs.iter().map(|s| {

@@ -50,6 +50,7 @@ impl Action {
             Action::Drum(Surface::Drum) => 8,
             Action::Drum(_) => 6,
             Action::Chant(_) => 5,
+            Action::Recall(_) => 4,
             // Колыбельную поют так, чтобы не будить.
             Action::Lull(_) => 0,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
@@ -103,7 +104,7 @@ impl Goal {
             Goal::Talk(t, _) => Action::Talk(t, 0).din(),
             Goal::Refit(..) | Goal::Build(_) | Goal::Quarrel(_) => 5,
             Goal::Furnish(piece, _) if piece != Piece::Bed => 5,
-            Goal::Probe(Tool::Stick, ..) | Goal::Press => 4,
+            Goal::Probe(Tool::Stick, ..) | Goal::Press | Goal::Recall(_) => 4,
             Goal::Bind | Goal::Whittle | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,
             _ => 0,
         }
