@@ -52,6 +52,11 @@ impl World {
         let (Some(left), true) = (left, fit && turf) else { return false };
         self.plant(hex, fruit.kind);
         self.stats.sown += 1;
+        let sung = std::mem::take(&mut self.settlers[i].sowing_sung);
+        if let Some(tile) = self.tiles.get_mut(&hex) {
+            tile.sower = Some((self.settlers[i].id, sung));
+        }
+        self.sown_with(i, sung);
         let (now, name) = (self.tick, self.settlers[i].name);
         let s = &mut self.settlers[i];
         s.carry = (left > 0).then_some((Item::Fruit(fruit), left));

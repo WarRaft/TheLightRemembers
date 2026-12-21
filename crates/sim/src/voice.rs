@@ -36,7 +36,7 @@ impl Settler {
 
 impl World {
     /// Разбудит ли кого-нибудь напев вполголоса.
-    fn hum_wakes(&self, s: &Settler) -> bool {
+    pub(crate) fn hum_wakes(&self, s: &Settler) -> bool {
         self.settlers.iter().any(|o| o.id != s.id && o.asleep() && self.loudness(HUM_DIN, s.pos, o.pos) > 0.0)
     }
 

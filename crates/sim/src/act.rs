@@ -375,7 +375,16 @@ impl World {
                 if self.lay(i, matter, n, hex) { Done } else { Failed }
             }
             Action::Sow(fruit, hex) => {
-                if !labour(work, SOW_TICKS) {
+                // Сажая, кто-то напевает: просто так или потому, что верит, будто песня растит.
+                if *work == 0 {
+                    let sing = self.sows_singing(i) && !self.hum_wakes(&self.settlers[i]);
+                    let s = &mut self.settlers[i];
+                    s.sowing_sung = sing;
+                    if sing && s.hum == 0 {
+                        s.hum = 1;
+                    }
+                }
+                if !labour(work, self.sowing_ticks(i, SOW_TICKS)) {
                     return Going;
                 }
                 if self.sow(i, fruit, hex) { Done } else { Failed }
@@ -1560,7 +1569,7 @@ impl World {
             self.stats.reaped += (tile.sown && self.safe.contains(&hex)) as u32;
             tile.growth = 0;
             if !crop.perennial() {
-                (tile.crop, tile.sown) = (None, false);
+                (tile.crop, tile.sown, tile.sower) = (None, false, None);
             }
         }
         s.carry = Some((item, s.carried(item) + n));

@@ -49,6 +49,8 @@ pub struct Tile {
     pub young: bool,
     /// Выросло из брошенного или посаженного.
     pub(crate) sown: bool,
+    /// Кто посадил и пел ли при этом.
+    pub(crate) sower: Option<(u32, bool)>,
     /// Порода дерева, которое здесь растёт или могло бы вырасти.
     pub breed: Breed,
     /// Сколько палок ещё можно наломать; кончатся — останется голый ствол.
@@ -234,6 +236,9 @@ pub struct Stats {
     /// Сколько раз уголь вспыхнул от ранней раскопки и сколько раз родилось правило «отпеть и открыть».
     pub flares: u32,
     pub rites: u32,
+    /// Сколько раз поверили в обряд и сколько раз проверили и разуверились.
+    pub omens: u32,
+    pub disproved: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -371,6 +376,7 @@ impl World {
                 crop: None,
                 young: false,
                 sown: false,
+                sower: None,
                 breed: Breed::all()[0],
                 sticks: 0,
                 logs: 0,
@@ -663,6 +669,7 @@ impl World {
                     crop,
                     young: false,
                     sown: false,
+                    sower: None,
                     breed,
                     sticks,
                     logs,
@@ -708,6 +715,7 @@ impl World {
 
     /// Растительность живёт только на свету.
     fn grow(&mut self) {
+        let mut ripe = Vec::new();
         for hex in self.light.keys() {
             let Some(tile) = self.tiles.get_mut(hex) else {
                 continue;
@@ -724,8 +732,15 @@ impl World {
                         && let Some(crop) = &mut tile.crop
                         && crop.count() == 0
                     {
-                        crop.fill(self.laws[crop.kind.index()].nature, roll);
+                        let nature = self.laws[crop.kind.index()].nature;
+                        crop.fill(nature, roll);
                         tile.young = false;
+                        // Посадивший сравнит, пели ли тогда.
+                        if let (Some((by, sung)), Some(b)) =
+                            (tile.sower, crate::omen::bounty(nature.size, crop.count()))
+                        {
+                            ripe.push((by, sung, b));
+                        }
                     }
                 }
                 Terrain::Grass | Terrain::Bamboo if tile.growth < GROWTH_MAX => {
@@ -737,6 +752,9 @@ impl World {
                 }
                 _ => {}
             }
+        }
+        for (by, sung, bounty) in ripe {
+            self.ripened(by, sung, bounty);
         }
     }
 
@@ -3994,7 +4012,14 @@ mod tests {
         let dig = |w: &mut World| {
             let now = w.tick;
             let cover = vec![Cube { matter: Matter::Turf, grade: 0 }];
-            w.mound = Some(Mound { pos: hex, cut: Cut::Billet, wood: [3; Breed::COUNT], cover, since: now - 900, until: now });
+            w.mound = Some(Mound {
+                pos: hex,
+                cut: Cut::Billet,
+                wood: [3; Breed::COUNT],
+                cover,
+                since: now - 900,
+                until: now,
+            });
             let flares = w.stats.flares;
             w.settlers[0].carry = None;
             w.settlers[0].plan = [Action::Unearth(hex)].into();
@@ -4031,6 +4056,53 @@ mod tests {
         assert!(other.reckoning.songs.is_some() && other.song.is_some());
         let n = world.settlers[0].reckoning.songs.unwrap().0;
         assert!(n * crate::reckon::SONG_BARS * crate::rhythm::BAR >= world.cooling() as u32, "{n}");
+    }
+
+    #[test]
+    fn a_lucky_song_breeds_a_belief_and_only_testing_breaks_it() {
+        use crate::omen::Rite;
+        use crate::settler::Trait;
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+            with_song(s);
+            s.traits = [Trait::Kind, Trait::Brave];
+        }
+        let (a, b) = (world.settlers[0].id, world.settlers[1].id);
+        // Спели при посадке, и дважды уродилось щедро: кажется, что помогла песня.
+        world.ripened(a, true, 0.9);
+        assert!(!world.settlers[0].believes(Rite::SowingSong) && world.settlers[0].faith_in(Rite::SowingSong) > 0.2);
+        world.ripened(a, true, 0.8);
+        assert!(world.settlers[0].believes(Rite::SowingSong) && world.stats.omens == 1);
+        // Верящий объясняет неудачи и поёт при каждой посадке, а посадка от этого дольше.
+        world.ripened(a, true, 0.1);
+        world.ripened(a, false, 0.1);
+        assert!(world.settlers[0].believes(Rite::SowingSong) && world.sows_singing(0));
+        world.settlers[0].sowing_sung = true;
+        assert!(world.sowing_ticks(0, 45) > 45);
+        // Глядя на поющего над посадкой, второй начинает подозревать.
+        world.sown_with(0, true);
+        assert!(world.settlers[1].faith_in(Rite::SowingSong) > 0.2 && !world.settlers[1].believes(Rite::SowingSong));
+        // Сколько урожаев ни будь у верящего, без проверки вера держится.
+        for k in 0..20 {
+            world.ripened(a, true, (k % 3) as f32 / 2.0);
+        }
+        assert!(world.settlers[0].believes(Rite::SowingSong));
+        // Любопытный сажает то с песней, то без и разуверяется.
+        world.settlers[1].traits = [Trait::Curious, Trait::Kind];
+        let singing: Vec<bool> = (0..4)
+            .map(|k| {
+                let sing = world.sows_singing(1);
+                world.ripened(b, sing, [0.9, 0.6, 0.5, 0.7][k]);
+                sing
+            })
+            .collect();
+        assert!(singing.contains(&true) && singing.contains(&false), "{singing:?}");
+        assert!(world.stats.disproved == 1 && world.settlers[1].faith_in(Rite::SowingSong) == 0.0);
+        assert!(world.settlers[1].superstitions().any(|x| x.0 == "Проверено"));
+        // Стоявший рядом верящий верит уже вполовину.
+        assert!(world.settlers[0].faith_in(Rite::SowingSong) < 0.6);
     }
 
     #[test]

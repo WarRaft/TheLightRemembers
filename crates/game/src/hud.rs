@@ -553,7 +553,8 @@ impl Hud {
                     + solace.contains(&false) as u32
                     + (s.ardour > 0.25) as u32
                     + s.song.is_some() as u32
-                    + s.reckoning.burned as u32;
+                    + s.reckoning.burned as u32
+                    + s.superstitions().count() as u32;
                 370.0
                     + 19.0 * lines as f32
                     + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
@@ -749,6 +750,10 @@ impl Hud {
                 None => "Уголь открывают, выждав на глаз".to_string(),
             };
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        for (verdict, what) in s.superstitions() {
+            self.text(&self.clip(&format!("{verdict}: {what}"), 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         y += 12.0;

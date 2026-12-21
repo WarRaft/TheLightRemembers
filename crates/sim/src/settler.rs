@@ -713,6 +713,9 @@ pub struct Settler {
     /// Как судит, остыла ли угольная куча, и ожидание у неё.
     pub reckoning: Reckoning,
     pub(crate) watch: Option<Watch>,
+    /// Во что верит без проверки, и пел ли, начав сажать.
+    pub omens: Vec<crate::omen::Omen>,
+    pub(crate) sowing_sung: bool,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
     /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
@@ -828,6 +831,8 @@ impl Settler {
             lulled_by: None,
             reckoning: Reckoning::default(),
             watch: None,
+            omens: Vec::new(),
+            sowing_sung: false,
             tapped: false,
             ardour: 0.0,
             hush: 0.0,

@@ -18,6 +18,7 @@ mod mind;
 pub mod mound;
 pub mod noise;
 mod oil;
+pub mod omen;
 pub mod ore;
 mod path;
 pub mod plan;
