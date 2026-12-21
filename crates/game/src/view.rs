@@ -8,6 +8,7 @@ use tlr_sim::terrain::DEEPEST;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use tlr_sim::fruit::{Crop, Place as Grows, State};
+use tlr_sim::moat::Moat;
 use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
@@ -1226,13 +1227,7 @@ impl View {
         }
         figure::draw(pen, s, look, motion, self.time);
         if deep > 0 {
-            let c = water(deep);
-            let paint = |by: f32| under.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
-            let ring = 0.32 + 0.03 * (self.time * 3.0).sin();
-            let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
-            // Вода скрывает ноги, а вокруг расходится круг.
-            top.oval(vec2(0.0, -0.5 * sink), vec2(0.30, 0.5 * sink + 0.06), paint(1.0));
-            draw_ellipse_lines(p.x, p.y, z * ring, z * ring * 0.36, 0.0, 1.5, paint(1.5));
+            self.lap(p, z, deep, sink, 0.30, under);
         }
         if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), world.drum()) {
             produce::drum(&pen, vec2(0.30, 0.08), 0.24, drum, look);
@@ -1322,6 +1317,29 @@ impl View {
     }
 
     /// Тень — клок тьмы с глазами. Вдали от света видны одни глаза.
+    /// Вода скрывает то, что в неё погружено, а вокруг расходится круг.
+    fn lap(&self, p: Vec2, z: f32, depth: u32, sink: f32, wide: f32, look: Look) {
+        let c = water(depth);
+        let paint = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
+        let ring = wide + 0.02 + 0.03 * (self.time * 3.0).sin();
+        let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        top.oval(vec2(0.0, -0.5 * sink), vec2(wide, 0.5 * sink + 0.06), paint(1.0));
+        draw_ellipse_lines(p.x, p.y, z * ring, z * ring * 0.36, 0.0, 1.5, paint(1.5));
+    }
+
+    /// След тени, скользящей над водой: тёмное отражение и круги, что расходятся от лохмотьев.
+    fn glide(&self, p: Vec2, z: f32, depth: u32, wide: f32, look: Look, t: f32) {
+        let c = water(depth);
+        let paint = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
+        let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        top.oval(vec2(0.0, 0.0), vec2(0.42 * wide, 0.15 * wide), paint(0.55));
+        for k in 0..2 {
+            let grown = (t * 0.5 + 0.5 * k as f32).fract();
+            let ring = z * wide * (0.35 + 0.35 * grown);
+            draw_ellipse_lines(p.x, p.y, ring, ring * 0.36, 0.0, 1.5, paint(1.5).with_alpha(1.0 - grown));
+        }
+    }
+
     fn draw_shade(&self, world: &World, p: Vec2, z: f32, shade: &Shade) {
         let t = self.time + shade.id as f32 * 3.1;
         let rage = if shade.held.is_some() { 0.8 } else { shade.nerve / 100.0 };
@@ -1335,16 +1353,36 @@ impl View {
         let snuffer = shade.ilk == Ilk::Snuffer;
         let (wide, tall) = if snuffer { (1.35, 0.72) } else { (0.78, 1.30) };
         let jerk = if shade.held.is_some() || shade.stun > 0 { (t * 31.0).sin() * 0.05 } else { 0.0 };
-        let pen = Pen { at: p + vec2(jerk * z, 0.0), scale: size, flip: 1.0, turn: 0.0 };
+        // Где тени идут вброд, они погружаются, как люди, а где им нипочём и глубина, скользят над водой.
+        let at = self.shade(shade);
+        let depth = world.depth(Hex::from_plane(at.x, at.y)).unwrap_or(0);
+        let glides = depth > 0 && world.moat() == Moat::Floats;
+        let sink = if glides { 0.0 } else { 0.09 * depth.min(4) as f32 };
+        let lift = if glides { 0.12 + 0.03 * (t * 1.6).sin() } else { -sink };
+        if glides {
+            self.glide(p, z, depth, size / z * wide, self.look(shade.pos), t);
+        }
+        let pen = Pen { at: p + vec2(jerk * z, -lift * z), scale: size, flip: 1.0, turn: 0.0 };
+        let waterline = sink * z / size;
         let v = |x: f32, y: f32| vec2(x * wide, y * tall);
         for k in 0..7 {
             // Лохмотья, стелющиеся по земле.
             let x = (k as f32 - 3.0) * 0.13;
             let sway = (t * 2.3 + k as f32).sin() * 0.07;
             let tip = v(x * 1.7 + sway, -0.05 + 0.05 * (t * 3.0 + k as f32 * 2.0).sin());
-            pen.shape(&[v(x - 0.12, 0.55), v(x + 0.12, 0.55), tip], body);
+            let (left, right) = (v(x - 0.12, 0.55), v(x + 0.12, 0.55));
+            if sink > 0.0 {
+                // Концы под водой: лохмотья обрываются у самой её кромки.
+                let foot = |x: f32| vec2((x * 1.25 + 0.4 * sway) * wide, waterline);
+                pen.shape(&[left, right, foot(x + 0.09), foot(x - 0.09)], body);
+            } else {
+                pen.shape(&[left, right, tip], body);
+            }
         }
         pen.oval(v(0.0, 0.78), v(0.36, 0.44), body);
+        if sink > 0.0 {
+            self.lap(p, z, depth, sink, 0.62 * size / z * wide, self.look(shade.pos));
+        }
         // Схваченного держат обеими руками.
         let prey = shade.grip.and_then(|id| world.person(id)).map(|s| self.camera.to_screen(self.body(s)));
         for side in [-1.0, 1.0] {
