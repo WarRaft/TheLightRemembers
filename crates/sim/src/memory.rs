@@ -33,6 +33,9 @@ pub struct Fallen {
     pub keepsake: Option<Garment>,
     /// Вещь осталась во тьме, у теней.
     pub taken: bool,
+    /// Песня, которую сложили у столбика все вместе, и сколько кругов её пели хором.
+    pub song: Option<crate::song::Melody>,
+    pub(crate) choir: u32,
 }
 
 impl Fallen {
@@ -109,6 +112,8 @@ impl World {
             grave: None,
             mourned: false,
             taken: keepsake.is_some() && !self.is_safe(dead.pos),
+            song: None,
+            choir: 0,
             keepsake,
         });
     }
@@ -265,7 +270,11 @@ impl World {
             m.value *= if sang { 0.3 } else { 0.5 };
         }
         s.loneliness = (s.loneliness - if company.is_empty() { 15.0 } else { 40.0 }).max(0.0);
-        let feeling = if sang {
+        let together = self.settlers.iter().filter(|o| company.contains(&o.id) && o.hum > 0).count();
+        let s = &mut self.settlers[i];
+        let feeling = if sang && together > 0 {
+            ("пели все вместе", 12.0)
+        } else if sang {
             ("песня у столбика", 10.0)
         } else if company.is_empty() {
             ("светлая память", 6.0)

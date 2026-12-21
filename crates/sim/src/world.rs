@@ -229,6 +229,8 @@ pub struct Stats {
     pub hums: u32,
     pub lullabies: u32,
     pub dirges: u32,
+    /// Сколько песен сложили у столбиков хором.
+    pub choirs: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -3856,7 +3858,8 @@ mod tests {
         assert!(world.settlers[0].hum > 0 && world.settlers[0].singing().is_some_and(|v| v.lead.is_none()));
         assert!(world.settlers[0].din() >= crate::voice::HUM_DIN);
         // Рядом легли спать, и напев смолкает.
-        (world.settlers[1].pos, world.settlers[1].plan, world.settlers[1].work) = (Hex::new(1, 0), [Action::Sleep].into(), 1);
+        (world.settlers[1].pos, world.settlers[1].plan, world.settlers[1].work) =
+            (Hex::new(1, 0), [Action::Sleep].into(), 1);
         world.hum(0);
         assert_eq!(world.settlers[0].hum, 0);
     }
@@ -3915,6 +3918,55 @@ mod tests {
         let s = &world.settlers[0];
         assert_eq!(s.song.unwrap().theme, crate::song::Theme::Fallen(gone.name));
         assert!(s.moodlets.iter().any(|m| m.label == "песня у столбика") && world.stats.dirges == 1);
+    }
+
+    #[test]
+    fn everyone_at_the_post_sings_one_song_and_it_stays() {
+        let mut world = wise(1);
+        world.settlers.truncate(3);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        let gone = world.settlers.pop().unwrap();
+        world.mourn(gone.clone());
+        let mut third = world.settlers[1].clone();
+        (third.id, third.face, third.song) = (999, third.face ^ 0x5eed, None);
+        world.settlers.push(third);
+        with_song(&mut world.settlers[0]);
+        for s in &mut world.settlers {
+            (s.goal, s.plan) = (Goal::Mourn(gone.id), [Action::Remember(gone.id)].into());
+        }
+        let mut works = [0; 3];
+        let mut most = 0;
+        for _ in 0..300 {
+            world.tick += 1;
+            for i in 0..3 {
+                if world.settlers[i].plan.is_empty() {
+                    continue;
+                }
+                let step = world.perform(i, Action::Remember(gone.id), &mut works[i]);
+                world.settlers[i].work = works[i];
+                if matches!(step, crate::act::Progress::Done) {
+                    world.settlers[i].plan.clear();
+                }
+            }
+            for i in 0..3 {
+                world.hum(i);
+            }
+            most = most.max(world.choir(gone.id).len());
+        }
+        let f = world.fallen_by_id(gone.id).unwrap();
+        assert!(most == 3 && f.song.is_some() && world.stats.choirs == 1, "{most} {:?}", f.song);
+        // Все унесли одну и ту же песню.
+        let kept = f.song.unwrap();
+        assert!(world.settlers.iter().all(|s| s.song.is_some_and(|x| x.melody == kept)));
+        assert!(world.settlers[1].moodlets.iter().any(|m| m.label == "пели все вместе"));
+        // Пришедший потом поёт ту песню, что сложили вместе.
+        world.settlers[2].song = None;
+        with_song(&mut world.settlers[2]);
+        world.settlers[2].plan = [Action::Remember(gone.id)].into();
+        world.dirge(2, gone.id);
+        assert_eq!(world.settlers[2].song.unwrap().melody, kept);
     }
 
     #[test]

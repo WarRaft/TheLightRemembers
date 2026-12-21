@@ -152,12 +152,10 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
             (false, _) => "Поминки ещё впереди",
             _ => "Свет помнит",
         };
-        return Some(vec![
-            f.name.into(),
-            format!("Снов у огня: {}", f.sleeps),
-            format!("Причина: {}", f.cause),
-            peace.into(),
-        ]);
+        let song = f.song.map(|_| "Есть песня, сложенная всеми вместе".to_string());
+        let lines =
+            [f.name.into(), format!("Снов у огня: {}", f.sleeps), format!("Причина: {}", f.cause), peace.into()];
+        return Some(lines.into_iter().chain(song).collect());
     }
     let tablet = world.tablet_at(hex)?;
     let signs = tablet.signs.iter().map(|s| {

@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use tlr_sim::rhythm::{BAR, Rhythm, STEPS, Surface};
-use tlr_sim::song::{Melody, NOTES, SCALE};
+use tlr_sim::song::{Melody, NOTES, SCALE, Singing};
 use tlr_sim::{World, noise, world};
 
 const RATE: f32 = 44_100.0;
@@ -183,12 +183,17 @@ impl Band {
         for &(who, (surface, beats, _), loud) in all.iter().take(2) {
             add(render(surface, beats, (who.tipsy / 25.0) as u32), loud);
         }
-        // Подпевающих слышно вместе со стуком, а без стука одного поющего.
-        for &(who, v, loud) in &singers {
-            let heard = if all.is_empty() { who.id == id } else { v.lead.is_some_and(|l| leads.contains(&l)) };
-            if heard {
-                add(sing(v.melody, v.pitch, (who.tipsy / 25.0) as u32), 0.8 * v.loud * loud);
-            }
+        // Подпевающих слышно вместе со стуком, а без стука одного поющего или хор у столбика.
+        let post = solo.and_then(|x| x.1.post);
+        let heard = |who: &tlr_sim::Settler, v: &Singing| match () {
+            _ if !all.is_empty() => v.lead.is_some_and(|l| leads.contains(&l)),
+            _ => who.id == id || (post.is_some() && v.post == post),
+        };
+        let voices: Vec<_> = singers.iter().filter(|x| heard(x.0, &x.1)).collect();
+        // Хор громче одного голоса, но не во столько раз, сколько в нём людей.
+        let choir = 1.0 / (voices.len().max(1) as f32).sqrt();
+        for &&(who, v, loud) in &voices {
+            add(sing(v.melody, v.pitch, (who.tipsy / 25.0) as u32), 0.8 * v.loud * loud * choir);
         }
         for m in &mut mix {
             *m = m.clamp(-1.0, 1.0);

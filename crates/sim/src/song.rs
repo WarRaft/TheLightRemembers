@@ -106,7 +106,7 @@ impl Melody {
     }
 
     /// Чуть иначе: сдвинуть ноту, смолчать или запеть, поменять соседние, повторить начало, сдвинуть весь напев.
-    fn vary(self, seed: u64) -> Self {
+    pub(crate) fn vary(self, seed: u64) -> Self {
         let roll = |salt: i64| noise::hash(seed, salt, 0, 0);
         let (mut new, k) = (self, (roll(1) % NOTES as u64) as usize);
         let up = roll(2).is_multiple_of(2);
@@ -171,6 +171,8 @@ pub struct Singing {
     pub loud: f32,
     /// Звучит ли нота на этой доле или поющий вдыхает.
     pub note: bool,
+    /// У чьего столбика поёт.
+    pub post: Option<u32>,
 }
 
 /// Напев, который человек носит в голове.
@@ -217,7 +219,11 @@ impl Settler {
         let melody = song.draft.unwrap_or(song.melody);
         let step = (clock - 1) % BAR * STEPS / BAR;
         let note = melody.notes[(step / 2) as usize % NOTES] > 0;
-        Some(Singing { melody, pitch: self.voice(), bar: (clock - 1) / BAR, lead, loud, note })
+        let post = match self.plan.front() {
+            Some(&Action::Remember(id)) => Some(id),
+            _ => None,
+        };
+        Some(Singing { melody, pitch: self.voice(), bar: (clock - 1) / BAR, lead, loud, note, post })
     }
 }
 

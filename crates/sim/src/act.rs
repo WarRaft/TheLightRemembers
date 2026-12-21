@@ -928,7 +928,13 @@ impl World {
                     let words = self.dirge(i, id).unwrap_or_else(|| self.words_for(i));
                     self.settlers[i].speech = Some((words, self.tick + 40));
                 }
-                if !labour(work, REMEMBER_TICKS) {
+                // Пока поют, поминки не кончаются.
+                let ticks = if self.settlers[i].hum > 0 {
+                    crate::voice::DIRGE_FROM + crate::voice::CHOIR_BARS * BAR
+                } else {
+                    REMEMBER_TICKS
+                };
+                if !labour(work, ticks) {
                     return Going;
                 }
                 if self.remember_fallen(i, id) { Done } else { Failed }
