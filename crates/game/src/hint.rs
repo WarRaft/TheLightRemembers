@@ -296,6 +296,11 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());
     }
+    if world.moat_planned(hex) {
+        lines.push("Здесь роют ров".into());
+    } else if world.gate() == Some(hex) && world.stats().moat > 0 {
+        lines.push("Проход во рву".into());
+    }
     if !tile.heap.is_empty() {
         lines.push(format!("Не хватает кубиков: {}", world.missing(hex)));
     }

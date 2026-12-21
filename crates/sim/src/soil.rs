@@ -357,6 +357,7 @@ impl World {
         for c in found {
             s.cubes[c.index()] += 1;
         }
+        self.seep(i, hex);
     }
 
     /// Уложить кубики. Как только их хватает на слой, он готов, и вид его решает большинство.
@@ -533,6 +534,7 @@ impl World {
         if let Some(hex) = self.hollow().filter(|&h| enough && !busy(Goal::Lay(h)) && walk(h).is_some()) {
             options.push((Goal::Lay(hex), 0.26));
         }
+        self.weigh_moat(i, |h| walk(h).is_some(), options);
     }
 
     /// Положить кубики туда, куда их несли.

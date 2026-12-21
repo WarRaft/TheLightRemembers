@@ -255,6 +255,8 @@ pub struct Stats {
     /// Сколько раз тени входили в воду и сколько раз от них уходили через брод.
     pub shade_fords: u32,
     pub escapes: u32,
+    /// Сколько гексов рва залила вода.
+    pub moat: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -348,6 +350,8 @@ pub struct World {
     pub(crate) hark: crate::hark::Hark,
     /// Как тени относятся к воде: у каждого мира своё.
     pub(crate) moat: crate::moat::Moat,
+    /// Проход во рву, когда его начали рыть.
+    pub(crate) gate: Option<Hex>,
     /// Сколько тьма недавно съела гексов и где: на это и сходятся тени.
     pub(crate) bait: f32,
     pub(crate) crumbs: Vec<Hex>,
@@ -449,6 +453,7 @@ impl World {
             shades: Vec::new(),
             hark: crate::hark::Hark::roll(seed),
             moat: crate::moat::Moat::roll(seed),
+            gate: None,
             bait: 0.0,
             crumbs: Vec::new(),
             watch: None,
@@ -3954,6 +3959,51 @@ mod tests {
             }
         }
         assert!(world.chores.is_empty() && world.is_dry(hex) && most >= 6, "{most} {:?}", world.log);
+    }
+
+    #[test]
+    fn water_seeps_into_what_is_dug_down_to_the_plate() {
+        let mut world = river(1);
+        let (dug, plate, far) = (Hex::new(3, 0), Hex::new(2, 0), Hex::new(0, 2));
+        plot(&mut world, dug, &[turf(0)]);
+        plot(&mut world, plate, &[]);
+        plot(&mut world, far, &[]);
+        world.settlers[0].pos = Hex::new(3, -1);
+        assert_eq!(world.tiles[&plate].terrain, Terrain::Floor);
+        world.dig(0, dug);
+        // Вода затекает в выкопанное и дальше по голой плите, но не туда, куда плита не ведёт.
+        assert!(!world.is_dry(dug) && !world.is_dry(plate) && world.is_dry(far));
+        assert!(world.log.iter().any(|l| l.1.contains("затекла")));
+        // Засыпать можно и это.
+        assert_eq!(world.depth(plate), Some(1));
+    }
+
+    #[test]
+    fn believers_dig_a_moat_from_the_water_and_leave_a_gate() {
+        use crate::moat::{MOAT, Moat};
+        use crate::omen::Rite;
+        let mut world = river(1);
+        world.moat = Moat::Holds;
+        let ring: Vec<Hex> = world.tiles.keys().copied().filter(|h| h.distance(Hex::ORIGIN) == MOAT).collect();
+        for &h in &ring {
+            if world.is_dry(h) {
+                plot(&mut world, h, &[turf(0)]);
+            }
+        }
+        world.tiles.get_mut(&Hex::new(-6, 3)).unwrap().terrain = Terrain::Tree;
+        world.settlers[0].pos = Hex::new(1, 0);
+        let gate = world.gate().unwrap();
+        assert!(gate.distance(Hex::new(-6, 3)) <= 3 && !world.moat_planned(gate));
+        assert!(world.weigh(0).iter().all(|o| !matches!(o.0, Goal::Gather(Item::Cube(_), _))), "не верят — не роют");
+        let o = world.settlers[0].omen_mut(Rite::WaterHolds);
+        (o.proven, o.faith) = (true, 1.0);
+        assert!(world.moat_planned(Hex::new(3, 3)));
+        until(&mut world, 6_000, "ров", |w| w.stats.moat >= 3);
+        // Роют вдоль кольца от того места, где его пересекает река, и проход остаётся сухим.
+        let wet: Vec<Hex> = ring.iter().copied().filter(|h| !world.is_dry(*h) && h.q != 4).collect();
+        let from_river = |h: &Hex| h.distance(Hex::new(4, -6)).min(h.distance(Hex::new(4, 2)));
+        assert!(wet.len() >= 3 && wet.iter().all(|h| from_river(h) <= 3) && world.is_dry(gate), "{wet:?}");
+        assert_eq!(world.gate(), Some(gate));
     }
 
     #[test]
