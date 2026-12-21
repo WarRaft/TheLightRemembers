@@ -3,6 +3,7 @@
 use crate::produce::Age;
 use std::collections::HashMap;
 use tlr_sim::rhythm::Surface;
+use tlr_sim::terrain::DEEPEST;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
@@ -287,7 +288,7 @@ impl View {
             if !camera.sees(at) {
                 continue;
             }
-            let color = ground(hex, tile, self.time);
+            let color = ground(hex, tile, world.depth(hex), self.time);
             let look = self.look(hex);
             let around = hex.neighbors().map(|n| self.looks.get(&n).copied());
             let base = vertices.len() as u16;
@@ -460,6 +461,9 @@ impl View {
             if tile.terrain.open() {
                 self.draw_cover(camera, hex, tile);
             }
+            if let Some(depth) = world.depth(hex) {
+                self.draw_water(camera, hex, depth);
+            }
             if !tile.terrain.open() && tile.terrain != Terrain::Water
                 || tile.crop.is_some()
                 || tile.pelts > 0
@@ -551,6 +555,38 @@ impl View {
             }
             Some(c) => soil::clay(&pen, hex, c, look),
             None => soil::floor(&pen, hex, look),
+        }
+    }
+
+    /// Глубину видно и без цвета: на мелком сквозь воду лежат камешки, и чем глубже, тем их меньше,
+    /// а на глубоком ходят гребни.
+    fn draw_water(&self, camera: &Camera, hex: Hex, depth: u32) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let roll = |salt: u64, k: u32| noise::hash01(salt, hex.q as i64, hex.r as i64, k as i64);
+        let c = water(depth);
+        let shade = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
+        if depth == 0 {
+            pen.oval(vec2(0.0, 0.02), vec2(0.62, 0.40), look.paint(Color::new(0.24, 0.20, 0.16, 1.0)));
+            pen.oval(vec2(0.0, 0.0), vec2(0.57, 0.36), shade(1.0));
+            pen.oval(vec2(-0.16, 0.10), vec2(0.18, 0.05), shade(1.25));
+            return;
+        }
+        for k in 0..(4u32.saturating_sub(depth)) * 3 {
+            let spot = Vec2::from_angle(std::f32::consts::TAU * roll(61, k)) * 0.72 * roll(62, k).sqrt();
+            let size = 0.045 + 0.035 * roll(63, k);
+            pen.oval(spot, vec2(size, size * 0.65), shade(0.80));
+        }
+        // Воспоминание неподвижно: волны ходят только на свету.
+        let drift = 0.06 * (self.time * 0.9 + roll(64, 0) * 6.0).sin() * look.warmth;
+        for k in 0..depth.saturating_sub(3) {
+            let y = 0.42 - 0.42 * k as f32;
+            let x = 0.5 * (roll(65, k) - 0.5) + drift;
+            pen.limb(vec2(x - 0.24, y), vec2(x, y + 0.06), 0.03, shade(1.45));
+            pen.limb(vec2(x, y + 0.06), vec2(x + 0.24, y), 0.03, shade(1.45));
         }
     }
 
@@ -1370,7 +1406,17 @@ fn shadow(p: Vec2, radius: f32) {
     draw_ellipse(p.x, p.y, radius, radius * 0.45, 0.0, BLACK.with_alpha(0.30));
 }
 
-fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
+/// Чем глубже, тем темнее. Одинаковая глубина везде выглядит одинаково.
+fn water(depth: u32) -> Color {
+    let t = depth as f32 / DEEPEST as f32;
+    let mix = |shallow: f32, deep: f32| shallow + (deep - shallow) * t;
+    Color::new(mix(0.33, 0.05), mix(0.56, 0.15), mix(0.70, 0.36), 1.0)
+}
+
+/// Мокрый берег вокруг лужи.
+const MUD: Color = Color::new(0.33, 0.27, 0.21, 1.0);
+
+fn ground(hex: Hex, tile: &Tile, depth: Option<u32>, time: f32) -> Color {
     let grain = 0.94 + 0.12 * noise::hash01(99, hex.q as i64, hex.r as i64, 0);
     let c = match tile.terrain {
         Terrain::Floor => soil::FLOOR,
@@ -1379,8 +1425,13 @@ fn ground(hex: Hex, tile: &Tile, time: f32) -> Color {
             let (x, y) = hex.to_plane();
             // Во тьме вода застывает вместе со всем остальным.
             let t = if tile.dark_since.is_none() { time } else { 0.0 };
-            let wave = 0.05 * (t * 1.6 + x * 0.9 + y * 0.6).sin();
-            Color::new(0.14 + wave, 0.32 + wave, 0.54 + wave, 1.0)
+            // Рябь слабее, чем разница между соседними глубинами.
+            let wave = 0.015 * (t * 1.6 + x * 0.9 + y * 0.6).sin();
+            let c = match depth {
+                Some(0) | None => return MUD,
+                Some(depth) => water(depth),
+            };
+            return Color::new(c.r + wave, c.g + wave, c.b + wave, 1.0);
         }
         // Под деревом и кустом та же земля, что и на открытом месте.
         _ => tile.top().map_or(soil::FLOOR, soil::color),

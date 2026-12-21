@@ -9,6 +9,7 @@ use tlr_sim::fruit::State;
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::HEARTH;
+use tlr_sim::terrain::DEEPEST;
 use tlr_sim::{
     Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
     Terrain, Tile, Truth, World,
@@ -30,7 +31,7 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
     }
     let hex = Hex::from_plane(at.x, at.y);
     let Some(tile) = world.tile(hex) else { return Lines::new() };
-    let mut lines = standing(world, hex).unwrap_or_else(|| land(world, tile));
+    let mut lines = standing(world, hex).unwrap_or_else(|| land(world, hex, tile));
     if world.sites().contains(&hex) {
         lines.push("Здесь просили поставить свет".into());
     }
@@ -233,13 +234,16 @@ fn fire(world: &World) -> Lines {
 }
 
 /// Сама земля и что на ней растёт.
-fn land(world: &World, tile: &Tile) -> Lines {
+fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     let mut lines = match tile.terrain {
         Terrain::Rock => match tile.vein {
             Some(v) => vec![format!("Жила: {} руда", v.ore.label()), format!("Кусков: {}", v.left), ore(world, v.ore)],
             None => vec!["Скала".into(), "Звук и свет сквозь неё не проходят".into()],
         },
-        Terrain::Water => vec!["Вода".into()],
+        Terrain::Water => match world.depth(hex) {
+            Some(0) | None => vec!["Лужа".into()],
+            Some(depth) => vec!["Вода".into(), format!("Глубина: {depth} из {DEEPEST}")],
+        },
         Terrain::Bamboo => {
             let mut lines = vec!["Заросли бамбука".into()];
             lines.extend(facts(world, &[Truth::Yields(Tool::Flake, Thing::Bamboo)]));

@@ -919,6 +919,13 @@ impl World {
         self.tiles.get(&hex)
     }
 
+    /// Глубина воды, 0..=6: сколько соседних гексов тоже вода. Без соседей это лужа.
+    /// О соседях, которых тьма ещё не показала, ничего не известно, и в счёт они не идут.
+    pub fn depth(&self, hex: Hex) -> Option<u32> {
+        let wet = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Water);
+        wet(&hex).then(|| hex.neighbors().iter().filter(|h| wet(h)).count() as u32)
+    }
+
     pub fn light(&self, hex: Hex) -> f32 {
         self.light.get(&hex).copied().unwrap_or(0.0)
     }
@@ -3834,6 +3841,26 @@ mod tests {
         world.settlers[0].goal = Goal::Idle;
         assert!(matches!(world.perform(1, Action::Drum(Surface::Stone), &mut fw), crate::act::Progress::Done));
         assert_eq!(world.stats.duets, 1);
+    }
+
+    #[test]
+    fn water_is_as_deep_as_it_has_wet_neighbors() {
+        let mut world = World::new(1);
+        let pond = Hex::new(2, 0);
+        let flood = |world: &mut World, h: Hex, terrain| world.tiles.get_mut(&h).unwrap().terrain = terrain;
+        for h in pond.neighbors().into_iter().chain([pond]) {
+            flood(&mut world, h, Terrain::Grass);
+        }
+        assert_eq!(world.depth(pond), None, "на суше глубины нет");
+        flood(&mut world, pond, Terrain::Water);
+        assert_eq!(world.depth(pond), Some(0), "без соседей это лужа");
+        for (k, h) in pond.neighbors().into_iter().enumerate() {
+            flood(&mut world, h, Terrain::Water);
+            assert_eq!(world.depth(pond), Some(k as u32 + 1));
+        }
+        // Засыпали берег, и рядом стало мельче.
+        flood(&mut world, pond.neighbors()[0], Terrain::Clay);
+        assert_eq!(world.depth(pond), Some(terrain::DEEPEST - 1));
     }
 
     #[test]
