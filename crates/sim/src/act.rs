@@ -393,6 +393,12 @@ impl World {
                 self.log(format!("{name}: {} теперь {}", piece.label(), make.label()));
                 Done
             }
+            Action::Span(hex) => {
+                if !labour(work, crate::bridge::SPAN_TICKS) {
+                    return Going;
+                }
+                if self.span(i, hex) { Done } else { Failed }
+            }
             Action::Lay(matter, n, hex) => {
                 if !labour(work, LAY_TICKS * n) {
                     return Going;
@@ -1655,7 +1661,11 @@ impl World {
             // На ощупь можно и упереться: земля появляется, когда на неё ступают.
             if (bold || lit) && self.test_ground(next) {
                 self.settlers[i].pos = next;
+                let ford = self.is_ford(next);
                 self.wade(i);
+                if let Some(tile) = self.tiles.get_mut(&next).filter(|_| ford) {
+                    tile.crossings += 1;
+                }
                 if let Some(tile) = self.tiles.get_mut(&next)
                     && tile.terrain == Terrain::Grass
                     && !tile.young

@@ -465,6 +465,12 @@ impl View {
             if let Some(depth) = world.depth(hex) {
                 self.draw_water(camera, hex, depth);
             }
+            if tile.dug {
+                self.draw_banks(world, camera, hex);
+            }
+            if let Some(axis) = tile.bridge {
+                self.draw_bridge(camera, hex, axis);
+            }
             if !tile.terrain.open() && tile.terrain != Terrain::Water
                 || tile.crop.is_some()
                 || tile.pelts > 0
@@ -589,6 +595,49 @@ impl View {
             pen.limb(vec2(x - 0.24, y), vec2(x, y + 0.06), 0.03, shade(1.45));
             pen.limb(vec2(x, y + 0.06), vec2(x + 0.24, y), 0.03, shade(1.45));
         }
+    }
+
+    /// Выкопанное отличается от озера ровными берегами: вдоль каждой стороны, где кончается вода,
+    /// тянется срезанный лопатой край.
+    fn draw_banks(&self, world: &World, camera: &Camera, hex: Hex) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let water = |h: &Hex| world.tile(*h).is_some_and(|t| t.terrain == Terrain::Water);
+        for (k, n) in hex.neighbors().iter().enumerate() {
+            if water(n) {
+                continue;
+            }
+            let (a, b) = edge(k);
+            let inner = 1.0 - BANK / APOTHEM;
+            pen.shape(&[a, b, b * inner, a * inner], look.paint(CUT));
+            pen.limb(a * inner, b * inner, 0.025, look.paint(darker(CUT, 0.55)));
+        }
+    }
+
+    /// Мост — доски от одной стороны гекса до противоположной.
+    fn draw_bridge(&self, camera: &Camera, hex: Hex, axis: u8) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let (a, b) = edge(axis as usize);
+        let (c, d) = edge(axis as usize + 3);
+        // Края настила чуть внутри углов гекса, чтобы было видно воду по бокам.
+        let (a, b, c, d) = (a.lerp(b, 0.08), b.lerp(a, 0.08), c.lerp(d, 0.08), d.lerp(c, 0.08));
+        let shade = vec2(0.0, -0.07);
+        pen.shape(&[a + shade, b + shade, c + shade, d + shade], look.paint(Color::new(0.0, 0.0, 0.0, 0.35)));
+        pen.shape(&[a, b, c, d], look.paint(PLANK));
+        // Доски поперёк, брусья вдоль.
+        for k in 1..PLANKS {
+            let t = k as f32 / PLANKS as f32;
+            pen.limb(a.lerp(d, t), b.lerp(c, t), 0.02, look.paint(darker(PLANK, 0.7)));
+        }
+        pen.limb(a, d, 0.05, look.paint(darker(PLANK, 0.6)));
+        pen.limb(b, c, 0.05, look.paint(darker(PLANK, 0.6)));
     }
 
     fn draw_plant(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile) {
@@ -1206,7 +1255,7 @@ impl View {
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
         // В воде стоят по щиколотку, а где глубже, там и по колено.
-        let deep = world.depth(Hex::from_plane(self.body(s).x, self.body(s).y)).unwrap_or(0).min(4);
+        let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
         let sink = 0.09 * deep as f32;
         if motion.rest == Rest::Nowhere && deep == 0 {
             shadow(p, z * 0.36);
@@ -1355,7 +1404,7 @@ impl View {
         let jerk = if shade.held.is_some() || shade.stun > 0 { (t * 31.0).sin() * 0.05 } else { 0.0 };
         // Где тени идут вброд, они погружаются, как люди, а где им нипочём и глубина, скользят над водой.
         let at = self.shade(shade);
-        let depth = world.depth(Hex::from_plane(at.x, at.y)).unwrap_or(0);
+        let depth = wading(world, Hex::from_plane(at.x, at.y));
         let glides = depth > 0 && world.moat() == Moat::Floats;
         let sink = if glides { 0.0 } else { 0.09 * depth.min(4) as f32 };
         let lift = if glides { 0.12 + 0.03 * (t * 1.6).sin() } else { -sink };
@@ -1452,6 +1501,11 @@ fn place(world: &World, pos: Hex) -> Vec2 {
     }
 }
 
+/// Насколько здесь вода под ногами. На мосту сухо.
+fn wading(world: &World, hex: Hex) -> u32 {
+    if world.bridge(hex).is_some() { 0 } else { world.depth(hex).unwrap_or(0) }
+}
+
 fn shadow(p: Vec2, radius: f32) {
     draw_ellipse(p.x, p.y, radius, radius * 0.45, 0.0, BLACK.with_alpha(0.30));
 }
@@ -1461,6 +1515,23 @@ fn water(depth: u32) -> Color {
     let t = depth as f32 / DEEPEST as f32;
     let mix = |shallow: f32, deep: f32| shallow + (deep - shallow) * t;
     Color::new(mix(0.33, 0.05), mix(0.56, 0.15), mix(0.70, 0.36), 1.0)
+}
+
+/// Расстояние от центра гекса до середины его стороны.
+const APOTHEM: f32 = 0.866;
+/// Ширина срезанного края у рва.
+const BANK: f32 = 0.10;
+const CUT: Color = Color::new(0.42, 0.31, 0.21, 1.0);
+const PLANK: Color = Color::new(0.62, 0.46, 0.28, 1.0);
+/// Сколько досок в мосту.
+const PLANKS: u32 = 6;
+
+/// Концы стороны гекса, общей с соседом `k`, в координатах пера.
+fn edge(k: usize) -> (Vec2, Vec2) {
+    let n = Hex::ORIGIN.neighbors()[k % 6].to_plane();
+    let dir = vec2(n.0, -n.1).normalize();
+    let (mid, along) = (dir * APOTHEM, dir.perp() * 0.5);
+    (mid + along, mid - along)
 }
 
 /// Мокрый берег вокруг лужи.

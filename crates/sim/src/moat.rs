@@ -44,6 +44,9 @@ impl Moat {
 impl World {
     /// Останавливает ли эта вода теней.
     pub(crate) fn bars_shades(&self, hex: Hex) -> bool {
+        if self.bridge(hex).is_some() {
+            return false;
+        }
         self.depth(hex).is_some_and(|d| match self.moat {
             Moat::Holds => d > 0,
             Moat::Wades => d > FORD,
@@ -246,7 +249,7 @@ impl World {
         let ditch = if meant { spill.iter().filter(|h| h.distance(Hex::ORIGIN) == MOAT).count() as u32 } else { 0 };
         for h in &spill {
             let tile = self.tiles.get_mut(h).expect("только что видели");
-            tile.wet = true;
+            (tile.wet, tile.dug) = (true, true);
             tile.surface();
         }
         self.stats.moat += ditch;

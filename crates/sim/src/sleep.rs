@@ -55,7 +55,12 @@ impl Action {
             Action::Lull(_) => 0,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
-            Action::Craft(..) | Action::Refit(..) | Action::Build(..) | Action::Strike(_) | Action::Confront(_) => 5,
+            Action::Craft(..)
+            | Action::Refit(..)
+            | Action::Span(_)
+            | Action::Build(..)
+            | Action::Strike(_)
+            | Action::Confront(_) => 5,
             Action::Seize(_) | Action::Struggle => 5,
             Action::Press(..) => 4,
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
@@ -102,7 +107,7 @@ impl Goal {
             Goal::Probe(Tool::Stone | Tool::Adze | Tool::Wedge, ..) => 6,
             Goal::Pastime(p) => Action::Pastime(p).din(),
             Goal::Talk(t, _) => Action::Talk(t, 0).din(),
-            Goal::Refit(..) | Goal::Build(_) | Goal::Quarrel(_) => 5,
+            Goal::Refit(..) | Goal::Span(_) | Goal::Build(_) | Goal::Quarrel(_) => 5,
             Goal::Furnish(piece, _) if piece != Piece::Bed => 5,
             Goal::Probe(Tool::Stick, ..) | Goal::Press | Goal::Recall(_) => 4,
             Goal::Bind | Goal::Whittle | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,

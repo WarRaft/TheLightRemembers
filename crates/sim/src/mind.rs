@@ -332,6 +332,7 @@ impl World {
             self.weigh_dressing(i, &mut options);
             self.weigh_company(i, &mut options);
             self.weigh_home(i, &mut options);
+            self.weigh_bridge(i, &mut options);
             self.weigh_shift(i, &mut options);
             self.weigh_memory(i, &mut options);
             self.weigh_records(i, &mut options);

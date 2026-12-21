@@ -240,6 +240,11 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
             Some(v) => vec![format!("Жила: {} руда", v.ore.label()), format!("Кусков: {}", v.left), ore(world, v.ore)],
             None => vec!["Скала".into(), "Звук и свет сквозь неё не проходят".into()],
         },
+        Terrain::Water if tile.bridge.is_some() => vec![
+            "Мост из досок".into(),
+            format!("Под ним вода, глубина: {} из {DEEPEST}", world.depth(hex).unwrap_or(0)),
+            "По нему ходят посуху".into(),
+        ],
         Terrain::Water => match world.depth(hex) {
             Some(0) | None => vec!["Лужа".into(), format!("Чтобы засыпать, нужно кубиков: {}", filling(0))],
             Some(depth) => {
@@ -295,6 +300,9 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     }
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());
+    }
+    if tile.dug && tile.terrain == Terrain::Water {
+        lines.push("Берега ровные: это выкопано".into());
     }
     if world.moat_planned(hex) {
         lines.push("Здесь роют ров".into());

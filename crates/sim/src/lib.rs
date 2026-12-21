@@ -4,6 +4,7 @@
 mod act;
 pub mod body;
 pub mod brew;
+pub mod bridge;
 mod clay;
 pub mod craft;
 mod drum;

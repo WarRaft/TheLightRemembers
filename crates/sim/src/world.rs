@@ -67,6 +67,12 @@ pub struct Tile {
     pub(crate) wet: bool,
     /// Лежащие сверху кубики, которых на слой пока мало.
     pub heap: Vec<Cube>,
+    /// Вода пришла в выкопанное: берега у неё ровные.
+    pub dug: bool,
+    /// Мост поперёк гекса: соседи `k` и `k + 3` — его берега.
+    pub bridge: Option<u8>,
+    /// Сколько раз здесь шли вброд.
+    pub(crate) crossings: u32,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -257,6 +263,8 @@ pub struct Stats {
     pub escapes: u32,
     /// Сколько гексов рва залила вода.
     pub moat: u32,
+    /// Сколько мостов положили.
+    pub bridges: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -410,6 +418,9 @@ impl World {
                 soils,
                 wet: false,
                 heap: Vec::new(),
+                dug: false,
+                bridge: None,
+                crossings: 0,
             };
             tile.surface();
             tiles.insert(h, tile);
@@ -707,6 +718,9 @@ impl World {
                     soils,
                     wet,
                     heap: Vec::new(),
+                    dug: false,
+                    bridge: None,
+                    crossings: 0,
                 };
                 if open {
                     tile.surface();
@@ -3888,6 +3902,32 @@ mod tests {
         }
         (world.settlers[0].pos, world.settlers[0].carry) = (Hex::new(3, 0), None);
         world
+    }
+
+    #[test]
+    fn a_bridge_is_laid_over_a_worn_ford_and_crossed_dry() {
+        use crate::moat::Moat;
+        let mut world = river(1);
+        let ford = Hex::new(4, 0);
+        world.woodpile[Cut::Plank as usize][0] = crate::bridge::SPAN_PLANKS;
+        world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
+        // Пока бродили мало, о мосте не думают.
+        world.tiles.get_mut(&ford).unwrap().crossings = 2;
+        run(&mut world, 300);
+        assert_eq!(world.bridge(ford), None);
+        world.tiles.get_mut(&ford).unwrap().crossings = 6;
+        until(&mut world, 4_000, "мост", |w| w.bridge(ford).is_some());
+        // Доски легли поперёк реки, с берега на берег.
+        assert_eq!(world.bridge(ford), Some(0));
+        assert!(world.is_dry(ford) && !world.is_ford(ford) && world.built_on(ford));
+        assert_eq!(world.depth(ford), Some(2), "вода под мостом никуда не делась");
+        world.moat = Moat::Holds;
+        assert!(!world.bars_shades(ford), "по доскам пройдёт и тень");
+        // Теперь реку переходят посуху и вдвое быстрее.
+        let to = Hex::new(5, 0);
+        world.settlers[0].wet = 0.0;
+        assert_eq!(world.reachable(Hex::new(3, 0), false).get(&to), Some(&2));
+        assert!(world.find_path(&world.settlers[0], to, 0, false).is_some_and(|p| p.contains(&ford)));
     }
 
     #[test]

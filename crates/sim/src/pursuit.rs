@@ -79,7 +79,8 @@ impl Pursuit {
             | Goal::Whittle
             | Goal::Stretch
             | Goal::Shift(_)
-            | Goal::Refit(..) => Pursuit::Making,
+            | Goal::Refit(..)
+            | Goal::Span(_) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
             Goal::Talk(..) | Goal::Gathering | Goal::Quaff | Goal::Treat(_) => Pursuit::Company,
             Goal::Pastime(_) | Goal::Drum | Goal::Join(_) | Goal::Chant(_) | Goal::Recall(_) => Pursuit::Leisure,

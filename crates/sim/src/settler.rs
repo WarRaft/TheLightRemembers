@@ -294,6 +294,8 @@ pub enum Goal {
     Stoke,
     /// Переделать вещь из материала получше.
     Refit(Piece, Hex, Make),
+    /// Перекинуть мост через исхоженный брод.
+    Span(Hex),
     /// Оттащить постель туда, где тише.
     Shift(Hex),
     /// Уложить кубики почвы на гекс.
@@ -488,6 +490,7 @@ impl Goal {
                 | Goal::Stoke
                 | Goal::Haft
                 | Goal::Refit(..)
+                | Goal::Span(_)
                 | Goal::Watch(_)
         )
     }
@@ -540,6 +543,7 @@ impl Goal {
             Goal::Haft => "насадить тесло",
             Goal::Refit(_, _, Make::Plank) => "перебрать в доски",
             Goal::Refit(..) => "связать кровать",
+            Goal::Span(_) => "перекинуть мост",
             Goal::Shift(_) => "спать подальше от шума",
             Goal::Gather(Item::Cane, _) => "нарезать бамбука",
             Goal::Harden => "обжечь горшок",

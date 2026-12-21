@@ -212,17 +212,18 @@ impl World {
 
     /// Не вода. О том, чего не видели, думают как о суше.
     pub(crate) fn is_dry(&self, hex: Hex) -> bool {
-        self.tiles.get(&hex).is_none_or(|t| t.terrain != Terrain::Water)
+        self.tiles.get(&hex).is_none_or(|t| t.terrain != Terrain::Water || t.bridge.is_some())
     }
 
     /// Мелкая вода, через которую идут медленно и мочат ноги. Лужу просто перешагивают.
     pub fn is_ford(&self, hex: Hex) -> bool {
-        self.depth(hex).is_some_and(|d| (1..=FORD).contains(&d))
+        self.bridge(hex).is_none() && self.depth(hex).is_some_and(|d| (1..=FORD).contains(&d))
     }
 
     /// Можно ли сюда ступить: на сушу, через лужу или вброд.
     fn footing(&self, hex: Hex) -> bool {
-        self.tiles.get(&hex).is_some_and(|t| t.terrain.passable()) || self.depth(hex).is_some_and(|d| d <= FORD)
+        self.tiles.get(&hex).is_some_and(|t| t.terrain.passable() || t.bridge.is_some())
+            || self.depth(hex).is_some_and(|d| d <= FORD)
     }
 
     /// Прежде чем ступить, узнают, что под ногами, а в воде нащупывают и дно вокруг.
@@ -237,8 +238,9 @@ impl World {
 
     /// Ступить в воду: чем глубже, тем мокрее.
     pub(crate) fn wade(&mut self, i: usize) {
-        let depth = self.depth(self.settlers[i].pos).unwrap_or(0);
-        if depth == 0 {
+        let pos = self.settlers[i].pos;
+        let depth = self.depth(pos).unwrap_or(0);
+        if depth == 0 || self.bridge(pos).is_some() {
             return;
         }
         let refuge = self.trusts_water(&self.settlers[i]);

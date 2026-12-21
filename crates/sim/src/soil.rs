@@ -278,6 +278,7 @@ impl World {
             || self.sites.contains(&hex)
             || self.lamps.iter().any(|l| l.pos == hex)
             || self.blocked(hex)
+            || self.bridge(hex).is_some()
     }
 
     /// Копают ли здесь без просьбы: двор берегут.
