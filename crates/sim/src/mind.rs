@@ -265,7 +265,11 @@ impl World {
 
         if let Some((item, _)) = s.carry {
             // Ноша, которой уже нашли дело, в запас не просится.
-            let bound = s.plan.iter().any(|a| matches!(a, Action::Put(_, _, into) if *into != Into::Stock));
+            let bound = s.plan.iter().any(|a| match a {
+                Action::Put(_, _, into) => *into != Into::Stock,
+                Action::Lay(..) => true,
+                _ => false,
+            });
             let full = s.room(item) == 0 && !bound;
             options.push((Goal::Return, if full { 0.95 } else { 0.5 }));
         } else if s.torch > 0 {

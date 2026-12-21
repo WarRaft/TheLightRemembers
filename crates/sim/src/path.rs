@@ -35,6 +35,8 @@ impl World {
         let mut came_from = HexMap::from_iter([(from, (from, 0u32))]);
         let mut heap = BinaryHeap::from([Reverse((KNOWN * from.distance(goal), from.distance(goal), from.q, from.r))]);
         let mut expansions = 0;
+        // Кто верит, что вода держит теней, тому брод в беде не крюк, а спасение.
+        let ford = if self.trusts_water(me) { KNOWN } else { 4 * KNOWN };
         while let Some(Reverse((_, _, q, r))) = heap.pop() {
             let hex = Hex::new(q, r);
             let cost = came_from[&hex].1;
@@ -65,7 +67,7 @@ impl World {
                     true if self.furniture_at(next).is_some() || self.hallowed(next) => 3 * KNOWN,
                     true if self.tiles[&next].young => 3 * KNOWN,
                     // Вброд идут вдвое дольше, да и ноги мочить не хочется.
-                    true if self.is_ford(next) => 4 * KNOWN,
+                    true if self.is_ford(next) => ford,
                     true if !self.is_dry(next) => KNOWN + 1,
                     true => KNOWN,
                     false => UNSEEN,
@@ -239,7 +241,12 @@ impl World {
         if depth == 0 {
             return;
         }
+        let refuge = self.trusts_water(&self.settlers[i]);
         let s = &mut self.settlers[i];
+        if refuge && s.wet < 20.0 {
+            s.speech = Some(("В воду она не сунется!", self.tick + 40));
+            self.stats.escapes += 1;
+        }
         if s.wet < 20.0 {
             self.stats.fords += 1;
         }

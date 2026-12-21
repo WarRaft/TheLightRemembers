@@ -13,6 +13,8 @@ use crate::{Goal, Hex, Item, Settler, Terrain, Tile, World, noise, terrain};
 
 /// Из стольких кубиков складывается слой, и столько же выходит, когда его выкапывают.
 pub const LAYER: u32 = 3;
+/// Глубже этого двор без просьбы не ровняют.
+const YARD: u32 = 2;
 /// Столько кирпичей встаёт вокруг костра.
 pub const HEARTH: usize = 9;
 const FEELING_TICKS: u64 = 1_500;
@@ -215,7 +217,20 @@ impl Settler {
     }
 }
 
+/// Сколько кубиков уходит на гекс воды: у глубины дно ниже, а склоны шире, поэтому растёт квадратом.
+/// Лужа 3, брод 4, 7 и 12, а дальше 19, 28 и 39.
+pub fn filling(depth: u32) -> u32 {
+    LAYER + depth * depth
+}
+
 impl World {
+    /// Сколько кубиков ещё нужно, чтобы здесь стало ровно и сухо.
+    pub fn missing(&self, hex: Hex) -> u32 {
+        let have = self.tiles.get(&hex).map_or(0, |t| t.heap.len() as u32);
+        // Соседнюю воду могли засыпать, и здесь стало мельче: последний кубик всё равно за человеком.
+        self.depth(hex).map_or(LAYER, filling).saturating_sub(have).max(1)
+    }
+
     pub fn stocked_cubes(&self, matter: Matter, rows: usize) -> Vec<Cube> {
         spread(&self.cubes, matter, rows)
     }
@@ -349,12 +364,13 @@ impl World {
         if !self.allows(hex, Chore::Fill) || self.settlers[i].carried(Item::Cube(matter)) == 0 {
             return false;
         }
-        let space = LAYER - self.tiles[&hex].heap.len() as u32;
+        let space = self.missing(hex);
         let cubes = self.spend_cubes(i, matter, n.min(space));
         let name = self.settlers[i].name;
         let Some(tile) = self.tiles.get_mut(&hex) else { return false };
+        let laid = cubes.len() as u32;
         tile.heap.extend(cubes);
-        if tile.heap.len() < LAYER as usize {
+        if laid < space {
             return true;
         }
         let (drained, layer) = (tile.terrain == Terrain::Water, prevailing(&tile.heap));
@@ -432,7 +448,8 @@ impl World {
 
     /// Чем мостить: что уже в руках, а из запаса то, чего больше. Одинаковые кубики не нужны.
     pub(crate) fn cubes_for(&self, s: &Settler, hex: Hex) -> Option<(Matter, u32)> {
-        let space = LAYER - self.tiles.get(&hex)?.heap.len() as u32;
+        self.tiles.get(&hex)?;
+        let space = self.missing(hex);
         if let Some((item, n)) = s.carry {
             let Item::Cube(matter) = item else { return None };
             return (matter != Matter::Brick).then_some((matter, n.min(space)));
@@ -444,23 +461,23 @@ impl World {
         let asked = self.chores.contains(&(hex, Chore::Fill));
         let have = |m| if asked { self.cubes_in_stock(m) } else { self.spare(m) };
         let (matter, n) = [Matter::Turf, Matter::Clay].map(|m| (m, have(m))).into_iter().max_by_key(|x| x.1)?;
-        (n > 0).then_some((matter, n.min(space)))
+        (n > 0).then_some((matter, n.min(space).min(s.room(Item::Cube(matter)).max(LAYER))))
     }
 
-    /// Неровность во дворе: голая скала, лужа или начатая кладка. Лужу засыпают, только если
-    /// воды хватает и дальше от дома.
+    /// Неровность во дворе: голая скала, мелкая вода или начатая кладка. Воду засыпают, только если
+    /// её хватает и дальше от дома, и начинают с мелкого: глубокое без просьбы не трогают.
     pub(crate) fn hollow(&self) -> Option<Hex> {
         let near = self.around_fire(HOME_RADIUS);
         let water = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Water);
         let far = self.safe.iter().filter(water).any(|h| h.distance(Hex::ORIGIN) > HOME_RADIUS);
         let uneven = |h: &Hex| {
             let Some(tile) = self.tiles.get(h) else { return false };
-            let bare = tile.terrain == Terrain::Floor || (tile.terrain == Terrain::Water && far);
+            let bare = tile.terrain == Terrain::Floor || (far && self.depth(*h).is_some_and(|d| d <= YARD));
             (bare || !tile.heap.is_empty()) && self.is_safe(*h) && self.allows(*h, Chore::Fill)
         };
         let yard = near.iter().flat_map(|h| h.neighbors().into_iter().chain([*h]));
         let yard = yard.filter(|h| (2..HOME_RADIUS).contains(&h.distance(Hex::ORIGIN)));
-        yard.filter(uneven).min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r))
+        yard.filter(uneven).min_by_key(|h| (self.depth(*h).unwrap_or(0), h.distance(Hex::ORIGIN), h.q, h.r))
     }
 
     /// Насколько не хватает кубиков на просьбы игрока и ровный двор.

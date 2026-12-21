@@ -28,6 +28,8 @@ pub enum Rite {
     NoiseWards,
     /// Шум зовёт теней.
     NoiseLures,
+    /// Вода держит теней.
+    WaterHolds,
 }
 
 impl Rite {
@@ -36,6 +38,7 @@ impl Rite {
             Rite::SowingSong => "песня при посадке растит урожай",
             Rite::NoiseWards => "шум гонит теней",
             Rite::NoiseLures => "шум зовёт теней",
+            Rite::WaterHolds => "вода держит теней",
         }
     }
 
@@ -43,6 +46,7 @@ impl Rite {
         match self {
             Rite::SowingSong => "без песни родит так же",
             Rite::NoiseWards | Rite::NoiseLures => "теням что шум, что тишина",
+            Rite::WaterHolds => "тени идут и по воде",
         }
     }
 
@@ -52,6 +56,7 @@ impl Rite {
             Rite::SowingSong => "песня растит урожай",
             Rite::NoiseWards => "шум и правда гонит теней",
             Rite::NoiseLures => "на шум тени и правда идут",
+            Rite::WaterHolds => "в воду тени не идут",
         }
     }
 }
@@ -66,7 +71,7 @@ pub struct Omen {
     pub disproved: bool,
     /// Проверено и подтвердилось.
     pub proven: bool,
-    /// Урожаи с песней и без: сумма щедрости и сколько раз.
+    /// Урожаи с песней и без: сумма щедрости и сколько раз. У веры в воду здесь только число случаев.
     pub(crate) sung: (f32, u32),
     pub(crate) plain: (f32, u32),
 }

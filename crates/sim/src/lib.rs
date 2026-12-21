@@ -16,6 +16,7 @@ pub mod kiln;
 pub mod lore;
 pub mod memory;
 mod mind;
+pub mod moat;
 pub mod mound;
 pub mod noise;
 mod oil;

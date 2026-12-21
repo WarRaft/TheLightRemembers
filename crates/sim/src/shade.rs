@@ -6,6 +6,7 @@
 //! Ударом её можно только отогнать. Погибает она от одного света.
 
 use crate::lore::Truth;
+use crate::moat::Moat;
 use crate::settler::{FEAR_MAX, Wear};
 use crate::society::Deed;
 use crate::{Goal, Hex, Terrain, World, noise};
@@ -81,6 +82,8 @@ pub struct Shade {
     pub calls: Option<(u32, u64)>,
     /// Бежала ли и была ли близко к людям в прошлый тик: так замечают перемену.
     pub(crate) seen: (bool, bool),
+    /// Сколько тиков подряд стоит у самой воды.
+    pub(crate) bank: u32,
     /// Когда ей надоест.
     pub(crate) until: u64,
 }
@@ -104,6 +107,7 @@ impl Shade {
             drinks: None,
             calls: None,
             seen: (false, false),
+            bank: 0,
             until: u64::MAX,
         }
     }
@@ -121,6 +125,7 @@ impl World {
         self.spawn_shade();
         for k in 0..self.shades.len() {
             self.stalk(k);
+            self.watch_bank(k);
         }
         self.dissolve();
         let (people, now) = (&self.settlers, self.tick);
@@ -269,9 +274,10 @@ impl World {
     }
 
     /// Насколько этой тени хочется броситься на этого человека; меньше нуля — не хочется.
-    fn craving(&self, k: usize, i: usize) -> f32 {
+    pub(crate) fn craving(&self, k: usize, i: usize) -> f32 {
         let (shade, s) = (&self.shades[k], &self.settlers[i]);
-        if self.gripped(s.id).is_some() {
+        // Через воду, которая её держит, тень и не дотянется.
+        if self.gripped(s.id).is_some() || self.bars_shades(s.pos) {
             return -1.0;
         }
         let safe = self.is_safe(s.pos);
@@ -361,11 +367,12 @@ impl World {
         let mut ways = from.neighbors();
         ways.sort_by(|&a, &b| gloom(self, a).total_cmp(&gloom(self, b)));
         for to in ways.into_iter().take(3) {
-            if to == Hex::ORIGIN || self.occupied(to, u32::MAX) || !self.remember(to).passable() {
+            if to == Hex::ORIGIN || self.occupied(to, u32::MAX) || !self.test_ground(to) || self.bars_shades(to) {
                 continue;
             }
             self.settlers[i].pos = to;
-            let next = to.neighbors().into_iter().filter(|&h| h != from && !self.rocky(h));
+            self.wade(i);
+            let next = to.neighbors().into_iter().filter(|&h| h != from && !self.rocky(h) && !self.bars_shades(h));
             if let Some(next) = next.min_by(|&a, &b| gloom(self, a).total_cmp(&gloom(self, b))) {
                 self.shades[k].pos = next;
             }
@@ -551,7 +558,7 @@ impl World {
     }
 
     /// Шаг: в броске — сквозь свет, а иначе только по темноте.
-    fn creep(&mut self, k: usize, goal: Hex, wanted: u32, away: bool) {
+    pub(crate) fn creep(&mut self, k: usize, goal: Hex, wanted: u32, away: bool) {
         let Shade { id, pos, .. } = self.shades[k];
         let bold = wanted == 0 && !away;
         let hurts = !bold && self.glare(pos) > 0.0;
@@ -564,16 +571,27 @@ impl World {
                 h.distance(goal).abs_diff(wanted) as f32 + drift(h) * 0.9
             }
         };
+        // Если вода проступила прямо под ней, выбирается как придётся.
+        let stuck = self.bars_shades(pos);
         let next = pos
             .neighbors()
             .into_iter()
-            .filter(|&h| h != Hex::ORIGIN && !self.rocky(h))
+            .filter(|&h| h != Hex::ORIGIN && !self.rocky(h) && (stuck || !self.bars_shades(h)))
             .filter(|&h| hurts || bold || self.glare(h) == 0.0)
             .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
         if let Some(next) = next
             && (away || cost(next) < cost(pos))
         {
+            let ford = self.is_ford(next);
+            // Вброд и тень идёт вдвое медленнее, а кому глубина нипочём, тому и мель не помеха.
+            if ford && self.moat == Moat::Wades && ((self.tick + k as u64) / STEP_TICKS).is_multiple_of(2) {
+                return;
+            }
+            let enters = !stuck && self.tiles.contains_key(&pos) && self.is_dry(pos) && !self.is_dry(next);
             self.shades[k].pos = next;
+            if enters && self.depth(next).is_some_and(|d| d > 0) {
+                self.shade_wades(next);
+            }
         }
     }
 

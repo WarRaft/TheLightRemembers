@@ -8,7 +8,7 @@ use tlr_sim::fruit::Place;
 use tlr_sim::fruit::State;
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
-use tlr_sim::soil::HEARTH;
+use tlr_sim::soil::{HEARTH, filling};
 use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
     Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
@@ -241,14 +241,19 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
             None => vec!["Скала".into(), "Звук и свет сквозь неё не проходят".into()],
         },
         Terrain::Water => match world.depth(hex) {
-            Some(0) | None => vec!["Лужа".into()],
+            Some(0) | None => vec!["Лужа".into(), format!("Чтобы засыпать, нужно кубиков: {}", filling(0))],
             Some(depth) => {
                 let ford = if depth <= FORD {
                     "Видно дно: можно перейти вброд"
                 } else {
                     "Вброд не перейти"
                 };
-                vec!["Вода".into(), format!("Глубина: {depth} из {DEEPEST}"), ford.into()]
+                vec![
+                    "Вода".into(),
+                    format!("Глубина: {depth} из {DEEPEST}"),
+                    ford.into(),
+                    format!("Чтобы засыпать, нужно кубиков: {}", filling(depth)),
+                ]
             }
         },
         Terrain::Bamboo => {
@@ -292,7 +297,7 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
         lines.push("Лежит тёмный мех растаявшей тени".into());
     }
     if !tile.heap.is_empty() {
-        lines.push("На слой не хватает кубиков".into());
+        lines.push(format!("Не хватает кубиков: {}", world.missing(hex)));
     }
     lines
 }
