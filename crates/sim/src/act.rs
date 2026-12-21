@@ -179,6 +179,7 @@ impl World {
         s.work = 0;
         s.path.clear();
         s.options.clear();
+        s.watch = None;
     }
 
     pub(crate) fn perform(&mut self, i: usize, action: Action, work: &mut u32) -> Progress {
@@ -543,7 +544,12 @@ impl World {
             }
             Action::Unearth(hex) => {
                 if self.mound().is_none_or(|m| m.pos != hex) {
+                    self.settlers[i].watch = None;
                     return Failed;
+                }
+                // Дым ушёл, но внутри ещё может быть жар: ждут, кто на глаз, кто песнями.
+                if *work == 0 && self.smoke() == crate::Smoke::Gone && !self.wait_cool(i) {
+                    return Going;
                 }
                 if !labour(work, UNEARTH_TICKS) {
                     return Going;

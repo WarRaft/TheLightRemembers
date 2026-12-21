@@ -214,7 +214,15 @@ impl World {
         }
         let fire = |b: Breed| mound.wood[b.index()] as f32 * self.heats[b.index()].0 * mound.cut.fire();
         let fire: f32 = Breed::all().into_iter().map(fire).sum();
-        let n = ((0.6 * fire).round() as u32).clamp(1, Item::Char.fits(2));
+        // Раскопали горячей — ворвался воздух, и часть угля сгорела.
+        let cool = self.cooling();
+        let cooled = self.tick >= mound.until + cool;
+        let share = if cooled { 1.0 } else { 0.35 + 0.65 * (self.tick - mound.until) as f32 / cool as f32 };
+        let n = ((0.6 * fire * share).round() as u32).clamp(1, Item::Char.fits(2));
+        if !cooled {
+            self.log(format!("{}: уголь вспыхнул на воздухе, часть ушла в пепел", self.settlers[i].name));
+        }
+        self.reckon(i, cooled);
         self.settlers[i].carry = Some((Item::Char, n));
         self.stats.charred += n;
         self.witness(i, Truth::Char);

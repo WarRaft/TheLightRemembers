@@ -6,6 +6,7 @@ use crate::craft::Craft;
 use crate::fruit::State;
 use crate::fruit::{Food, Fruit, Kind, Size};
 use crate::lore::{Belief, Source, Thing, Tool, Truth};
+use crate::reckon::{Reckoning, Watch};
 use crate::rhythm::{Rhythm, Tune};
 use crate::society::{Deed, Grudge};
 use crate::soil::{LAYER, Matter, Pile};
@@ -709,6 +710,9 @@ pub struct Settler {
     /// Сколько тиков напевает без стука, и кто пел колыбельную уснувшему.
     pub(crate) hum: u32,
     pub(crate) lulled_by: Option<u32>,
+    /// Как судит, остыла ли угольная куча, и ожидание у неё.
+    pub reckoning: Reckoning,
+    pub(crate) watch: Option<Watch>,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
     /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
@@ -822,6 +826,8 @@ impl Settler {
             sang_at: None,
             hum: 0,
             lulled_by: None,
+            reckoning: Reckoning::default(),
+            watch: None,
             tapped: false,
             ardour: 0.0,
             hush: 0.0,

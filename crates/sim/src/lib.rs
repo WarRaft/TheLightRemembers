@@ -22,6 +22,7 @@ pub mod ore;
 mod path;
 pub mod plan;
 pub mod pursuit;
+pub mod reckon;
 pub mod record;
 pub mod rhythm;
 pub mod settler;

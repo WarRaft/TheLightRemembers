@@ -231,6 +231,9 @@ pub struct Stats {
     pub dirges: u32,
     /// Сколько песен сложили у столбиков хором.
     pub choirs: u32,
+    /// Сколько раз уголь вспыхнул от ранней раскопки и сколько раз родилось правило «отпеть и открыть».
+    pub flares: u32,
+    pub rites: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -3967,6 +3970,67 @@ mod tests {
         world.settlers[2].plan = [Action::Remember(gone.id)].into();
         world.dirge(2, gone.id);
         assert_eq!(world.settlers[2].song.unwrap().melody, kept);
+    }
+
+    #[test]
+    fn songs_keep_time_where_the_eye_fails() {
+        use crate::craft::Aspect;
+        use crate::lore::Source;
+        use crate::mound::Mound;
+        use crate::soil::{Cube, Matter};
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        world.tick = 10_000;
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+            for aspect in [Aspect::Cover, Aspect::Smoke] {
+                s.retain(aspect, 0, Source::Seen, 10_000, true);
+            }
+        }
+        with_song(&mut world.settlers[0]);
+        world.settlers[0].hush = 0.0;
+        let hex = Hex::new(2, 0);
+        // Сложить кучу, у которой только что ушёл дым, и раскапывать её. Вернёт, вспыхнул ли уголь.
+        let dig = |w: &mut World| {
+            let now = w.tick;
+            let cover = vec![Cube { matter: Matter::Turf, grade: 0 }];
+            w.mound = Some(Mound { pos: hex, cut: Cut::Billet, wood: [3; Breed::COUNT], cover, since: now - 900, until: now });
+            let flares = w.stats.flares;
+            w.settlers[0].carry = None;
+            w.settlers[0].plan = [Action::Unearth(hex)].into();
+            let mut work = 0;
+            for _ in 0..20_000 {
+                let step = w.perform(0, Action::Unearth(hex), &mut work);
+                w.settlers[0].work = work;
+                if !matches!(step, crate::act::Progress::Going) {
+                    break;
+                }
+                w.tick += 1;
+            }
+            w.tick += 3_000;
+            w.stats.flares > flares
+        };
+        // Сперва раскапывают сразу, как ушёл дым, и уголь вспыхивает.
+        assert!(dig(&mut world));
+        assert!(world.settlers[0].reckoning.burned && world.settlers[0].reckoning.felt > 0.0);
+        // Потом ждут и учатся. Кто пел, тот запоминает правило, и с ним больше не обжигается.
+        let mut rule_at = None;
+        for k in 0..12 {
+            let flared = dig(&mut world);
+            if rule_at.is_some() {
+                assert!(!flared, "правило не подводит");
+            }
+            if world.settlers[0].reckoning.songs.is_some() && rule_at.is_none() {
+                rule_at = Some(k);
+                world.settlers[1].pos = Hex::new(2, 1);
+            }
+        }
+        assert!(rule_at.is_some() && world.stats.rites == 1, "{:?}", world.settlers[0].reckoning);
+        // Кто был рядом, перенял правило вместе с песней.
+        let other = &world.settlers[1];
+        assert!(other.reckoning.songs.is_some() && other.song.is_some());
+        let n = world.settlers[0].reckoning.songs.unwrap().0;
+        assert!(n * crate::reckon::SONG_BARS * crate::rhythm::BAR >= world.cooling() as u32, "{n}");
     }
 
     #[test]

@@ -552,7 +552,8 @@ impl Hud {
                 let lines = solace.contains(&true) as u32
                     + solace.contains(&false) as u32
                     + (s.ardour > 0.25) as u32
-                    + s.song.is_some() as u32;
+                    + s.song.is_some() as u32
+                    + s.reckoning.burned as u32;
                 370.0
                     + 19.0 * lines as f32
                     + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
@@ -735,6 +736,17 @@ impl Hud {
             let line = match song.theme {
                 Theme::Fallen(name) => format!("Поёт «{words}» — в память: {name}"),
                 _ => format!("Поёт «{words}»"),
+            };
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        if s.reckoning.burned {
+            let line = match s.reckoning.songs {
+                Some((n, theme)) => {
+                    let times = tlr_sim::reckon::times(n);
+                    format!("Уголь открывают, отпев «{}» {times}", theme.line().trim_end_matches('…'))
+                }
+                None => "Уголь открывают, выждав на глаз".to_string(),
             };
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
