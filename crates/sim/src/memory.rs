@@ -259,11 +259,15 @@ impl World {
             self.change_bond(me, other, 4.0);
         }
         let s = &mut self.settlers[i];
+        // Спетое у столбика отпускает сильнее сказанного.
+        let sang = s.hum > 0;
         for m in s.moodlets.iter_mut().filter(|m| m.label == GRIEF) {
-            m.value *= 0.5;
+            m.value *= if sang { 0.3 } else { 0.5 };
         }
         s.loneliness = (s.loneliness - if company.is_empty() { 15.0 } else { 40.0 }).max(0.0);
-        let feeling = if company.is_empty() {
+        let feeling = if sang {
+            ("песня у столбика", 10.0)
+        } else if company.is_empty() {
             ("светлая память", 6.0)
         } else {
             ("поминки вместе", 9.0)

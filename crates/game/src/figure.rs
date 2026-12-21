@@ -100,8 +100,8 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let drumming = s.drumming();
-    // Стучат и думают в одиночестве сидя.
-    let brooding = s.work > 0 && s.plan.front() == Some(&Action::Brood);
+    // Стучат, думают в одиночестве и поют уснувшему сидя.
+    let brooding = s.work > 0 && matches!(s.plan.front(), Some(Action::Brood | Action::Lull(_)));
     let seated = motion.rest == Rest::Bench || drumming.is_some() || brooding;
     let drop = if seated { SIT } else { 0.0 };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
@@ -253,7 +253,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
     let mouth = vec2(0.06, -0.115);
     // Поющий открывает рот на каждой ноте и молчит на вдохе.
-    let note = s.singing().map(|(m, ..)| m.notes[(s.beat() / 2) as usize % m.notes.len()] > 0);
+    let note = s.singing().map(|v| v.note);
     if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
         pen.oval(mouth, vec2(0.045, 0.055), ink);
     } else if note == Some(true) {

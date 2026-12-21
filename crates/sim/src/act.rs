@@ -438,6 +438,11 @@ impl World {
                 }
                 if self.ask_encore(i, id) { Done } else { Failed }
             }
+            Action::Lull(id) => match self.lull(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
             Action::Chant(_) => {
                 let lead = self.chant_lead(i);
                 if *work == 0 {
@@ -446,14 +451,15 @@ impl World {
                     }
                     self.make_merry(i, true);
                     self.strike_song(i);
+                    self.stats.chants += 1;
                 }
                 let Some(beats) = lead.and_then(|j| self.settlers[j].drumming()).map(|d| d.1) else {
-                    self.pass_song(i);
+                    self.pass_song(i, Some(("пели под стук", 5.0)));
                     return Done;
                 };
                 *work = lead.map_or(*work + 1, |j| self.in_step(i, j));
                 if work.is_multiple_of(BAR) {
-                    self.sing_round(i, beats);
+                    self.sing_round(i, Some(beats));
                 }
                 Going
             }
@@ -918,8 +924,9 @@ impl World {
                 if self.peruse(i, hex) { Done } else { Failed }
             }
             Action::Remember(id) => {
-                if *work == 40 {
-                    self.settlers[i].speech = Some((self.words_for(i), self.tick + 40));
+                if *work == crate::voice::DIRGE_FROM {
+                    let words = self.dirge(i, id).unwrap_or_else(|| self.words_for(i));
+                    self.settlers[i].speech = Some((words, self.tick + 40));
                 }
                 if !labour(work, REMEMBER_TICKS) {
                     return Going;

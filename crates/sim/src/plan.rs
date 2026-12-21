@@ -83,6 +83,8 @@ pub enum Action {
     Encore(u32),
     /// Подпевать стучащему.
     Chant(u32),
+    /// Петь колыбельную уснувшему.
+    Lull(u32),
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
     /// Снять с палки высохшее.
@@ -422,7 +424,7 @@ impl Action {
             }
             Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Brood => vec![],
-            Action::Encore(id) | Action::Chant(id) => vec![Fact::Beside(Who::Person(id))],
+            Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), BY_FIRE],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
@@ -529,6 +531,7 @@ impl Action {
             Action::Comfort(_) | Action::Give(_) | Action::Break(_) => Slots::ALL,
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
+            Action::Lull(_) => Slots::HEAD.and(Slots::LEGS),
             Action::Haul(_) | Action::Struggle | Action::Fan => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
@@ -559,6 +562,7 @@ impl Action {
             Action::Brood => "сидеть одному",
             Action::Encore(_) => "просить сыграть",
             Action::Chant(_) => "подпевать",
+            Action::Lull(_) => "петь колыбельную",
             Action::Unearth(_) => "раскапывать",
             Action::TakeDown(_) => "снимать",
             Action::Broach(_) => "открывать",
@@ -713,7 +717,11 @@ impl Action {
             Action::Peer => "во тьму".into(),
             Action::Confront(id) => format!("обиду: {}", name(id)),
             Action::Apologize(_) => "прощения".into(),
-            Action::Persuade(id, _) | Action::Comfort(id) | Action::Encore(id) | Action::Chant(id) => name(id),
+            Action::Persuade(id, _)
+            | Action::Comfort(id)
+            | Action::Encore(id)
+            | Action::Chant(id)
+            | Action::Lull(id) => name(id),
             Action::Give(id) => format!("еду: {}", name(id)),
             Action::Break(Outburst::Cry) => "навзрыд".into(),
             Action::Break(Outburst::Rage) => "на всех".into(),
@@ -857,6 +865,7 @@ impl World {
                 self.person(id)?.drumming()?;
                 vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Chant(id))]
             }
+            Goal::Lull(id) => vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Lull(id))],
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

@@ -145,43 +145,49 @@ impl Band {
     /// Сыграть то, что сейчас стучат. `near` — насколько стучащий близко к зрителю, 0..1.
     pub async fn play(&mut self, world: &World, speed: u32, closeness: impl Fn(&tlr_sim::Settler) -> f32) {
         let now = get_time();
-        let mut all: Vec<_> = world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, closeness(s)))).collect();
+        let mut all: Vec<_> =
+            world.settlers().iter().filter_map(|s| s.drumming().map(|d| (s, d, closeness(s)))).collect();
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let Some(&(s, (_, _, bar), near)) = all.first() else {
-            self.last = None;
-            return;
+        let leads: Vec<u32> = all.iter().take(2).map(|x| x.0.id).collect();
+        let singers: Vec<_> =
+            world.settlers().iter().filter_map(|s| s.singing().map(|v| (s, v, closeness(s)))).collect();
+        // Без стука слышно того, кто поёт ближе всех.
+        let solo =
+            singers.iter().filter(|x| x.1.lead.is_none()).max_by(|a, b| (a.2 * a.1.loud).total_cmp(&(b.2 * b.1.loud)));
+        let (id, bar, near) = match (all.first(), solo) {
+            (Some(&(s, (_, _, bar), near)), _) => (s.id, bar, near),
+            (None, Some(&(s, v, near))) => (s.id, v.bar, near),
+            (None, None) => {
+                self.last = None;
+                return;
+            }
         };
         if speed == 0 || near <= 0.0 {
             return self.hush();
         }
         // В обычном времени круг звучит вместе с руками, а в ускоренном — один за другим.
-        let fresh = self.last != Some((s.id, bar));
+        let fresh = self.last != Some((id, bar));
         let due = if speed == 1 { fresh && now > self.until - 0.25 } else { now >= self.until };
         if !due {
             return;
         }
-        (self.last, self.until) = (Some((s.id, bar)), now + SPAN as f64);
-        // Вдвоём стучат в один круг: их слышно вместе, каждого со своего места.
+        (self.last, self.until) = (Some((id, bar)), now + SPAN as f64);
         let mut mix: Vec<f32> = Vec::new();
+        let mut add = |part: Vec<f32>, gain: f32| {
+            mix.resize(mix.len().max(part.len()), 0.0);
+            for (m, p) in mix.iter_mut().zip(part) {
+                *m += p * gain / near.max(0.01);
+            }
+        };
+        // Вдвоём стучат в один круг: их слышно вместе, каждого со своего места.
         for &(who, (surface, beats, _), loud) in all.iter().take(2) {
-            let part = render(surface, beats, (who.tipsy / 25.0) as u32);
-            mix.resize(mix.len().max(part.len()), 0.0);
-            for (m, p) in mix.iter_mut().zip(part) {
-                *m += p * loud / near.max(0.01);
-            }
+            add(render(surface, beats, (who.tipsy / 25.0) as u32), loud);
         }
-        // Подпевающих слышно вместе со стуком.
-        let leads: Vec<u32> = all.iter().take(2).map(|x| x.0.id).collect();
-        for who in world.settlers() {
-            let Some((melody, pitch, _, lead)) = who.singing() else { continue };
-            if !leads.contains(&lead) {
-                continue;
-            }
-            let loud = closeness(who);
-            let part = sing(melody, pitch, (who.tipsy / 25.0) as u32);
-            mix.resize(mix.len().max(part.len()), 0.0);
-            for (m, p) in mix.iter_mut().zip(part) {
-                *m += 0.8 * p * loud / near.max(0.01);
+        // Подпевающих слышно вместе со стуком, а без стука одного поющего.
+        for &(who, v, loud) in &singers {
+            let heard = if all.is_empty() { who.id == id } else { v.lead.is_some_and(|l| leads.contains(&l)) };
+            if heard {
+                add(sing(v.melody, v.pitch, (who.tipsy / 25.0) as u32), 0.8 * v.loud * loud);
             }
         }
         for m in &mut mix {

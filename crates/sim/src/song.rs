@@ -8,7 +8,7 @@
 //! перенимают вместе со словами, и так ушедших помнят даже те, кто их не застал.
 
 use crate::craft::SIGHT;
-use crate::rhythm::{BAR, Rhythm};
+use crate::rhythm::{BAR, Rhythm, STEPS};
 use crate::{Action, Goal, Settler, World, noise};
 
 /// Нот в круге: по одной на две доли.
@@ -157,6 +157,22 @@ impl Theme {
     }
 }
 
+/// Что звучит из уст прямо сейчас.
+#[derive(Clone, Copy, Debug)]
+pub struct Singing {
+    pub melody: Melody,
+    /// Высота голоса.
+    pub pitch: f32,
+    /// Какой по счёту круг.
+    pub bar: u32,
+    /// Кому подпевает, если поёт под стук.
+    pub lead: Option<u32>,
+    /// Насколько громко: колыбельную поют тише всего.
+    pub loud: f32,
+    /// Звучит ли нота на этой доле или поющий вдыхает.
+    pub note: bool,
+}
+
 /// Напев, который человек носит в голове.
 #[derive(Clone, Copy, Debug)]
 pub struct Song {
@@ -188,10 +204,20 @@ impl Settler {
         105.0 * 2f32.powf(1.15 * noise::hash01(self.face ^ 457, 0, 0, 0))
     }
 
-    /// Что сейчас поёт, каким голосом, какой это по счёту круг и кому подпевает.
-    pub fn singing(&self) -> Option<(Melody, f32, u32, u32)> {
-        let (Some(&Action::Chant(lead)), Some(song)) = (self.plan.front(), self.song) else { return None };
-        (self.work > 0).then(|| (song.draft.unwrap_or(song.melody), self.voice(), (self.work - 1) / BAR, lead))
+    /// Что сейчас поёт и как: под стук, вполголоса за работой, колыбельную или у столбика.
+    pub fn singing(&self) -> Option<Singing> {
+        let song = self.song?;
+        let (clock, lead, loud) = match self.plan.front() {
+            Some(&Action::Chant(lead)) if self.work > 0 => (self.work, Some(lead), 1.0),
+            Some(&Action::Lull(_)) if self.work > 0 => (self.work, None, 0.35),
+            Some(&Action::Remember(_)) if self.hum > 0 => (self.hum, None, 0.8),
+            _ if self.hum > 0 => (self.hum, None, 0.5),
+            _ => return None,
+        };
+        let melody = song.draft.unwrap_or(song.melody);
+        let step = (clock - 1) % BAR * STEPS / BAR;
+        let note = melody.notes[(step / 2) as usize % NOTES] > 0;
+        Some(Singing { melody, pitch: self.voice(), bar: (clock - 1) / BAR, lead, loud, note })
     }
 }
 
@@ -244,15 +270,14 @@ impl World {
         let by = s.id;
         let song = Song { melody: Melody::noise(seed), draft: None, by, theme, verses: 0, stale: 0 };
         s.song.get_or_insert(song).draft = None;
-        self.stats.chants += 1;
     }
 
     /// Круг спет: поющий решает, что оставить.
-    pub(crate) fn sing_round(&mut self, i: usize, beats: Rhythm) {
+    pub(crate) fn sing_round(&mut self, i: usize, beats: Option<Rhythm>) {
         let (now, name) = (self.tick, self.settlers[i].name);
         let s = &mut self.settlers[i];
         let Some(mut song) = s.song else { return };
-        let liking = |s: &Settler, m: Melody| s.fancies(m, Some(beats));
+        let liking = |s: &Settler, m: Melody| s.fancies(m, beats);
         s.hush = (s.hush - 6.0).max(0.0);
         s.ardour = (s.ardour + 0.01 * s.musical()).min(1.0);
         s.boredom = (s.boredom - 3.0).max(0.0);
@@ -282,11 +307,13 @@ impl World {
     }
 
     /// Допели: кто слушал, может унести напев с собой вместе со словами.
-    pub(crate) fn pass_song(&mut self, i: usize) {
+    pub(crate) fn pass_song(&mut self, i: usize, feeling: Option<(&'static str, f32)>) {
         self.settlers[i].sang_at = Some(self.tick);
         let tick = self.tick;
         let s = &mut self.settlers[i];
-        s.feel(("пели под стук", 5.0), tick + FEELING_TICKS);
+        if let Some(feeling) = feeling {
+            s.feel(feeling, tick + FEELING_TICKS);
+        }
         let (Some(song), pos, name) = (s.song, s.pos, s.name) else { return };
         for j in 0..self.settlers.len() {
             let seed = self.seed ^ noise::hash(469, j as i64, self.tick as i64, 0);

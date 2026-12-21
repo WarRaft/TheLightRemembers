@@ -40,6 +40,7 @@ pub mod terrain;
 pub mod tide;
 pub mod trust;
 pub mod vigil;
+pub mod voice;
 mod wonder;
 pub mod wood;
 pub mod world;

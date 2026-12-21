@@ -225,6 +225,10 @@ pub struct Stats {
     /// Сколько раз пели под стук и сколько раз перенимали напев.
     pub chants: u32,
     pub songs: u32,
+    /// Сколько раз напевали за работой, пели колыбельную и пели у столбика.
+    pub hums: u32,
+    pub lullabies: u32,
+    pub dirges: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -740,6 +744,7 @@ impl World {
         let now = self.tick;
         let lit = self.lit_by_friend(&self.settlers[i]);
         self.toss(i);
+        self.hum(i);
         let recovery = self.repose(&self.settlers[i]);
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
@@ -3817,6 +3822,99 @@ mod tests {
         world.settlers[0].goal = Goal::Idle;
         assert!(matches!(world.perform(1, Action::Chant(lead), &mut fw), crate::act::Progress::Done));
         assert_eq!(world.stats.chants, 1);
+    }
+
+    fn with_song(s: &mut Settler) {
+        s.song = Some(crate::song::Song {
+            melody: crate::song::Melody { notes: [1, 2, 3, 0, 1, 2, 3, 1] },
+            draft: None,
+            by: s.id,
+            theme: crate::song::Theme::Light,
+            verses: 0,
+            stale: 0,
+        });
+    }
+
+    #[test]
+    fn people_hum_at_work_but_not_over_sleepers() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        world.settlers[1].pos = Hex::new(9, 0);
+        with_song(&mut world.settlers[0]);
+        world.settlers[0].ardour = 1.0;
+        (world.settlers[0].plan, world.settlers[0].work) = ([Action::Twist].into(), 5);
+        for _ in 0..20_000 {
+            world.tick += 1;
+            world.hum(0);
+            if world.settlers[0].hum > 0 {
+                break;
+            }
+        }
+        assert!(world.settlers[0].hum > 0 && world.settlers[0].singing().is_some_and(|v| v.lead.is_none()));
+        assert!(world.settlers[0].din() >= crate::voice::HUM_DIN);
+        // Рядом легли спать, и напев смолкает.
+        (world.settlers[1].pos, world.settlers[1].plan, world.settlers[1].work) = (Hex::new(1, 0), [Action::Sleep].into(), 1);
+        world.hum(0);
+        assert_eq!(world.settlers[0].hum, 0);
+    }
+
+    #[test]
+    fn a_friend_sings_the_grieving_to_sleep() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        let (a, b) = (world.settlers[0].id, world.settlers[1].id);
+        world.change_bond(a, b, 40.0);
+        with_song(&mut world.settlers[0]);
+        let until = world.tick + 4_000;
+        let o = &mut world.settlers[1];
+        (o.plan, o.work, o.strain) = ([Action::Sleep].into(), 1, 60.0);
+        o.feel(("утрата", -20.0), until);
+        let mut options = vec![];
+        world.weigh_lull(0, &mut options);
+        assert!(options.iter().any(|o| o.0 == Goal::Lull(b)), "{options:?}");
+        let mut work = 0;
+        let mut done = false;
+        for _ in 0..crate::voice::LULL_TICKS {
+            done = matches!(world.perform(0, Action::Lull(b), &mut work), crate::act::Progress::Done);
+        }
+        assert!(done && world.settlers[1].strain < 50.0 && world.stats.lullabies == 1);
+        // Колыбельная никого не будит.
+        assert_eq!(Action::Lull(b).din(), 0);
+        let bond = world.bond(b, a);
+        world.wake(1);
+        assert!(world.settlers[1].moodlets.iter().any(|m| m.label == "уснуть под колыбельную"));
+        assert!(world.bond(b, a) > bond);
+    }
+
+    #[test]
+    fn at_the_post_a_song_gets_new_words() {
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry) = (Hex::new(1, 0), None);
+        }
+        let gone = world.settlers.pop().unwrap();
+        world.mourn(gone.clone());
+        with_song(&mut world.settlers[0]);
+        world.settlers[0].plan = [Action::Remember(gone.id)].into();
+        let mut work = 0;
+        for _ in 0..200 {
+            let step = world.perform(0, Action::Remember(gone.id), &mut work);
+            world.settlers[0].work = work;
+            world.hum(0);
+            if matches!(step, crate::act::Progress::Done) {
+                break;
+            }
+        }
+        let s = &world.settlers[0];
+        assert_eq!(s.song.unwrap().theme, crate::song::Theme::Fallen(gone.name));
+        assert!(s.moodlets.iter().any(|m| m.label == "песня у столбика") && world.stats.dirges == 1);
     }
 
     #[test]

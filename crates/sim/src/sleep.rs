@@ -50,6 +50,8 @@ impl Action {
             Action::Drum(Surface::Drum) => 8,
             Action::Drum(_) => 6,
             Action::Chant(_) => 5,
+            // Колыбельную поют так, чтобы не будить.
+            Action::Lull(_) => 0,
             Action::Pastime(p) if PASTIMES[p as usize].loud => 6,
             Action::Talk(t, _) if TALKS[t as usize].loud => 5,
             Action::Craft(..) | Action::Refit(..) | Action::Build(..) | Action::Strike(_) | Action::Confront(_) => 5,
@@ -149,7 +151,8 @@ impl Settler {
 
     /// На сколько шагов его сейчас слышно.
     pub fn din(&self) -> u32 {
-        if self.asleep() { 0 } else { self.loudest().map_or(!self.path.is_empty() as u32, Action::din) }
+        let hum = if self.hum > 0 { crate::voice::HUM_DIN } else { 0 };
+        if self.asleep() { 0 } else { self.loudest().map_or(!self.path.is_empty() as u32, Action::din).max(hum) }
     }
 }
 
@@ -266,6 +269,7 @@ impl World {
             s.feel(("сон урывками", -5.0), until);
         }
         s.sleeps += 1;
+        self.woke_lulled(i);
         if let Some(b) = bed {
             self.wear_out(b);
         }

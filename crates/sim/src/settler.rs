@@ -336,6 +336,7 @@ pub enum Goal {
     /// Попросить сыграть.
     Encore(u32),
     Chant(u32),
+    Lull(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Уйти с факелом во тьму искать предмет.
@@ -428,6 +429,7 @@ impl Goal {
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
                 true
             }
+            (Goal::Lull(_), Goal::Lull(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
@@ -475,6 +477,7 @@ impl Goal {
                 | Goal::Alone
                 | Goal::Encore(_)
                 | Goal::Chant(_)
+                | Goal::Lull(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -524,6 +527,7 @@ impl Goal {
             Goal::Alone => "побыть одному",
             Goal::Encore(_) => "попросить сыграть",
             Goal::Chant(_) => "подпевать",
+            Goal::Lull(_) => "убаюкать",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -702,6 +706,9 @@ pub struct Settler {
     /// Свой напев и когда в последний раз пел под стук.
     pub song: Option<Song>,
     pub(crate) sang_at: Option<u64>,
+    /// Сколько тиков напевает без стука, и кто пел колыбельную уснувшему.
+    pub(crate) hum: u32,
+    pub(crate) lulled_by: Option<u32>,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
     /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
@@ -813,6 +820,8 @@ impl Settler {
             drummed_at: None,
             song: None,
             sang_at: None,
+            hum: 0,
+            lulled_by: None,
             tapped: false,
             ardour: 0.0,
             hush: 0.0,

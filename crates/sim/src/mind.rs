@@ -339,6 +339,7 @@ impl World {
             self.weigh_rhythm(i, &mut options);
             self.weigh_drum(i, &mut options);
             self.weigh_spirit(i, &mut options);
+            self.weigh_lull(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
             self.weigh_society(i, &mut options);
