@@ -16,26 +16,42 @@ use crate::{Settler, World, noise};
 /// Сколько поёт верящий, прежде чем посадить.
 pub(crate) const SOWING_SONG: u32 = SONG_BARS * BAR;
 /// С этого верят и поступают по вере, а слабее — лишь подозревают.
-const BELIEF: f32 = 0.5;
-const HUNCH: f32 = 0.2;
+pub(crate) const BELIEF: f32 = 0.5;
+pub(crate) const HUNCH: f32 = 0.2;
 const FEELING_TICKS: u64 = 1_500;
 
 /// Обряд, в силу которого верят.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rite {
     SowingSong,
+    /// Шум гонит теней.
+    NoiseWards,
+    /// Шум зовёт теней.
+    NoiseLures,
 }
 
 impl Rite {
     pub fn label(self) -> &'static str {
         match self {
             Rite::SowingSong => "песня при посадке растит урожай",
+            Rite::NoiseWards => "шум гонит теней",
+            Rite::NoiseLures => "шум зовёт теней",
         }
     }
 
     pub fn disproof(self) -> &'static str {
         match self {
             Rite::SowingSong => "без песни родит так же",
+            Rite::NoiseWards | Rite::NoiseLures => "теням что шум, что тишина",
+        }
+    }
+
+    /// Что знает тот, кто проверил и убедился.
+    pub fn proof(self) -> &'static str {
+        match self {
+            Rite::SowingSong => "песня растит урожай",
+            Rite::NoiseWards => "шум и правда гонит теней",
+            Rite::NoiseLures => "на шум тени и правда идут",
         }
     }
 }
@@ -48,6 +64,8 @@ pub struct Omen {
     pub faith: f32,
     /// Проверено и не подтвердилось.
     pub disproved: bool,
+    /// Проверено и подтвердилось.
+    pub proven: bool,
     /// Урожаи с песней и без: сумма щедрости и сколько раз.
     pub(crate) sung: (f32, u32),
     pub(crate) plain: (f32, u32),
@@ -65,7 +83,7 @@ pub(crate) fn bounty(size: Size, count: u32) -> Option<f32> {
 }
 
 impl Settler {
-    fn omen(&self, rite: Rite) -> Option<&Omen> {
+    pub(crate) fn omen(&self, rite: Rite) -> Option<&Omen> {
         self.omens.iter().find(|o| o.rite == rite)
     }
 
@@ -81,6 +99,9 @@ impl Settler {
     /// Что думает об обрядах: верит, подозревает или проверил.
     pub fn superstitions(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
         self.omens.iter().filter_map(|o| match () {
+            _ if o.proven => Some(("Проверено", o.rite.proof())),
+            // Что шум теней не зовёт, ясно и так, если теням он вообще безразличен.
+            _ if o.disproved && o.rite == Rite::NoiseLures => None,
             _ if o.disproved => Some(("Проверено", o.rite.disproof())),
             _ if o.faith > BELIEF => Some(("Верит", o.rite.label())),
             _ if o.faith > HUNCH => Some(("Подозревает", o.rite.label())),
@@ -88,11 +109,11 @@ impl Settler {
         })
     }
 
-    fn omen_mut(&mut self, rite: Rite) -> &mut Omen {
+    pub(crate) fn omen_mut(&mut self, rite: Rite) -> &mut Omen {
         if let Some(k) = self.omens.iter().position(|o| o.rite == rite) {
             return &mut self.omens[k];
         }
-        self.omens.push(Omen { rite, faith: 0.0, disproved: false, sung: (0.0, 0), plain: (0.0, 0) });
+        self.omens.push(Omen { rite, faith: 0.0, disproved: false, proven: false, sung: (0.0, 0), plain: (0.0, 0) });
         self.omens.last_mut().expect("только что добавлено")
     }
 

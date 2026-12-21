@@ -79,6 +79,8 @@ pub struct Shade {
     pub drinks: Option<Hex>,
     /// Кого зовёт чужим голосом и до какого тика.
     pub calls: Option<(u32, u64)>,
+    /// Бежала ли и была ли близко к людям в прошлый тик: так замечают перемену.
+    pub(crate) seen: (bool, bool),
     /// Когда ей надоест.
     pub(crate) until: u64,
 }
@@ -101,6 +103,7 @@ impl Shade {
             held: None,
             drinks: None,
             calls: None,
+            seen: (false, false),
             until: u64::MAX,
         }
     }
@@ -114,6 +117,7 @@ impl Shade {
 impl World {
     pub(crate) fn haunt(&mut self) {
         self.bait *= 1.0 - 1.0 / 3_000.0;
+        self.bait = (self.bait + self.hark_bait()).min(MORSELS * (MAX_SHADES + 1) as f32);
         self.spawn_shade();
         for k in 0..self.shades.len() {
             self.stalk(k);
@@ -222,9 +226,13 @@ impl World {
             return;
         };
         let goal = self.settlers[prey].pos;
+        let (heard, loudest) = self.shade_hears(pos);
+        self.spook(k, heard);
         let away = self.shades[k].burnt || self.shades[k].scare > 0 || self.shades[k].until < self.tick;
         let gain = if away { -1.0 } else { gain };
         let gain = if gain > 0.0 && self.is_high() { gain * 1.8 } else { gain };
+        let gain = self.hark_gain(gain, heard);
+        self.watch_shade(k);
         let shade = &mut self.shades[k];
         if gain < 0.0 || goal.distance(pos) < 10 {
             shade.nerve = (shade.nerve + gain).clamp(0.0, 100.0);
@@ -249,11 +257,12 @@ impl World {
                 (true, _) => 0,
                 (false, true) => TIDE_DISTANCE,
                 (false, false) => WARY_DISTANCE,
-            };
+            } + if attacking { 0 } else { self.hark_berth(heard) };
+            let pull = self.hark_pull(heard, loudest).filter(|_| gain <= 0.0);
             // Живая добыча во тьме дороже света.
             match lamp.filter(|_| gain <= 0.0) {
                 Some((at, radius)) => self.creep(k, at, radius + 1, away),
-                None => self.creep(k, goal, wanted, away),
+                None => self.creep(k, pull.unwrap_or(goal), if pull.is_some() { 1 } else { wanted }, away),
             }
         }
         self.stare(k);

@@ -513,6 +513,7 @@ impl World {
                 if *work == 0 {
                     self.make_merry(i, true);
                     self.strike_up(i);
+                    self.ward_off(i);
                     self.stats.duets += lead.is_some() as u32;
                 }
                 // Ведущий умолк, и подыгрывать больше некому.

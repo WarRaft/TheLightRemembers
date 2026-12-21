@@ -335,6 +335,9 @@ impl World {
         if matches!(s.goal, Goal::Drum | Goal::Join(_) | Goal::Chant(_)) {
             return options.push((s.goal, 0.5));
         }
+        if self.weigh_ward(i, options) {
+            return;
+        }
         if s.carry.is_some() || self.is_high() {
             return;
         }

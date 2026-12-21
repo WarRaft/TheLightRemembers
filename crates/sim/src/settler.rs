@@ -716,6 +716,8 @@ pub struct Settler {
     /// Во что верит без проверки, и пел ли, начав сажать.
     pub omens: Vec<crate::omen::Omen>,
     pub(crate) sowing_sung: bool,
+    /// Что видел за тенями при шуме и в тишине.
+    pub(crate) heed: crate::hark::Heed,
     /// Слышал ли, как гудит горшок.
     pub(crate) tapped: bool,
     /// Любовь к музыке, 0..1, и тоска по ней, 0..100.
@@ -833,6 +835,7 @@ impl Settler {
             watch: None,
             omens: Vec::new(),
             sowing_sung: false,
+            heed: Default::default(),
             tapped: false,
             ardour: 0.0,
             hush: 0.0,

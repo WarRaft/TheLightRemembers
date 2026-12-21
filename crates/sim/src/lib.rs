@@ -9,6 +9,7 @@ pub mod craft;
 mod drum;
 pub mod fruit;
 mod garden;
+pub mod hark;
 pub mod hex;
 pub mod house;
 pub mod kiln;

@@ -239,6 +239,9 @@ pub struct Stats {
     /// Сколько раз поверили в обряд и сколько раз проверили и разуверились.
     pub omens: u32,
     pub disproved: u32,
+    /// Сколько раз проверили и убедились, что связь есть, и сколько раз стучали против теней.
+    pub proven: u32,
+    pub wards: u32,
     pub floored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
@@ -329,6 +332,8 @@ pub struct World {
     /// Насколько шумно бывает у костра, по местам.
     pub(crate) hubbub: HexMap<f32>,
     pub(crate) shades: Vec<Shade>,
+    /// Как тени относятся к шуму.
+    pub(crate) hark: crate::hark::Hark,
     /// Сколько тьма недавно съела гексов и где: на это и сходятся тени.
     pub(crate) bait: f32,
     pub(crate) crumbs: Vec<Hex>,
@@ -426,6 +431,7 @@ impl World {
             furniture: Vec::new(),
             hubbub: HexMap::default(),
             shades: Vec::new(),
+            hark: crate::hark::Hark::roll(seed),
             bait: 0.0,
             crumbs: Vec::new(),
             watch: None,
@@ -953,6 +959,11 @@ impl World {
 
     pub fn person(&self, id: u32) -> Option<&Settler> {
         self.settlers.iter().find(|s| s.id == id)
+    }
+
+    /// Как тени относятся к шуму. Люди этого не знают, и игрок не видит.
+    pub fn hark(&self) -> crate::hark::Hark {
+        self.hark
     }
 
     pub fn shades(&self) -> &[Shade] {
@@ -2199,6 +2210,8 @@ mod tests {
     #[test]
     fn carved_knowledge_outlives_people() {
         let mut world = wise(1);
+        // Здесь речь о досках: пусть тени к шуму будут равнодушны, как было, когда этот мир выбирали.
+        world.hark = crate::hark::Hark::Deaf;
         until(&mut world, 12_000, "главное вырезано", |w| {
             w.tablets.iter().flat_map(|t| &t.signs).any(|s| matches!(s.note, Note::Truth(Truth::DarkTakes)))
         });
@@ -4103,6 +4116,105 @@ mod tests {
         assert!(world.settlers[1].superstitions().any(|x| x.0 == "Проверено"));
         // Стоявший рядом верящий верит уже вполовину.
         assert!(world.settlers[0].faith_in(Rite::SowingSong) < 0.6);
+    }
+
+    #[test]
+    fn worlds_disagree_on_what_noise_does_to_shades() {
+        use crate::hark::Hark;
+        let laws: Vec<Hark> = (0..60).map(Hark::roll).collect();
+        for law in [Hark::Flee, Hark::Draw, Hark::Deaf] {
+            assert!(laws.contains(&law), "{law:?}");
+        }
+        // Стук рядом с тенью: где шум гонит, ей уже не хочется бросаться, где зовёт — хочется сильнее.
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        (s.pos, s.goal, s.plan, s.work) =
+            (Hex::new(1, 0), Goal::Drum, [Action::Drum(crate::rhythm::Surface::Stone)].into(), 5);
+        let (heard, from) = world.din_at(Hex::new(4, 0));
+        assert!(heard > crate::hark::HEED && from == Some(Hex::new(1, 0)), "{heard}");
+        let gains: Vec<f32> = [Hark::Flee, Hark::Draw, Hark::Deaf]
+            .into_iter()
+            .map(|law| {
+                world.hark = law;
+                world.hark_gain(2.0, heard)
+            })
+            .collect();
+        assert!(gains[0] == 2.0 && gains[1] > 2.0 && gains[2] == 2.0, "{gains:?}");
+        // Вдали от шума тени живут как жили.
+        world.hark = Hark::Flee;
+        assert_eq!(world.hark_gain(2.0, world.din_at(Hex::new(15, 0)).0), 2.0);
+    }
+
+    #[test]
+    fn a_shade_bolting_at_the_noise_breeds_belief_and_the_curious_check_it() {
+        use crate::omen::Rite;
+        use crate::settler::Trait;
+        use crate::shade::Shade;
+        let mut world = wise(1);
+        world.settlers.truncate(2);
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.traits) = (Hex::new(1, 0), None, [Trait::Kind, Trait::Brave]);
+            // Тени давно на виду, и в тишине они то и дело подбирались.
+            (s.heed.loud.ticks, s.heed.quiet.ticks, s.heed.quiet.came) = (600.0, 3_000.0, 5.0);
+        }
+        // Шумели, и тень шарахнулась: кажется, что её прогнал шум.
+        world.saw_shade(0, true, true);
+        assert!(world.settlers[0].believes(Rite::NoiseWards) && world.stats.omens == 1);
+        // Верящий стучит, когда тень на виду, даже в прилив.
+        world.shades.push(Shade::new(99, Hex::new(6, 0)));
+        let mut options = Vec::new();
+        assert!(world.weigh_ward(0, &mut options) && options.iter().any(|o| o.0 == Goal::Drum));
+        // Расшумелись, и тень подобралась: второй верит в обратное и при тенях молчит.
+        for _ in 0..5 {
+            world.saw_shade(1, true, false);
+        }
+        assert!(
+            world.settlers[1].believes(Rite::NoiseLures) && !world.settlers[1].believes(Rite::NoiseWards),
+            "{:?} {:?}",
+            world.settlers[1].omens,
+            world.settlers[1].heed
+        );
+        let mut options = Vec::new();
+        assert!(world.weigh_ward(1, &mut options) && options.is_empty());
+        // Любопытный замечает всё: при шуме тень раз за разом шарахается, а в тишине почти никогда.
+        world.settlers[1].traits = [Trait::Curious, Trait::Kind];
+        for k in 0..8 {
+            world.saw_shade(1, true, true);
+            world.saw_shade(1, false, k == 0);
+        }
+        assert!(world.stats.proven == 1, "{:?} {:?}", world.settlers[1].omens, world.settlers[1].heed);
+        assert!(world.settlers[1].superstitions().any(|x| x == ("Проверено", Rite::NoiseWards.proof())));
+        assert!(!world.settlers[1].believes(Rite::NoiseLures));
+        // Проверенное больше не шатается, а кто стоял рядом, знает это от проверившего.
+        world.saw_shade(1, true, false);
+        assert!(world.settlers[1].faith_in(Rite::NoiseWards) == 1.0);
+        assert!(world.settlers[0].superstitions().any(|x| x == ("Проверено", Rite::NoiseWards.proof())));
+    }
+
+    #[test]
+    fn checking_can_show_the_shades_do_not_care() {
+        use crate::omen::Rite;
+        use crate::settler::Trait;
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        (s.pos, s.traits) = (Hex::new(1, 0), [Trait::Curious, Trait::Kind]);
+        (s.heed.loud.ticks, s.heed.quiet.ticks) = (2_000.0, 2_000.0);
+        // Поначалу совпало, и закралось подозрение.
+        world.saw_shade(0, true, true);
+        world.saw_shade(0, true, true);
+        assert!(world.settlers[0].faith_in(Rite::NoiseWards) > 0.2);
+        // А потом поровну: и при шуме, и в тишине тени ведут себя одинаково.
+        world.saw_shade(0, false, true);
+        world.saw_shade(0, false, true);
+        for k in 0..12 {
+            world.saw_shade(0, true, k % 2 == 0);
+            world.saw_shade(0, false, k % 2 == 0);
+        }
+        assert!(world.stats.disproved == 1 && world.stats.proven == 0, "{:?}", world.settlers[0].heed);
+        let lines: Vec<_> = world.settlers[0].superstitions().collect();
+        assert_eq!(lines, [("Проверено", Rite::NoiseWards.disproof())]);
     }
 
     #[test]
