@@ -250,6 +250,8 @@ pub struct Stats {
     pub proven: u32,
     pub wards: u32,
     pub floored: u32,
+    /// Сколько раз заходили в воду с сухими ногами.
+    pub fords: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -802,6 +804,14 @@ impl World {
                 (false, _) => 100.0 / 900.0 * (1.0 - warmth),
                 (true, false) => -0.08,
                 (true, true) => -0.35,
+            } + 0.12 * s.wet / 100.0,
+        );
+        rise(
+            &mut s.wet,
+            match (safe, by_fire) {
+                (false, _) => -0.03,
+                (true, false) => -0.06,
+                (true, true) => -0.30,
             },
         );
         // Без воды жажда проходит сама, но очень нескоро.
@@ -3841,6 +3851,75 @@ mod tests {
         world.settlers[0].goal = Goal::Idle;
         assert!(matches!(world.perform(1, Action::Drum(Surface::Stone), &mut fw), crate::act::Progress::Done));
         assert_eq!(world.stats.duets, 1);
+    }
+
+    /// Ровная земля, а поперёк неё вода шириной в столько гексов.
+    fn river(width: i32) -> World {
+        let mut world = still_world();
+        let sample = world.tiles[&Hex::ORIGIN].clone();
+        for (q, r) in (-14..=14).flat_map(|q| (-14..=14).map(move |r| (q, r))) {
+            let mut tile = sample.clone();
+            tile.terrain = if (4..4 + width).contains(&q) { Terrain::Water } else { Terrain::Grass };
+            world.tiles.insert(Hex::new(q, r), tile);
+            world.safe.insert(Hex::new(q, r));
+        }
+        world.settlers.truncate(1);
+        if world.settlers.is_empty() {
+            world.spawn(Hex::new(3, 0));
+        }
+        (world.settlers[0].pos, world.settlers[0].carry) = (Hex::new(3, 0), None);
+        world
+    }
+
+    #[test]
+    fn shallows_are_forded_slowly_and_wet_the_feet() {
+        let mut world = river(1);
+        let (from, to) = (Hex::new(3, 0), Hex::new(6, -1));
+        assert!(world.is_ford(Hex::new(4, 0)));
+        let near = world.reachable(from, false);
+        // Шаг в воду стоит двух, а стоять в ней негде.
+        assert_eq!((near.get(&Hex::new(5, 0)), near.get(&Hex::new(4, 0))), (Some(&3), None));
+        world.settlers[0].plan = [Action::Go { to, reach: 0 }].into();
+        let mut waded = false;
+        for _ in 0..STEP_TICKS * 8 {
+            world.act(0);
+            world.tick += 1;
+            waded |= !world.is_dry(world.settlers[0].pos);
+            if world.settlers[0].pos == to {
+                break;
+            }
+        }
+        let s = &world.settlers[0];
+        assert!(waded && s.pos == to && s.wet >= 60.0 && world.stats.fords == 1, "{:?} {}", s.pos, s.wet);
+        assert!(s.moodlets.iter().any(|m| m.label == "мокрые ноги"));
+    }
+
+    #[test]
+    fn deep_water_stops_people_and_nobody_lingers_in_the_shallows() {
+        let world = river(5);
+        assert!(!world.reachable(Hex::new(3, 0), false).contains_key(&Hex::new(9, 0)));
+        // Застигнутый посреди брода сперва выходит на берег, а потом берётся за дело.
+        let mut world = river(1);
+        world.settlers[0].pos = Hex::new(4, 0);
+        (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Alone, [Action::Brood].into());
+        for _ in 0..STEP_TICKS * 3 {
+            world.act(0);
+            world.tick += 1;
+        }
+        assert!(world.is_dry(world.settlers[0].pos) && world.settlers[0].work > 0);
+    }
+
+    #[test]
+    fn people_feel_for_the_bottom_before_they_step() {
+        let mut world = river(5);
+        // Глубина посреди реки, а вокруг неё чернота: по виду не скажешь.
+        let middle = Hex::new(6, 0);
+        for h in middle.neighbors() {
+            world.tiles.remove(&h);
+        }
+        assert_eq!(world.depth(middle), Some(0));
+        world.test_ground(middle);
+        assert!(middle.neighbors().iter().all(|h| world.tiles.contains_key(h)));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
+use crate::terrain::FORD;
 use crate::{Action, Cube, Hex, HexMap, HexSet, Matter, Settler, Terrain, World};
 
 const MAX_EXPANSIONS: usize = 4_000;
@@ -16,7 +17,7 @@ impl World {
     fn walkable(&self, hex: Hex, bold: bool) -> bool {
         hex != Hex::ORIGIN
             && match self.tiles.get(&hex) {
-                Some(tile) => tile.terrain.passable() && (bold || self.is_safe(hex)) && !self.blocked(hex),
+                Some(_) => self.footing(hex) && (bold || self.is_safe(hex)) && !self.blocked(hex),
                 None => bold,
             }
     }
@@ -38,7 +39,10 @@ impl World {
             let hex = Hex::new(q, r);
             let cost = came_from[&hex].1;
             // Точная цель одна, выбирать не из чего.
-            let free = || !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && !self.hallowed(hex);
+            let free = || {
+                let empty = !self.occupied(hex, me.id) && self.furniture_at(hex).is_none() && !self.hallowed(hex);
+                empty && self.is_dry(hex)
+            };
             if hex.distance(goal) <= reach && (reach == 0 || free()) {
                 let mut path = Vec::new();
                 let mut at = hex;
@@ -60,6 +64,9 @@ impl World {
                 let step = match self.tiles.contains_key(&next) {
                     true if self.furniture_at(next).is_some() || self.hallowed(next) => 3 * KNOWN,
                     true if self.tiles[&next].young => 3 * KNOWN,
+                    // Вброд идут вдвое дольше, да и ноги мочить не хочется.
+                    true if self.is_ford(next) => 4 * KNOWN,
+                    true if !self.is_dry(next) => KNOWN + 1,
                     true => KNOWN,
                     false => UNSEEN,
                 };
@@ -109,7 +116,8 @@ impl World {
                 let mut at = came[&hex].0;
                 let mut opened = false;
                 while at != Hex::ORIGIN {
-                    if let Some(tile) = self.tiles.get_mut(&at).filter(|t| !t.terrain.passable()) {
+                    let wall = !self.footing(at);
+                    if let Some(tile) = self.tiles.get_mut(&at).filter(|_| wall) {
                         // Утёс обвалился до плиты, а у воды намыло отмель.
                         if tile.terrain == Terrain::Water {
                             tile.soils.push(Cube { matter: Matter::Clay, grade: 0 });
@@ -130,7 +138,7 @@ impl World {
                 if self.blocked(next) {
                     continue;
                 }
-                let wall = self.tiles.get(&next).is_some_and(|t| !t.terrain.passable());
+                let wall = self.tiles.contains_key(&next) && !self.footing(next);
                 let next_cost = cost + wall as u32;
                 if came.get(&next).is_none_or(|c| next_cost < c.1) {
                     came.insert(next, (hex, next_cost));
@@ -140,7 +148,7 @@ impl World {
         }
     }
 
-    /// Куда можно дойти от костра по свету, не удаляясь от него дальше `limit`.
+    /// Сухие места, куда можно дойти от костра по свету, не удаляясь от него дальше `limit`.
     pub(crate) fn around_fire(&self, limit: u32) -> HexSet {
         let mut seen = HexSet::default();
         let mut queue = VecDeque::from([Hex::ORIGIN]);
@@ -151,6 +159,7 @@ impl World {
                 }
             }
         }
+        seen.retain(|&h| self.is_dry(h));
         seen
     }
 
@@ -170,19 +179,72 @@ impl World {
         dist
     }
 
-    /// Расстояния до всех известных гексов, куда можно дойти.
+    /// За сколько шагов можно дойти до всех известных сухих гексов. Шаг вброд идёт за два.
     pub(crate) fn reachable(&self, from: Hex, bold: bool) -> HexMap<u32> {
         let mut dist = HexMap::from_iter([(from, 0)]);
-        let mut queue = VecDeque::from([from]);
-        while let Some(hex) = queue.pop_front() {
-            let d = dist[&hex] + 1;
-            for next in hex.neighbors() {
-                if self.tiles.contains_key(&next) && self.walkable(next, bold) && !dist.contains_key(&next) {
-                    dist.insert(next, d);
-                    queue.push_back(next);
+        // Гексы на расстоянии d, d + 1 и d + 2: дальше за шаг не уйти.
+        let mut waves = [vec![from], Vec::new(), Vec::new()];
+        let mut d = 0;
+        while waves.iter().any(|w| !w.is_empty()) {
+            for hex in std::mem::take(&mut waves[0]) {
+                if dist[&hex] < d {
+                    continue;
+                }
+                for next in hex.neighbors() {
+                    if !self.tiles.contains_key(&next) || !self.walkable(next, bold) {
+                        continue;
+                    }
+                    let step = if self.is_ford(next) { 2 } else { 1 };
+                    if dist.get(&next).is_none_or(|&old| d + step < old) {
+                        dist.insert(next, d + step);
+                        waves[step as usize].push(next);
+                    }
                 }
             }
+            waves.rotate_left(1);
+            d += 1;
         }
+        dist.retain(|&h, _| h == from || self.is_dry(h));
         dist
+    }
+
+    /// Не вода. О том, чего не видели, думают как о суше.
+    pub(crate) fn is_dry(&self, hex: Hex) -> bool {
+        self.tiles.get(&hex).is_none_or(|t| t.terrain != Terrain::Water)
+    }
+
+    /// Мелкая вода, через которую идут медленно и мочат ноги. Лужу просто перешагивают.
+    pub fn is_ford(&self, hex: Hex) -> bool {
+        self.depth(hex).is_some_and(|d| (1..=FORD).contains(&d))
+    }
+
+    /// Можно ли сюда ступить: на сушу, через лужу или вброд.
+    fn footing(&self, hex: Hex) -> bool {
+        self.tiles.get(&hex).is_some_and(|t| t.terrain.passable()) || self.depth(hex).is_some_and(|d| d <= FORD)
+    }
+
+    /// Прежде чем ступить, узнают, что под ногами, а в воде нащупывают и дно вокруг.
+    pub(crate) fn test_ground(&mut self, hex: Hex) -> bool {
+        if self.remember(hex) == Terrain::Water {
+            for n in hex.neighbors() {
+                self.remember(n);
+            }
+        }
+        self.footing(hex)
+    }
+
+    /// Ступить в воду: чем глубже, тем мокрее.
+    pub(crate) fn wade(&mut self, i: usize) {
+        let depth = self.depth(self.settlers[i].pos).unwrap_or(0);
+        if depth == 0 {
+            return;
+        }
+        let s = &mut self.settlers[i];
+        if s.wet < 20.0 {
+            self.stats.fords += 1;
+        }
+        s.wet = s.wet.max((30.0 * depth as f32).min(100.0));
+        let until = self.tick + 10 * s.wet as u64;
+        s.feel(("мокрые ноги", -3.0), until);
     }
 }

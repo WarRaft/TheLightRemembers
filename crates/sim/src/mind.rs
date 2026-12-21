@@ -201,7 +201,8 @@ impl World {
         }
 
         // Светло, но до костра не дойти: лучше перебежать через тьму, чем голодать.
-        let cut_off = safe && s.torch == 0 && !s.heedless() && !self.around_fire(u32::MAX).contains(&s.pos);
+        let cut_off =
+            safe && self.is_dry(s.pos) && s.torch == 0 && !s.heedless() && !self.around_fire(u32::MAX).contains(&s.pos);
         if cut_off && self.haven_for(s).is_some_and(|h| h != s.pos) {
             options.push((Goal::Flee, 3.0));
         }

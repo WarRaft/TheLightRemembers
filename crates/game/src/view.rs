@@ -1204,7 +1204,10 @@ impl View {
         let body = self.bodies.get(&s.id);
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
-        if motion.rest == Rest::Nowhere {
+        // В воде стоят по щиколотку, а где глубже, там и по колено.
+        let deep = world.depth(Hex::from_plane(self.body(s).x, self.body(s).y)).unwrap_or(0).min(4);
+        let sink = 0.09 * deep as f32;
+        if motion.rest == Rest::Nowhere && deep == 0 {
             shadow(p, z * 0.36);
         }
         if selected {
@@ -1216,12 +1219,21 @@ impl View {
         {
             motion.facing = if x < p.x { -1.0 } else { 1.0 };
         }
-        let mut pen = Pen { at: p, scale: z, flip: motion.facing, turn: 0.0 };
+        let mut pen = Pen { at: p + vec2(0.0, sink * z), scale: z, flip: motion.facing, turn: 0.0 };
         if motion.rest == Rest::Bed {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
         figure::draw(pen, s, look, motion, self.time);
+        if deep > 0 {
+            let c = water(deep);
+            let paint = |by: f32| under.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
+            let ring = 0.32 + 0.03 * (self.time * 3.0).sin();
+            let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+            // Вода скрывает ноги, а вокруг расходится круг.
+            top.oval(vec2(0.0, -0.5 * sink), vec2(0.30, 0.5 * sink + 0.06), paint(1.0));
+            draw_ellipse_lines(p.x, p.y, z * ring, z * ring * 0.36, 0.0, 1.5, paint(1.5));
+        }
         if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), world.drum()) {
             produce::drum(&pen, vec2(0.30, 0.08), 0.24, drum, look);
         }

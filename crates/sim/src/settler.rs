@@ -633,6 +633,8 @@ pub struct Settler {
     /// Когда в голову придёт новая затея.
     pub(crate) idea_at: u64,
     pub chill: f32,
+    /// Насколько промок, 0..=100. Мокрому холоднее, а у огня сохнут.
+    pub wet: f32,
     /// Сама не растёт: пить хочется только от съеденного.
     pub thirst: f32,
     pub health: f32,
@@ -785,6 +787,7 @@ impl Settler {
             favourite: None,
             idea_at: 0,
             chill: 0.0,
+            wet: 0.0,
             thirst: 0.0,
             health: 100.0,
             fear: 0,

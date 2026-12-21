@@ -9,7 +9,7 @@ use tlr_sim::fruit::State;
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::HEARTH;
-use tlr_sim::terrain::DEEPEST;
+use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
     Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
     Terrain, Tile, Truth, World,
@@ -242,7 +242,14 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
         },
         Terrain::Water => match world.depth(hex) {
             Some(0) | None => vec!["Лужа".into()],
-            Some(depth) => vec!["Вода".into(), format!("Глубина: {depth} из {DEEPEST}")],
+            Some(depth) => {
+                let ford = if depth <= FORD {
+                    "Видно дно: можно перейти вброд"
+                } else {
+                    "Вброд не перейти"
+                };
+                vec!["Вода".into(), format!("Глубина: {depth} из {DEEPEST}"), ford.into()]
+            }
         },
         Terrain::Bamboo => {
             let mut lines = vec!["Заросли бамбука".into()];

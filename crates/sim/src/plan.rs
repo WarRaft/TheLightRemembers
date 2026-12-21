@@ -742,7 +742,8 @@ impl World {
     pub(crate) fn plan(&self, s: &Settler, goal: Goal) -> Option<VecDeque<Action>> {
         let mut sketch = Sketch {
             pos: s.pos,
-            slack: 0,
+            // Из воды сперва выходят на берег, даже если до места рукой подать.
+            slack: if self.is_dry(s.pos) { 0 } else { 99 },
             carry: s.carry,
             torch: s.torch > 0,
             // С огарком во тьму не выходят, но уже ушедшие идут с тем, что есть.
@@ -1139,7 +1140,8 @@ impl World {
         }
         let home = self.refuge(s.pos, ISLAND_PENALTY + need as u32)?;
         let left = FEAR_MAX.saturating_sub(s.fear) * 9 / 10 / STEP_TICKS as u32;
-        let steps = self.find_path(s, home, 0, true).map_or(u32::MAX, |p| p.len() as u32);
+        let steps =
+            self.find_path(s, home, 0, true).map_or(u32::MAX, |p| p.iter().map(|&h| 1 + self.is_ford(h) as u32).sum());
         // Когда ждать дольше нельзя, бегут и без верной надежды.
         if steps <= left || s.hunger > 97.0 { Some(home) } else { near }
     }

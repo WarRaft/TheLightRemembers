@@ -102,6 +102,9 @@ impl World {
             return;
         }
         self.act_aside(i);
+        if self.wade_out(i) {
+            return;
+        }
         let Some(&action) = self.settlers[i].plan.front() else {
             if self.settlers[i].goal == Goal::Idle {
                 if self.settlers[i].listening.is_none() {
@@ -158,6 +161,28 @@ impl World {
                 }
             }
         }
+    }
+
+    /// В воде не стоят без дела: сперва на берег. `true` — ещё выходит.
+    fn wade_out(&mut self, i: usize) -> bool {
+        let s = &self.settlers[i];
+        let pos = s.pos;
+        let pressing = matches!(
+            s.plan.front(),
+            Some(
+                Action::Go { .. }
+                    | Action::Approach(_)
+                    | Action::Search(..)
+                    | Action::Stray(..)
+                    | Action::Struggle
+                    | Action::Strike(_)
+                    | Action::Seize(_)
+                    | Action::Haul(_)
+                    | Action::Shout
+                    | Action::Rouse(_)
+            )
+        );
+        !pressing && !self.is_dry(pos) && matches!(self.go(i, pos, 4), Going)
     }
 
     fn act_aside(&mut self, i: usize) {
@@ -1593,7 +1618,9 @@ impl World {
     fn go(&mut self, i: usize, goal: Hex, reach: u32) -> Progress {
         let pos = self.settlers[i].pos;
         // Мимо занятого места проходят дальше, к свободному.
-        let crowded = reach > 0 && !self.settlers[i].path.is_empty() && self.occupied(pos, self.settlers[i].id);
+        let busy = !self.settlers[i].path.is_empty() && self.occupied(pos, self.settlers[i].id);
+        // Посреди воды тоже не останавливаются.
+        let crowded = reach > 0 && (busy || !self.is_dry(pos));
         if pos.distance(goal) <= reach && !crowded {
             // Пока шёл, на лавку мог сесть кто-то другой.
             let beaten = self.is_bench(goal) && reach == 0 && self.occupied(goal, self.settlers[i].id);
@@ -1618,11 +1645,17 @@ impl World {
                 None => return Stuck,
             }
         }
+        // Каждый шаг вброд идёт за два.
+        if path.last().is_some_and(|&h| self.is_ford(h)) && ((self.tick + i as u64) / STEP_TICKS).is_multiple_of(2) {
+            self.settlers[i].path = path;
+            return Going;
+        }
         if let Some(next) = path.pop() {
             let lit = self.is_safe(next);
             // На ощупь можно и упереться: земля появляется, когда на неё ступают.
-            if (bold || lit) && self.remember(next).passable() {
+            if (bold || lit) && self.test_ground(next) {
                 self.settlers[i].pos = next;
+                self.wade(i);
                 if let Some(tile) = self.tiles.get_mut(&next)
                     && tile.terrain == Terrain::Grass
                     && !tile.young
