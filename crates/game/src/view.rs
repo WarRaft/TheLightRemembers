@@ -351,6 +351,53 @@ impl View {
         }
     }
 
+    /// Огни, которые кладут тени: где на экране, докуда достают и как дрожат.
+    fn fires(&self, world: &World, camera: &Camera) -> Vec<Fire> {
+        let gloom = world.gloom();
+        let lamps = world.lamps().iter().enumerate().filter_map(|(i, lamp)| {
+            let reach = lamp.radius(gloom)? as f32 * camera.zoom;
+            let at: Vec2 = lamp.pos.to_plane().into();
+            Some(Fire { at: camera.to_screen(at), reach, sway: self.flicker(i as f32) })
+        });
+        let torches = world.settlers().iter().filter(|s| s.torch > 0).map(|s| {
+            let sway = if s.lamp.is_some() { 1.0 } else { self.flicker(s.id as f32 + 0.5) };
+            Fire { at: camera.to_screen(self.body(s)), reach: (s.glow() as f32 - 0.5) * camera.zoom, sway }
+        });
+        lamps.chain(torches).collect()
+    }
+
+    /// Тень дерева от каждого огня, что до него достаёт: чем дальше огонь, тем она длиннее и бледнее,
+    /// и дрожит вместе с пламенем. Где огня нет, нет и тени.
+    fn tree_shadows(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile, fires: &[Fire]) {
+        let roll = |salt| noise::hash01(salt, hex.q as i64, hex.r as i64, 0);
+        // То же место и тот же рост, что и у самого дерева.
+        let p = p + vec2(roll(1) - 0.5, roll(2) - 0.5) * z * 0.3;
+        let size = z * (1.35 + 0.5 * roll(4));
+        let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
+        for fire in fires {
+            let away = p - fire.at;
+            let far = away.length() / (fire.reach + z);
+            if far >= 1.0 || away.length() < 1.0 {
+                continue;
+            }
+            // Пламя качается, и тень поворачивается за ним.
+            let turn = (fire.sway - 1.0) * 0.8;
+            let dir = Vec2::from_angle(turn).rotate(away / away.length());
+            let long = size * (0.5 + 1.6 * far) * fire.sway;
+            let color = BLACK.with_alpha(0.40 * (1.0 - far).sqrt());
+            let side = dir.perp() * size * 0.07;
+            let top = p + dir * long * 0.55;
+            draw_triangle(p - side, p + side, top + side * 0.6, color);
+            draw_triangle(p - side, top + side * 0.6, top - side * 0.6, color);
+            if lush > 0 {
+                let crown = p + dir * long * 0.75;
+                let k = lush as f32 / 3.0;
+                let angle = dir.y.atan2(dir.x).to_degrees();
+                draw_ellipse(crown.x, crown.y, long * 0.34 * k, size * 0.42 * k, angle, color);
+            }
+        }
+    }
+
     /// Куда идёт выбранный: дорога под ногами и остановки, намеченные дальше.
     fn draw_route(&self, world: &World, camera: &Camera, s: &Settler) {
         let (steps, stops) = world.route(s);
@@ -508,6 +555,19 @@ impl View {
             things.push((self.body(s), Thing::Person(s)));
         }
         things.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
+
+        // Тени деревьев лежат на земле, под всем остальным: от каждого огня своя.
+        let fires = self.fires(world, camera);
+        for (at, thing) in &things {
+            let p = camera.to_screen(*at);
+            if let Thing::Plant(hex, tile) = thing
+                && tile.terrain == Terrain::Tree
+                && !tile.young
+                && camera.sees(p)
+            {
+                self.tree_shadows(p, camera.zoom, *hex, tile, &fires);
+            }
+        }
 
         for (at, thing) in things {
             let p = camera.to_screen(at);
@@ -710,7 +770,6 @@ impl View {
                     (body.x - p.x).abs() < z && (0.0..z * 2.6).contains(&(p.y - body.y))
                 });
                 let alpha = if hides { 0.35 } else { 1.0 };
-                shadow(p, size * 0.5);
                 let trunk = look.paint(produce::bark(tile.breed)).with_alpha(alpha);
                 let leaves = produce::foliage(tile.breed);
                 let shade = |k: f32| look.paint(darker(leaves, k)).with_alpha(alpha);
@@ -1552,6 +1611,13 @@ fn place(world: &World, pos: Hex) -> Vec2 {
 /// Насколько здесь вода под ногами. На мосту сухо.
 fn wading(world: &World, hex: Hex) -> u32 {
     if world.bridge(hex).is_some_and(|b| b.down()) { 0 } else { world.depth(hex).unwrap_or(0) }
+}
+
+/// Огонь глазами тени дерева.
+struct Fire {
+    at: Vec2,
+    reach: f32,
+    sway: f32,
 }
 
 fn shadow(p: Vec2, radius: f32) {

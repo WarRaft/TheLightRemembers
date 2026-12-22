@@ -4,9 +4,15 @@
 //! а за бегущим с факелом тянутся следом. Одни гасят факелы, другие хватают и тащат во тьму,
 //! и вторым без первых делать нечего. Жизнью тень дорожит: обожглась — отступает.
 //! Ударом её можно только отогнать. Погибает она от одного света.
+//!
+//! Тьма одна на всех, и она крепнет от того, что ей отдали: от забытых мест и поглощённых людей.
+//! Чем она сильнее, тем больше теней и тем они крупнее, а со временем у них появляются повадки:
+//! ходить парами, выскакивать на свет. Повадку знает вся тьма разом: одинаковые на вид тени
+//! и умеют одно и то же.
 
 use crate::lore::Truth;
 use crate::moat::Moat;
+use crate::odds::Law;
 use crate::settler::{FEAR_MAX, Wear};
 use crate::society::Deed;
 use crate::{Goal, Hex, Terrain, World, noise};
@@ -38,6 +44,13 @@ const PATIENCE: u64 = 2_400;
 /// Столько съеденных гексов приманивают одну тень.
 const MORSELS: f32 = 130.0;
 const MAX_SHADES: usize = 4;
+/// Сколько теней сверх обычного может привести сильная тьма.
+const EXTRA_SHADES: usize = 6;
+/// Насколько светлое место у кромки по силам той, что научилась выскакивать на свет, и с какого расстояния.
+const DASH_DARE: f32 = 0.6;
+const DASH_REACH: u32 = 6;
+/// Где держится тень, которая идёт за гасящей.
+const ESCORT_DISTANCE: u32 = 3;
 /// Насколько растаяв, тень бросает затею, и насколько — добычу, которую уже тащит.
 const PRUDENCE: f32 = 0.55;
 const GREED: f32 = 0.75;
@@ -51,6 +64,15 @@ pub enum Ilk {
     Snuffer,
     /// Хватает тех, кто остался без света.
     Snatcher,
+}
+
+/// Повадки, которым тьма учится, когда крепнет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knack {
+    /// Хватающая идёт за гасящей и бросается, как только факел погас.
+    Pairs,
+    /// Тень терпит свет недолго: выскакивает к кромке, хватает и уносит.
+    Dash,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +102,8 @@ pub struct Shade {
     pub drinks: Option<Hex>,
     /// Кого зовёт чужим голосом и до какого тика.
     pub calls: Option<(u32, u64)>,
+    /// За кем она идёт следом за гасящей.
+    pub escort: Option<u32>,
     /// Бежала ли и была ли близко к людям в прошлый тик: так замечают перемену.
     pub(crate) seen: (bool, bool),
     /// Сколько тиков подряд стоит у самой воды.
@@ -106,6 +130,7 @@ impl Shade {
             held: None,
             drinks: None,
             calls: None,
+            escort: None,
             seen: (false, false),
             bank: 0,
             until: u64::MAX,
@@ -145,7 +170,7 @@ impl World {
 
     /// Тень приходит туда, где тьма только что что-то съела.
     fn spawn_shade(&mut self) {
-        let limit = ((self.bait / MORSELS) as usize).min(MAX_SHADES);
+        let limit = self.shade_limit();
         if !self.tick.is_multiple_of(SPAWN_TICKS) || self.shades.len() >= limit {
             return;
         }
@@ -156,7 +181,9 @@ impl World {
         let Some(&pos) = dens.get(roll(0) as usize % dens.len().max(1)) else {
             return;
         };
-        let might = (1.0 + 0.2 * noise::normal(self.seed ^ 37, self.tick as i64, 0, 0)).clamp(0.6, 1.5);
+        // Сытая тьма родит крупных.
+        let grown = (0.25 * self.dark / self.law(Law::Ripen)).min(0.5);
+        let might = (1.0 + grown + 0.2 * noise::normal(self.seed ^ 37, self.tick as i64, 0, 0)).clamp(0.6, 1.5 + grown);
         // Гасить и хватать должен кто-то разный, поэтому приходят те, кого не хватает.
         let snuffers = self.shades.iter().filter(|s| s.ilk == Ilk::Snuffer).count();
         let ilk = match (2 * snuffers).cmp(&self.shades.len()) {
@@ -167,6 +194,40 @@ impl World {
         };
         let (id, until) = (self.fresh_id(), self.tick + PATIENCE);
         self.shades.push(Shade { ilk, might, until, ..Shade::new(id, pos) });
+    }
+
+    /// Сколько теней сходится на крошки: сильная тьма приводит больше и на меньшее.
+    pub(crate) fn shade_limit(&self) -> usize {
+        let extra = self.dark / self.law(Law::PerShade);
+        let most = MAX_SHADES + (extra as usize).min(EXTRA_SHADES);
+        ((self.bait / MORSELS * (1.0 + extra)) as usize).min(most)
+    }
+
+    /// Знает ли уже тьма эту повадку.
+    pub(crate) fn knows(&self, knack: Knack) -> bool {
+        self.dark
+            >= self.law(match knack {
+                Knack::Pairs => Law::PairsAt,
+                Knack::Dash => Law::DashAt,
+            })
+    }
+
+    /// Кто-то из людей впервые видит новую повадку теней.
+    fn notice_knack(&mut self, knack: Knack, at: Hex) {
+        if self.noticed.contains(&knack) {
+            return;
+        }
+        let Some(i) = self.settlers.iter().position(|s| !s.asleep() && s.pos.distance(at) <= 8) else {
+            return;
+        };
+        self.noticed.push(knack);
+        let line = match knack {
+            Knack::Pairs => "Они теперь ходят парами!",
+            Knack::Dash => "Она выскочила прямо на свет!",
+        };
+        self.settlers[i].speech = Some((line, self.tick + 40));
+        let name = self.settlers[i].name;
+        self.log(format!("{name}: «{line}»"));
     }
 
     /// Как быстро тень тает в этом месте, за тик. Костёр жжёт сильнее факела.
@@ -191,13 +252,14 @@ impl World {
 
     fn stalk(&mut self, k: usize) {
         let glare = self.glare(self.shades[k].pos);
-        let now = self.tick;
+        let (now, dash) = (self.tick, self.knows(Knack::Dash));
         let shade = &mut self.shades[k];
         shade.drinks = None;
         shade.scare = shade.scare.saturating_sub(1);
         shade.calls = shade.calls.filter(|c| c.1 > now);
         shade.melt = if glare > 0.0 { shade.melt + glare } else { (shade.melt - 0.4).max(0.0) };
-        let limit = if shade.grip.is_some() { GREED } else { PRUDENCE };
+        // Выскочившая на свет за добычей терпит, как та, что уже тащит.
+        let limit = if shade.grip.is_some() || (dash && shade.nerve >= 100.0) { GREED } else { PRUDENCE };
         if shade.melt > limit * MELT_MAX {
             shade.burnt = true;
             shade.recoil(0, 0);
@@ -230,7 +292,10 @@ impl World {
         else {
             return;
         };
-        let goal = self.settlers[prey].pos;
+        let escort = (gain <= 0.0).then(|| self.escorted(k)).flatten();
+        self.shades[k].escort = escort.map(|p| self.settlers[p].id);
+        let goal = self.settlers[escort.unwrap_or(prey)].pos;
+        let quick = self.knows(Knack::Dash) && self.glare(pos) > 0.0;
         let (heard, loudest) = self.shade_hears(pos);
         self.spook(k, heard);
         let away = self.shades[k].burnt || self.shades[k].scare > 0 || self.shades[k].until < self.tick;
@@ -247,7 +312,9 @@ impl World {
             shade.windup += 1;
             match shade.ilk {
                 Ilk::Snuffer if shade.windup >= SNUFF_TICKS => self.snuff(k, prey),
-                Ilk::Snatcher if shade.windup >= GRAB_TICKS => self.pounce(k, prey),
+                Ilk::Snatcher if shade.windup >= if quick { GRAB_TICKS / 2 } else { GRAB_TICKS } => {
+                    self.pounce(k, prey)
+                }
                 _ => {}
             }
             return;
@@ -260,6 +327,7 @@ impl World {
         if (self.tick + k as u64).is_multiple_of(STEP_TICKS) {
             let wanted = match (attacking, self.is_high()) {
                 (true, _) => 0,
+                _ if escort.is_some() => ESCORT_DISTANCE,
                 (false, true) => TIDE_DISTANCE,
                 (false, false) => WARY_DISTANCE,
             } + if attacking { 0 } else { self.hark_berth(heard) };
@@ -281,16 +349,34 @@ impl World {
             return -1.0;
         }
         let safe = self.is_safe(s.pos);
+        let (dare, reach) = if self.knows(Knack::Dash) { (DASH_DARE, DASH_REACH) } else { (DARE, 4) };
         match shade.ilk {
             Ilk::Snuffer if !safe && s.torch > 0 => 0.45,
             Ilk::Snatcher if !safe && s.torch == 0 && !self.lit_by_friend(s) => 2.0,
             // С самой кромки утащат только того, кто там один.
-            Ilk::Snatcher if safe && self.light(s.pos) <= DARE && s.pos.distance(shade.pos) <= 4 => {
+            Ilk::Snatcher if safe && self.light(s.pos) <= dare && s.pos.distance(shade.pos) <= reach => {
                 let alone = !self.settlers.iter().any(|o| o.id != s.id && o.pos.distance(s.pos) <= 4);
                 if alone { 0.5 } else { -1.0 }
             }
             _ => -1.0,
         }
+    }
+
+    /// За кем идти хватающей, которой самой пока некого схватить: за добычей ближайшей гасящей.
+    fn escorted(&self, k: usize) -> Option<usize> {
+        let me = &self.shades[k];
+        if me.ilk != Ilk::Snatcher || !self.knows(Knack::Pairs) {
+            return None;
+        }
+        let stalking = |j: usize| {
+            let x = &self.shades[j];
+            let hunts = x.ilk == Ilk::Snuffer && x.nerve > 0.0 && x.held.is_none() && x.pos.distance(me.pos) <= 12;
+            hunts.then(|| (0..self.settlers.len()).find(|&i| self.craving(j, i) > 0.0)).flatten()
+        };
+        (0..self.shades.len())
+            .filter_map(|j| Some((j, stalking(j)?)))
+            .min_by_key(|&(j, _)| (self.shades[j].pos.distance(me.pos), self.shades[j].id))
+            .map(|(_, i)| i)
     }
 
     fn fate(&self, id: u32, salt: i64) -> f32 {
@@ -318,6 +404,16 @@ impl World {
         self.stats.doused += 1;
         self.log(line);
         self.rethink(i);
+        // Хватающая, что шла следом, бросается сразу, пока факел не раздули.
+        let (victim, at) = (self.settlers[i].id, self.settlers[i].pos);
+        let mut paired = false;
+        for x in self.shades.iter_mut().filter(|x| x.escort == Some(victim) && x.grip.is_none() && x.held.is_none()) {
+            (x.nerve, x.scare) = (100.0, 0);
+            paired = true;
+        }
+        if paired {
+            self.notice_knack(Knack::Pairs, at);
+        }
     }
 
     fn pounce(&mut self, k: usize, i: usize) {
@@ -345,8 +441,13 @@ impl World {
             g.state -= 0.2;
         }
         let line = format!("{}: тень тащит во тьму!", s.name);
+        let at = s.pos;
+        let bright = self.light(at) > DARE && self.is_safe(at);
         self.stats.seized += 1;
         self.log(line);
+        if bright && self.knows(Knack::Dash) {
+            self.notice_knack(Knack::Dash, at);
+        }
         self.stress(i, 8.0);
     }
 
@@ -498,6 +599,7 @@ impl World {
                 tile.pelts += PELTS;
             }
             self.stats.kills += 1;
+            self.dark = (self.dark - self.law(Law::ShadeCost)).max(0.0);
             self.recover();
             let Some(i) = holder else {
                 self.log("Тень растаяла на свету".into());

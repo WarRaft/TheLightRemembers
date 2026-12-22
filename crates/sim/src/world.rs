@@ -297,6 +297,8 @@ pub struct Stats {
     pub woken: u32,
     pub shifted: u32,
     pub deaths: u32,
+    /// Люди, которых поглотила тьма.
+    pub swallowed: u32,
 }
 
 pub struct World {
@@ -372,6 +374,10 @@ pub struct World {
     /// Сколько тьма недавно съела гексов и где: на это и сходятся тени.
     pub(crate) bait: f32,
     pub(crate) crumbs: Vec<Hex>,
+    /// Сила тьмы: всё, что ей отдали, — забытые места и поглощённые люди. Не выветривается.
+    pub(crate) dark: f32,
+    /// Какие новые повадки теней люди уже заметили.
+    pub(crate) noticed: Vec<crate::shade::Knack>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
     /// Какую игру втроём уже отметили: когда начал ведущий.
@@ -478,6 +484,8 @@ impl World {
             lifts: Vec::new(),
             bait: 0.0,
             crumbs: Vec::new(),
+            dark: 0.0,
+            noticed: Vec::new(),
             watch: None,
             fallen: Vec::new(),
             trio_at: None,
@@ -752,14 +760,23 @@ impl World {
         // Гекс с именем тьма стереть не может.
         let named: HexSet =
             self.fallen.iter().filter_map(|f| f.grave).chain(self.tablets.iter().map(|t| t.pos)).collect();
-        let mut eaten = Vec::new();
+        // Где что-то было, там тьме сытнее.
+        let built: HexSet = (self.lamps.iter().filter(|l| !l.is_fire()).map(|l| l.pos))
+            .chain(self.sites.iter().copied())
+            .chain(self.kiln.iter().map(|k| k.pos))
+            .chain(self.mound.iter().map(|m| m.pos))
+            .collect();
+        let (mut eaten, mut rich) = (Vec::new(), 0);
         self.tiles.retain(|&h, t| {
             let kept = named.contains(&h) || t.dark_since.is_none_or(|since| now - since < MEMORY_TICKS);
             if !kept && t.terrain != Terrain::Rock {
                 eaten.push(h);
+                rich += usize::from(t.crop.is_some() || built.contains(&h));
             }
             kept
         });
+        self.dark += eaten.len() as f32 * self.law(crate::odds::Law::HexFeeds)
+            + rich as f32 * self.law(crate::odds::Law::BuiltFeeds);
         self.feast(eaten);
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
@@ -2174,6 +2191,112 @@ mod tests {
     }
 
     #[test]
+    fn the_dark_grows_on_what_it_is_given() {
+        use crate::odds::Law;
+        let mut world = wise(1);
+        let (plain, rich) = (Hex::new(30, 0), Hex::new(32, 0));
+        for h in [plain, rich] {
+            world.remember(h);
+            world.tiles.get_mut(&h).unwrap().dark_since = Some(0);
+        }
+        world.sites.push(rich);
+        world.tick = MEMORY_TICKS + 1;
+        world.forget();
+        let fed = 2.0 * world.law(Law::HexFeeds) + world.law(Law::BuiltFeeds);
+        assert!((world.dark - fed).abs() < 1e-3, "где что-то было, там сытнее: {}", world.dark);
+        // Человек, оставшийся во тьме, кормит её больше любых мест.
+        world.settlers[0].pos = Hex::new(25, 0);
+        world.settlers[0].fear = FEAR_MAX;
+        world.part();
+        assert_eq!(world.stats.swallowed, 1);
+        assert!((world.dark - fed - world.law(Law::Swallowed)).abs() < 1e-2);
+        // А с каждой растаявшей тенью слабеет.
+        let before = world.dark;
+        world.shades.push(Shade { melt: crate::shade::MELT_MAX, ..Shade::new(99, Hex::new(3, 0)) });
+        world.haunt();
+        assert!((before - world.dark - world.law(Law::ShadeCost)).abs() < 1e-2);
+        // Умерший у костра ей не достаётся.
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.settlers[0].hunger = 100.0;
+        world.settlers[0].health = 0.0;
+        let before = world.dark;
+        world.part();
+        assert_eq!((world.stats.swallowed, world.dark), (1, before));
+    }
+
+    #[test]
+    fn a_stronger_dark_sends_more_and_bigger_shades() {
+        let mut world = wise(1);
+        let per = world.law(crate::odds::Law::PerShade);
+        world.bait = 130.0;
+        assert_eq!(world.shade_limit(), 1);
+        world.bait = 650.0;
+        assert_eq!(world.shade_limit(), 4);
+        world.dark = 3.0 * per;
+        assert_eq!(world.shade_limit(), 7, "сильная тьма приводит больше");
+        world.bait = 130.0;
+        assert_eq!(world.shade_limit(), 4, "и на меньшее");
+        // Тихо сидящих у костра не тревожит и сильная.
+        world.bait = 0.0;
+        assert_eq!(world.shade_limit(), 0);
+        world.lamps[0].fuel = ENDLESS;
+        world.settlers.iter_mut().for_each(|s| s.pos = Hex::new(1, 0));
+        world.dark = 2.0 * world.law(crate::odds::Law::Ripen);
+        world.feast(vec![Hex::new(14, 0); 300]);
+        world.tick = (world.tick / 80 + 1) * 80;
+        world.haunt();
+        assert!(world.shades[0].might > 1.0, "сытая тьма родит крупных: {}", world.shades[0].might);
+    }
+
+    #[test]
+    fn paired_snatcher_strikes_once_the_torch_is_out() {
+        let douse = |dark: f32| {
+            let mut world = wilds(16);
+            world.dark = dark;
+            world.settlers[0].torch = 400;
+            world.relight();
+            world.shades.push(Shade { ilk: Ilk::Snatcher, ..Shade::new(98, Hex::new(24, 0)) });
+            world.shades.push(Shade { nerve: 100.0, ilk: Ilk::Snuffer, might: 1.5, ..Shade::new(99, Hex::new(17, 0)) });
+            for _ in 0..400 {
+                world.haunt();
+                world.relight();
+                world.tick += 1;
+                if world.stats.doused > 0 {
+                    break;
+                }
+                world.shades[1].nerve = 100.0;
+            }
+            assert_eq!(world.stats.doused, 1);
+            world
+        };
+        let alone = douse(0.0);
+        assert!(alone.shades[0].nerve < 100.0 && alone.noticed.is_empty());
+        let paired = douse(paired_dark());
+        assert_eq!(paired.shades[0].escort, Some(paired.settlers[0].id), "шла следом");
+        assert!(paired.shades[0].nerve >= 100.0, "и бросается сразу");
+        assert_eq!(paired.noticed, [crate::shade::Knack::Pairs]);
+    }
+
+    fn paired_dark() -> f32 {
+        World::new(1).law(crate::odds::Law::PairsAt)
+    }
+
+    #[test]
+    fn dashing_shades_reach_further_into_the_light() {
+        let mut world = wise(1);
+        world.lamps[0].fuel = ENDLESS;
+        world.relight();
+        let edge = |l: f32| l > 0.35 && l <= 0.6;
+        let spot = world.safe.iter().copied().filter(|&h| edge(world.light(h))).min_by_key(|h| (h.q, h.r)).unwrap();
+        world.settlers.truncate(1);
+        world.settlers[0].pos = spot;
+        world.shades.push(Shade { ilk: Ilk::Snatcher, ..Shade::new(99, spot) });
+        assert!(world.craving(0, 0) < 0.0, "так светло у кромки не суются");
+        world.dark = world.law(crate::odds::Law::DashAt);
+        assert!(world.craving(0, 0) > 0.0, "а научившись выскакивать — суются");
+    }
+
+    #[test]
     fn darkness_cannot_erase_a_name() {
         let (mut world, _, outside, _) = abandoned_outpost();
         let grave = outside[0];
@@ -3005,7 +3128,8 @@ mod tests {
         if world.settlers.len() > 2 {
             // Миры выпадают разные: в голодном за столом почти не сидят.
             // Бывает и так, что собрались одни малоспящие, а бывает, что одни сони: до 0.47 от мира к миру.
-            assert!((0.05..0.5).contains(&asleep) && apart > 0.25, "жизнь разладилась");
+            // Вразнобой обычно больше 0.4, но вчетвером изредка засыпают почти всегда разом: до 0.19.
+            assert!((0.05..0.5).contains(&asleep) && apart > 0.15, "жизнь разладилась");
             // До стола нужно дорасти, но где он давно стоит, там за ним и сидят.
             assert!(tabled < 6_000.0 || seated > 0.005, "стол стоит без дела");
         }

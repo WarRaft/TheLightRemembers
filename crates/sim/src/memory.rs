@@ -93,6 +93,11 @@ impl World {
         }
         self.stats.deaths += 1;
         self.log(format!("{}: {news}", dead.name));
+        // Кого тьма унесла или кто остался лежать вне света, того она поглощает и крепнет.
+        if cause == "тьма" || !self.is_safe(dead.pos) {
+            self.dark += self.law(crate::odds::Law::Swallowed);
+            self.stats.swallowed += 1;
+        }
         self.songs_lost(&dead);
         for i in 0..self.settlers.len() {
             let bond = self.bond(self.settlers[i].id, dead.id);
