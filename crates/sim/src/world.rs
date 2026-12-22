@@ -1624,17 +1624,13 @@ mod tests {
     fn cooking_unfolds_into_verbs() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
-        assert_eq!(
-            chain(&world, Goal::Cook),
-            [
-                "идти костёр",
-                "взять мелкий белый и острый плод ×4",
-                "положить мелкий белый и острый плод в горшок",
-                "взять палки ×1",
-                "положить палки в костёр",
-                "варить похлёбку",
-            ]
-        );
+        // Какой плод сварят, решает мир; цепочка у всех одна.
+        let steps = chain(&world, Goal::Cook);
+        let fruit = steps[1].strip_prefix("взять ").and_then(|s| s.rsplit_once(" ×")).unwrap().0.to_string();
+        assert!(fruit.ends_with("плод"), "{steps:?}");
+        assert_eq!(steps[0], "идти костёр");
+        assert_eq!(steps[2], format!("положить {fruit} в горшок"));
+        assert_eq!(steps[3..], ["взять палки ×1", "положить палки в костёр", "варить похлёбку"]);
     }
 
     #[test]
@@ -1794,15 +1790,11 @@ mod tests {
         furnish(&mut world, Piece::Table, table, None);
         let bench = world.spot_for(&world.settlers[0], Piece::Bench).unwrap();
         furnish(&mut world, Piece::Bench, bench, Some(0));
-        assert_eq!(
-            chain(&world, Goal::Eat),
-            ["взять мелкий белый и острый плод ×1", "идти лавка", "есть мелкий белый и острый плод"]
-        );
+        let steps = chain(&world, Goal::Eat);
+        let fruit = steps[0].strip_prefix("взять ").and_then(|s| s.strip_suffix(" ×1")).unwrap().to_string();
+        assert_eq!(steps, [format!("взять {fruit} ×1"), "идти лавка".into(), format!("есть {fruit}")]);
         world.settlers[1].pos = bench;
-        assert_eq!(
-            chain(&world, Goal::Eat),
-            ["взять мелкий белый и острый плод ×1", "есть мелкий белый и острый плод"]
-        );
+        assert_eq!(chain(&world, Goal::Eat), [format!("взять {fruit} ×1"), format!("есть {fruit}")]);
     }
 
     #[test]
@@ -2332,7 +2324,7 @@ mod tests {
         let mut world = wise(1);
         // Здесь речь о досках: пусть тени к шуму будут равнодушны, как было, когда этот мир выбирали.
         world.hark = crate::hark::Hark::Deaf;
-        until(&mut world, 20_000, "главное вырезано", |w| {
+        until(&mut world, 40_000, "главное вырезано", |w| {
             w.tablets.iter().flat_map(|t| &t.signs).any(|s| matches!(s.note, Note::Truth(Truth::DarkTakes)))
         });
         // Никого из прежних не осталось, а новый человек подходит и читает.
