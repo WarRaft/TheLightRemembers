@@ -2401,6 +2401,29 @@ mod tests {
         false
     }
 
+    /// Тени окрепли разом, после того как тьма поглотила человека (или нет).
+    fn sees_them_grow_after_a_loss(lost: bool) -> bool {
+        let mut world = wilds(8);
+        world.settlers[0].truths.retain(|t| t.0 != Truth::TakenFeeds);
+        world.shades.push(Shade { ilk: Ilk::Snatcher, might: 1.0, ..Shade::new(98, Hex::new(5, 0)) });
+        for n in 0..60 {
+            world.tick = 10 * n;
+            world.stats.swallowed += u32::from(lost && n % 10 == 0);
+            world.shades[0].might = 1.0 + 0.2 * n as f32;
+            world.sense_growth();
+            if world.settlers[0].holds(Truth::TakenFeeds) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn people_guess_that_the_swallowed_feed_the_dark() {
+        assert!(sees_them_grow_after_a_loss(true), "забрали человека, и тени окрепли: догадаются");
+        assert!(!sees_them_grow_after_a_loss(false), "никого не теряли — не с чем и связать");
+    }
+
     #[test]
     fn people_guess_that_forgotten_land_feeds_the_dark() {
         assert!(sees_them_grow(true), "тени крепнут, пока бросают землю: догадаются");

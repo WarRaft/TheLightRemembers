@@ -443,7 +443,9 @@ impl World {
                 let regard = self.regard(s.id, o.id);
                 let care = 1.0 + (regard.liking + 2.0 * regard.trust) / 300.0;
                 let kind = if s.is(Trait::Kind) { 1.4 } else { 1.0 };
-                options.push((Goal::Help(o.id), 1.1 * s.courage() * care * kind));
+                // Кто понял, что поглощённый кормит тьму, схваченного не отдаёт.
+                let feeds = if s.holds(Truth::TakenFeeds) && self.gripped(o.id).is_some() { 1.3 } else { 1.0 };
+                options.push((Goal::Help(o.id), 1.1 * s.courage() * care * kind * feeds));
             }
         }
     }

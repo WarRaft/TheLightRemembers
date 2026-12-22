@@ -496,22 +496,32 @@ impl World {
             if count == 0 {
                 continue;
             }
-            let Some((peak, most, then)) = s.dark_seen else {
-                self.settlers[i].dark_seen = Some((might, count, given));
+            let taken = self.stats.swallowed;
+            let Some((peak, most, then, were)) = s.dark_seen else {
+                self.settlers[i].dark_seen = Some((might, count, given, taken));
                 continue;
             };
             if might <= peak + LOOKS_BIGGER && count <= most {
                 continue;
             }
-            self.settlers[i].dark_seen = Some((peak.max(might), most.max(count), given));
+            // Потерю человека помнят, пока не поймут, к чему она была; брошенную землю — нет.
+            self.settlers[i].dark_seen = Some((peak.max(might), most.max(count), given, were));
             let fed = given - then;
-            if fed <= 0.0 || self.settlers[i].holds(Truth::DarkFeeds) {
-                continue;
+            if fed > 0.0 && !self.settlers[i].holds(Truth::DarkFeeds) {
+                let odds = self.odds(Chance::SenseFeeds) * (fed / PLENTY_GIVEN).min(1.0);
+                if self.dawns(i, crate::odds::Glimpse::Truth(Truth::DarkFeeds), odds) {
+                    self.discover(i, Truth::DarkFeeds, "догадка");
+                    self.settlers[i].speech = Some(("Бросили землю — вот тьма и окрепла", self.tick + 40));
+                }
             }
-            let odds = self.odds(Chance::SenseFeeds) * (fed / PLENTY_GIVEN).min(1.0);
-            if self.dawns(i, crate::odds::Glimpse::Truth(Truth::DarkFeeds), odds) {
-                self.discover(i, Truth::DarkFeeds, "догадка");
-                self.settlers[i].speech = Some(("Бросили землю — вот тьма и окрепла", self.tick + 40));
+            // Её и связывают с окрепшими тенями куда охотнее.
+            let lost = taken - were;
+            if lost > 0 && !self.settlers[i].holds(Truth::TakenFeeds) {
+                let odds = self.odds(Chance::SenseTaken) * lost as f32;
+                if self.dawns(i, crate::odds::Glimpse::Truth(Truth::TakenFeeds), odds) {
+                    self.discover(i, Truth::TakenFeeds, "догадка");
+                    self.settlers[i].speech = Some(("Тьма забрала нашего — и окрепла", self.tick + 40));
+                }
             }
         }
     }
