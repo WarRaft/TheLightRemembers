@@ -178,6 +178,7 @@ impl World {
                     | Action::Strike(_)
                     | Action::Seize(_)
                     | Action::Haul(_)
+                    | Action::Bear(_)
                     | Action::Shout
                     | Action::Rouse(_)
             )
@@ -880,6 +881,41 @@ impl World {
                         return Stuck;
                     }
                 }
+                Going
+            }
+            Action::Bear(id) => {
+                let me = self.settlers[i].id;
+                let Some(k) = self.bodies.iter().position(|b| b.id == id) else { return Done };
+                let body = &self.bodies[k];
+                if body.bearer.is_some_and(|x| x != me) {
+                    return Failed;
+                }
+                let pos = self.settlers[i].pos;
+                if body.bearer.is_none() {
+                    if body.pos != pos {
+                        return match self.go(i, body.pos, 0) {
+                            Stuck => Stuck,
+                            _ => Going,
+                        };
+                    }
+                    self.bodies[k].bearer = Some(me);
+                    let (now, who, name) = (self.tick, self.settlers[i].name, self.bodies[k].name);
+                    self.settlers[i].speech = Some(("Не отдам тебя ей", now + 40));
+                    self.log(format!("{who} поднимает тело: {name}"));
+                }
+                if self.is_safe(pos) {
+                    self.lay_body(i, k);
+                    return Done;
+                }
+                *work += 1;
+                // С ношей идут вдвое медленнее.
+                if (self.tick / STEP_TICKS).is_multiple_of(2) {
+                    let to = self.haven(pos).unwrap_or(Hex::ORIGIN);
+                    if let Stuck = self.go(i, to, 0) {
+                        return Stuck;
+                    }
+                }
+                self.bodies[k].pos = self.settlers[i].pos;
                 Going
             }
             Action::Fan => {

@@ -515,6 +515,7 @@ impl View {
             Mound(&'a Mound),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
+            Body(&'a tlr_sim::Body),
             Tablet(&'a Tablet),
             Person(&'a Settler),
             Shade(&'a Shade),
@@ -558,6 +559,9 @@ impl View {
             if let Some(hex) = f.grave {
                 things.push((hex.to_plane().into(), Thing::Grave(hex, f)));
             }
+        }
+        for b in world.bodies() {
+            things.push((b.pos.to_plane().into(), Thing::Body(b)));
         }
         for t in world.tablets() {
             things.push((t.pos.to_plane().into(), Thing::Tablet(t)));
@@ -622,6 +626,7 @@ impl View {
                 Thing::Mound(mound) => self.draw_mound(world.smoke(), p, camera.zoom, mound),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
+                Thing::Body(b) => self.draw_body(p, camera.zoom, b),
                 Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
                 Thing::Shade(s) => self.draw_shade(world, p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),
@@ -1262,6 +1267,18 @@ impl View {
     }
 
     /// Столбик с кровлей и именем. Огонёк под ней виден и тогда, когда вокруг всё забыто.
+    /// Тело на земле, укрытое плащом; несомое — на руках у несущего, чуть сбоку.
+    fn draw_body(&self, p: Vec2, z: f32, body: &tlr_sim::Body) {
+        let look = self.look(body.pos);
+        let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+        let lift = if body.bearer.is_some() { vec2(0.22, 0.45) } else { vec2(0.0, 0.0) };
+        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        shadow(p, z * 0.34);
+        pen.oval(lift + vec2(0.0, 0.08), vec2(0.34, 0.10), paint(0.36, 0.30, 0.26));
+        pen.oval(lift + vec2(0.02, 0.12), vec2(0.26, 0.06), paint(0.46, 0.39, 0.33));
+        pen.dot(lift + vec2(-0.36, 0.11), 0.09, paint(0.78, 0.66, 0.56));
+    }
+
     fn draw_grave(&self, p: Vec2, z: f32, hex: Hex, fallen: &Fallen) {
         let under = self.look(hex);
         let look = Look { brightness: under.brightness.max(0.14), warmth: under.warmth.max(0.5), ..under };

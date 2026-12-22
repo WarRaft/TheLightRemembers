@@ -73,7 +73,12 @@ impl Action {
             Action::Hoist(_) => 2,
             Action::Extract(..) | Action::Cook | Action::Inquire(_) | Action::Apologize(_) | Action::Rouse(_) => 2,
             Action::Pastime(p) if PASTIMES[p as usize].line.is_some() => 2,
-            Action::Go { .. } | Action::Approach(_) | Action::Search(..) | Action::Stray(..) | Action::Haul(_) => 1,
+            Action::Go { .. }
+            | Action::Approach(_)
+            | Action::Search(..)
+            | Action::Stray(..)
+            | Action::Haul(_)
+            | Action::Bear(_) => 1,
             Action::Take(..) | Action::Put(..) | Action::Lay(..) | Action::Stuff(_) => 1,
             _ => 0,
         }
@@ -86,6 +91,7 @@ impl Action {
             Action::Struggle
                 | Action::Seize(_)
                 | Action::Haul(_)
+                | Action::Bear(_)
                 | Action::Shout
                 | Action::Beckon
                 | Action::Strike(_)

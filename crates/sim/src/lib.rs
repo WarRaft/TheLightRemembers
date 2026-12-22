@@ -63,7 +63,7 @@ pub use hex::{Hex, HexMap, HexSet};
 pub use house::{Furniture, Make, Piece};
 pub use kiln::Kiln;
 pub use lore::{Belief, Fuel, Guess, Thing, Tool, Truth};
-pub use memory::Fallen;
+pub use memory::{Body, Fallen};
 pub use mound::{Mound, Smoke};
 pub use ore::{Assay, Fate, Lode, Ore};
 pub use plan::Action;

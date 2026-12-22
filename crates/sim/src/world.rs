@@ -383,6 +383,8 @@ pub struct World {
     pub(crate) noticed: Vec<crate::shade::Knack>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
+    /// Тела на тёмной земле: пока она помнится, их можно вынести на свет.
+    pub(crate) bodies: Vec<crate::memory::Body>,
     /// Какую игру втроём уже отметили: когда начал ведущий.
     pub(crate) trio_at: Option<u64>,
     pub(crate) tablets: Vec<Tablet>,
@@ -491,6 +493,7 @@ impl World {
             noticed: Vec::new(),
             watch: None,
             fallen: Vec::new(),
+            bodies: Vec::new(),
             trio_at: None,
             tablets: Vec::new(),
             last_sign: 0,
@@ -783,6 +786,7 @@ impl World {
         self.dark += eaten.len() as f32 * self.law(crate::odds::Law::HexFeeds)
             + rich as f32 * self.law(crate::odds::Law::BuiltFeeds);
         self.feast(eaten);
+        self.swallow_bodies();
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
@@ -2209,11 +2213,16 @@ mod tests {
         world.forget();
         let fed = 2.0 * world.law(Law::HexFeeds) + world.law(Law::BuiltFeeds);
         assert!((world.dark - fed).abs() < 1e-3, "где что-то было, там сытнее: {}", world.dark);
-        // Человек, оставшийся во тьме, кормит её больше любых мест.
-        world.settlers[0].pos = Hex::new(25, 0);
+        // Человек, оставшийся во тьме, кормит её больше любых мест, когда забудут землю под ним.
+        let lies = Hex::new(25, 0);
+        world.remember(lies);
+        world.settlers[0].pos = lies;
         world.settlers[0].fear = FEAR_MAX;
         world.part();
-        assert_eq!(world.stats.swallowed, 1);
+        assert_eq!((world.stats.swallowed, world.bodies.len()), (0, 1), "тело лежит, пока земля помнится");
+        world.tiles.get_mut(&lies).unwrap().dark_since = Some(0);
+        world.forget();
+        assert_eq!((world.stats.swallowed, world.bodies.len()), (1, 0));
         assert!((world.dark - fed - world.law(Law::Swallowed)).abs() < 1e-2);
         // А с каждой растаявшей тенью слабеет.
         let before = world.dark;
@@ -2399,6 +2408,42 @@ mod tests {
             }
         }
         false
+    }
+
+    /// Тело лежит во тьме в шести шагах от света; один живой у костра, с факелом.
+    fn body_out_there(knows: bool) -> World {
+        let mut world = wilds(8);
+        world.settlers[0].truths.retain(|t| t.0 != Truth::TakenFeeds);
+        if knows {
+            world.settlers[0].realize(Truth::TakenFeeds, crate::lore::Source::Seen);
+        }
+        world.settlers[0].torch = 2_000;
+        world.bodies.push(crate::memory::Body { id: 77, name: "Ина", pos: Hex::new(9, 0), bearer: None });
+        world.relight();
+        world
+    }
+
+    #[test]
+    fn whoever_knows_the_swallowed_feed_the_dark_carries_the_body_into_the_light() {
+        let mut world = body_out_there(true);
+        for _ in 0..1_500 {
+            world.tick();
+        }
+        assert!(world.bodies.is_empty(), "тело вынесли или поглотили");
+        assert_eq!(world.stats.swallowed, 0, "тьме его не отдали");
+        assert!(world.log.iter().any(|l| l.1.contains("выносит на свет: Ина")));
+    }
+
+    #[test]
+    fn a_body_left_in_the_dark_is_swallowed_with_the_land() {
+        let mut world = body_out_there(false);
+        world.settlers[0].torch = 0;
+        world.tiles.get_mut(&Hex::new(9, 0)).unwrap().dark_since = Some(0);
+        world.tick = MEMORY_TICKS + 1;
+        world.forget();
+        assert!(world.bodies.is_empty());
+        assert_eq!(world.stats.swallowed, 1);
+        assert!(world.log.iter().any(|l| l.1.contains("Ина: тьма больше не помнит это имя")));
     }
 
     /// Тени окрепли разом, после того как тьма поглотила человека (или нет).

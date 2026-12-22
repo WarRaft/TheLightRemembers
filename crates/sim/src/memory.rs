@@ -14,9 +14,23 @@ pub(crate) const POST_WOOD: u32 = 2;
 const VISIT_TICKS: u64 = 2_400;
 const FEELING_TICKS: u64 = 1_500;
 const GRIEF: &str = "утрата";
+/// Дальше этого за телом во тьму не ходят; кто понял, что поглощённый кормит тьму, идёт дальше.
+const BODY_RANGE: u32 = 10;
+const BODY_RANGE_WARY: u32 = 16;
 
 /// Что говорят у столбика: новая строка — новые слова.
 const WORDS: &[&str] = &["Свет помнит тебя", "Нам тебя не хватает", "У нас всё хорошо. Спи", "Я помню твой смех"];
+
+/// Тело того, кто умер вне света. Тьма поглощает его вместе с землёй, на которой оно лежит,
+/// а пока эту землю помнят, его можно вынести на свет.
+#[derive(Clone, Debug)]
+pub struct Body {
+    pub id: u32,
+    pub name: &'static str,
+    pub pos: Hex,
+    /// Кто несёт.
+    pub bearer: Option<u32>,
+}
 
 #[derive(Clone, Debug)]
 pub struct Fallen {
@@ -80,7 +94,7 @@ impl World {
 
     pub(crate) fn mourn(&mut self, dead: Settler) {
         let (cause, news) = match &dead {
-            s if s.fear >= FEAR_MAX => ("тьма", "тьма больше не помнит это имя"),
+            s if s.fear >= FEAR_MAX => ("тьма", "тьма выпила жизнь"),
             s if s.hunger >= 100.0 => ("голод", "смерть от голода"),
             s if s.chill >= 100.0 => ("холод", "смерть от холода"),
             _ => ("раны", "смерть от ран"),
@@ -93,10 +107,9 @@ impl World {
         }
         self.stats.deaths += 1;
         self.log(format!("{}: {news}", dead.name));
-        // Кого тьма унесла или кто остался лежать вне света, того она поглощает и крепнет.
-        if cause == "тьма" || !self.is_safe(dead.pos) {
-            self.dark += self.law(crate::odds::Law::Swallowed);
-            self.stats.swallowed += 1;
+        // Кто остался лежать вне света, того тьма поглотит вместе с землёй, если не вынести.
+        if !self.is_safe(dead.pos) {
+            self.bodies.push(Body { id: dead.id, name: dead.name, pos: dead.pos, bearer: None });
         }
         self.songs_lost(&dead);
         for i in 0..self.settlers.len() {
@@ -125,6 +138,68 @@ impl World {
             sung_at: None,
             keepsake,
         });
+    }
+
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+
+    /// Земля под телом забыта: тьма поглощает его и крепнет. Несомое не отдают: под ним свет.
+    pub(crate) fn swallow_bodies(&mut self) {
+        let (tiles, people) = (&self.tiles, &self.settlers);
+        // Схватили несущего, или бросил сам: тело снова лежит на земле.
+        let bears = |id: u32, body: u32| people.iter().any(|s| s.id == id && s.goal == Goal::Retrieve(body));
+        for b in &mut self.bodies {
+            b.bearer = b.bearer.filter(|&id| bears(id, b.id));
+        }
+        let carried = |b: &Body| b.bearer.is_some();
+        let (gone, kept) =
+            std::mem::take(&mut self.bodies).into_iter().partition(|b| !carried(b) && !tiles.contains_key(&b.pos));
+        self.bodies = kept;
+        for b in gone {
+            self.dark += self.law(crate::odds::Law::Swallowed);
+            self.stats.swallowed += 1;
+            self.log(format!("{}: тьма больше не помнит это имя", b.name));
+        }
+    }
+
+    /// Идти ли за телом во тьму. Своего не бросают, а кто понял, что поглощённый кормит тьму,
+    /// идёт охотнее и дальше.
+    pub(crate) fn weigh_bodies(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if let Goal::Retrieve(id) = s.goal
+            && self.bodies.iter().any(|b| b.id == id && b.bearer.is_none_or(|x| x == s.id))
+        {
+            return options.push((s.goal, 1.6));
+        }
+        let unfit = s.health < 50.0 || s.hunger > 75.0 || s.fatigue > 92.0 || s.carry.is_some();
+        if !s.knows_torch() || s.heedless() || unfit || self.is_high() {
+            return;
+        }
+        let wary = s.holds(Truth::TakenFeeds);
+        let (feeds, range) = if wary { (0.6, BODY_RANGE_WARY) } else { (0.0, BODY_RANGE) };
+        for b in self.bodies.iter().filter(|b| b.bearer.is_none() && b.pos.distance(s.pos) <= range) {
+            let taken = self.settlers.iter().any(|o| o.id != s.id && o.goal == Goal::Retrieve(b.id));
+            if !taken {
+                let dear = (self.bond(s.id, b.id) / 400.0).max(0.0);
+                options.push((Goal::Retrieve(b.id), (0.7 + dear + feeds) * s.courage()));
+            }
+        }
+    }
+
+    /// Тело на свету: его уже не поглотят, а вещь достанется близким.
+    pub(crate) fn lay_body(&mut self, i: usize, k: usize) {
+        let body = self.bodies.remove(k);
+        let who = self.settlers[i].name;
+        self.settlers[i].feel(("вынес своего из тьмы", 8.0), self.tick + FEELING_TICKS);
+        self.log(format!("{who} выносит на свет: {}", body.name));
+        self.deed(i, Deed::Aid, None);
+        if let Some(f) = self.fallen.iter().position(|f| f.id == body.id) {
+            self.fallen[f].taken = false;
+            if self.fallen[f].grave.is_some() {
+                self.hand_down(f);
+            }
+        }
     }
 
     /// Чьим голосом тьма ещё может говорить.

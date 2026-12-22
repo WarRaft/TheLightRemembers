@@ -158,6 +158,8 @@ pub enum Action {
     Seize(u32),
     /// Тащить пойманную тень на свет.
     Haul(u32),
+    /// Поднять тело и нести на свет.
+    Bear(u32),
     /// Вырываться из хватки тени.
     Struggle,
     /// Раздувать тлеющий факел.
@@ -394,6 +396,7 @@ impl Action {
             | Action::Beckon
             | Action::Inquire(_)
             | Action::Haul(_)
+            | Action::Bear(_)
             | Action::Struggle
             | Action::Fan
             | Action::Stray(..) => {
@@ -555,7 +558,7 @@ impl Action {
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) => Slots::HEAD.and(Slots::LEGS),
-            Action::Haul(_) | Action::Struggle | Action::Fan => Slots::ALL,
+            Action::Haul(_) | Action::Bear(_) | Action::Struggle | Action::Fan => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
@@ -633,6 +636,7 @@ impl Action {
             Action::Strike(_) => "бить",
             Action::Seize(_) => "хватать",
             Action::Haul(_) => "тащить",
+            Action::Bear(_) => "нести",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
             Action::Shout => "кричать",
@@ -736,6 +740,7 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "со всеми".into(),
             Action::Haul(_) => "тень на свет".into(),
+            Action::Bear(_) => "тело на свет".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -974,6 +979,7 @@ impl World {
             Goal::Fan => vec![Fact::Done(Action::Fan)],
             Goal::Struggle => vec![Fact::Done(Action::Struggle)],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
+            Goal::Retrieve(id) => vec![Fact::TorchLit, Fact::HandsFree, Fact::Done(Action::Bear(id))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]

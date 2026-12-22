@@ -264,6 +264,7 @@ impl World {
         }
         self.weigh_help(i, &mut options);
         self.weigh_rescue(i, &mut options);
+        self.weigh_bodies(i, &mut options);
 
         if let Some((item, _)) = s.carry {
             // Ноша, которой уже нашли дело, в запас не просится.
