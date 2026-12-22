@@ -358,13 +358,17 @@ pub enum Truth {
     WetChills,
     /// Лапти, снятые перед бродом, остаются сухими.
     Barefoot,
+    /// Кашель и озноб проходят в тепле и покое.
+    ColdPasses,
+    /// Кашель переходит к тем, кто рядом.
+    ColdSpreads,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 49] = [
+    pub const VITAL: [Truth; 51] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -414,6 +418,8 @@ impl Truth {
         Truth::Lamp,
         Truth::WetChills,
         Truth::Barefoot,
+        Truth::ColdPasses,
+        Truth::ColdSpreads,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -517,6 +523,8 @@ impl Truth {
             Truth::Compost => ("гниль в земле", "тёмная земля"),
             Truth::WetChills => ("мокрая одежда", "холодит"),
             Truth::Barefoot => ("лапти в руке вброд", "остаются сухими"),
+            Truth::ColdPasses => ("кашель и озноб", "проходят в тепле и покое"),
+            Truth::ColdSpreads => ("кашель соседа", "переходит к тем, кто рядом"),
         };
         (what.into(), how)
     }

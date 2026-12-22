@@ -648,6 +648,11 @@ pub struct Settler {
     pub chill: f32,
     /// Насколько промок, 0..=100. Мокрому холоднее, а у огня сохнут.
     pub wet: f32,
+    /// Простуда: 0 — здоров, 100 — совсем плохо.
+    pub cold: f32,
+    /// Сколько тиков болеет и сколько из них в тепле и покое.
+    pub(crate) cold_ticks: u32,
+    pub(crate) cold_rest: u32,
     /// Сама не растёт: пить хочется только от съеденного.
     pub thirst: f32,
     pub health: f32,
@@ -802,6 +807,9 @@ impl Settler {
             idea_at: 0,
             chill: 0.0,
             wet: 0.0,
+            cold: 0.0,
+            cold_ticks: 0,
+            cold_rest: 0,
             thirst: 0.0,
             health: 100.0,
             fear: 0,

@@ -262,6 +262,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         pen.limb(eye + vec2(-0.035 * inner, 0.068), eye + vec2(0.035 * inner, 0.068 - frown), 0.018, darker(hair, 0.8));
     }
     pen.limb(vec2(0.075, -0.025), vec2(0.095, -0.05), 0.018, darker(skin, 0.78));
+    if s.cold >= tlr_sim::cold::COUGH {
+        // Простуженный: красный нос.
+        let red = look.paint(Color::new(0.90, 0.22, 0.20, 1.0)).with_alpha(0.6 + 0.4 * s.cold / 100.0);
+        pen.dot(vec2(0.092, -0.046), 0.038, red);
+    }
     pen.dot(vec2(0.145, -0.07), 0.035, look.paint(Color::new(0.93, 0.55, 0.46, 1.0)).with_alpha(0.35));
 
     if s.merry() {

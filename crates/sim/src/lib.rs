@@ -6,6 +6,7 @@ pub mod body;
 pub mod brew;
 pub mod bridge;
 mod clay;
+pub mod cold;
 pub mod craft;
 pub mod damp;
 mod drum;

@@ -1061,6 +1061,29 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 pen.limb(e - d, e + d, 0.016, frost);
             }
         }
+        // Кашляющий у огня — и снова здоровый.
+        Note::Truth(Truth::ColdPasses) => {
+            let face = paint(0.93, 0.76, 0.62);
+            let c = at + vec2(left, 0.0);
+            pen.dot(c, 0.05, face);
+            pen.dot(c + vec2(0.03, -0.01), 0.016, paint(0.86, 0.28, 0.24));
+            blaze(pen, at, look);
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.05, face);
+            pen.limb(e + vec2(-0.02, -0.02), e + vec2(0.02, -0.02), 0.01, paint(0.25, 0.18, 0.15));
+        }
+        // Двое вплотную — оба с красными носами, а кто поодаль, здоров.
+        Note::Truth(Truth::ColdSpreads) => {
+            let face = paint(0.93, 0.76, 0.62);
+            let red = paint(0.86, 0.28, 0.24);
+            for (x, sick) in [(left - 0.04, true), (left + 0.06, true), (right, false)] {
+                let c = at + vec2(x, 0.0);
+                pen.dot(c, 0.045, face);
+                if sick {
+                    pen.dot(c + vec2(0.028, -0.01), 0.015, red);
+                }
+            }
+        }
         // Лапти над водой — и сухие лапти.
         Note::Truth(Truth::Barefoot) => {
             let boot = paint(0.62, 0.48, 0.30);

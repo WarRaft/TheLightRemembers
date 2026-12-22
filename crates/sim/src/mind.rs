@@ -64,6 +64,7 @@ impl World {
             return;
         }
         let mut options = self.weigh(i);
+        self.rest_when_ill(i, &mut options);
         for (goal, score) in &mut options {
             *score = self.settlers[i].sway(*goal, *score);
         }
@@ -285,7 +286,7 @@ impl World {
             let sleeping = s.goal == Goal::Sleep;
             let sleepy = if s.is(Trait::Sleepy) { 1.6 } else { 1.2 };
             // Общего часа для сна нет: у каждого своя норма, и спят кто когда, пока не договорятся.
-            let own = self.bedtime(s) / 100.0;
+            let own = self.bedtime(s) / 100.0 - self.early_to_bed(s);
             let limit = match self.on_watch(s.id) {
                 // На посту держатся до последнего, но не все одинаково.
                 true => {

@@ -269,6 +269,8 @@ pub struct Stats {
     /// Сколько раз переходили вброд разувшись и сколько вещей сушили у огня.
     pub barefoot: u32,
     pub aired: u32,
+    /// Сколько раз простывали.
+    pub colds: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -562,8 +564,10 @@ impl World {
         for i in 0..self.settlers.len() {
             self.live(i);
             self.shiver(i);
+            self.ail(i);
         }
         self.air_out();
+        self.spread();
         self.listen();
         self.haunt();
         self.haul();
@@ -833,7 +837,8 @@ impl World {
         let appetite = if s.is(Trait::Hungry) { 1.3 } else { 1.0 };
         let metabolism = if asleep { 0.5 } else { 1.0 };
         rise(&mut s.hunger, metabolism * appetite * 100.0 / (sleep::STARVE * sleep::HOUR));
-        rise(&mut s.fatigue, if asleep { -recovery } else { tiring });
+        // Больной устаёт быстрее.
+        rise(&mut s.fatigue, if asleep { -recovery } else { tiring * (1.0 + s.cold / 100.0) });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         rise(
@@ -4107,6 +4112,88 @@ mod tests {
         // Высохла — хозяин надевает её снова.
         until(&mut world, 3_000, "сухая рубаха", |w| w.settlers[0].wears(Wear::Shirt).is_some());
         assert!(world.airing().is_empty() && world.settlers[0].wears(Wear::Shirt).unwrap().wet == 0.0);
+    }
+
+    #[test]
+    fn a_long_chill_brings_a_cough_that_worsens_in_cold_and_passes_in_warmth() {
+        let mut world = river(1);
+        let s = &mut world.settlers[0];
+        (s.pos, s.chill) = (Hex::new(10, 0), 100.0);
+        for k in 1..=400 {
+            world.tick = k * 50;
+            world.settlers[0].chill = 100.0;
+            world.spread();
+            if world.settlers[0].cold > 0.0 {
+                break;
+            }
+        }
+        assert!(world.settlers[0].cold > 0.0 && world.stats.colds == 1, "в холоде простывают");
+        // В холоде хуже.
+        let start = world.settlers[0].cold;
+        for _ in 0..100 {
+            world.settlers[0].chill = 100.0;
+            world.ail(0);
+        }
+        assert!(world.settlers[0].cold > start);
+        // Больной устаёт быстрее.
+        let fatigue = world.settlers[0].fatigue;
+        world.settlers[0].chill = 0.0;
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.live(0);
+        let sick = world.settlers[0].fatigue - fatigue;
+        assert!(sick > world.settlers[0].tiring() * 1.2, "{sick}");
+        // В тепле проходит.
+        for _ in 0..20_000 {
+            world.settlers[0].chill = 0.0;
+            world.ail(0);
+            world.tick += 1;
+            if world.settlers[0].cold == 0.0 {
+                break;
+            }
+        }
+        assert_eq!(world.settlers[0].cold, 0.0);
+    }
+
+    #[test]
+    fn a_cough_passes_to_the_one_beside_and_rest_is_learned_from_recovery() {
+        let mut world = river(1);
+        world.spawn(Hex::new(2, 0));
+        (world.settlers[0].pos, world.settlers[1].pos) = (Hex::new(1, 0), Hex::new(2, 0));
+        world.settlers[0].cold = 80.0;
+        for k in 1..=2_000 {
+            world.tick = k * 50;
+            world.settlers[0].cold = 80.0;
+            world.spread();
+            if world.settlers[1].cold > 0.0 {
+                break;
+            }
+        }
+        assert!(world.settlers[1].cold > 0.0, "от кашляющего рядом заражаются");
+        // Переболев в тепле, кто-нибудь да поймёт, что простуда проходит в покое.
+        for episode in 0..20 {
+            for s in &mut world.settlers {
+                (s.cold, s.chill) = (20.0, 0.0);
+            }
+            for _ in 0..10_000 {
+                world.ail(0);
+                world.ail(1);
+                world.tick += 1;
+                if world.settlers.iter().all(|s| s.cold == 0.0) {
+                    break;
+                }
+            }
+            if world.settlers.iter().any(|s| s.holds(Truth::ColdPasses)) {
+                break;
+            }
+            assert!(episode < 19, "так и не поняли");
+        }
+        // Знающий больной во тьму не рвётся, а идёт к огню.
+        let i = world.settlers.iter().position(|s| s.holds(Truth::ColdPasses)).unwrap();
+        (world.settlers[i].cold, world.settlers[i].pos) = (60.0, Hex::new(9, 0));
+        let mut options = vec![(Goal::Idle, 0.05), (Goal::Explore(crate::Quest::Food, Hex::new(20, 0)), 0.5)];
+        world.rest_when_ill(i, &mut options);
+        assert!(options.iter().any(|o| o.0 == Goal::Return && o.1 > 0.4));
+        assert!(options.iter().any(|o| matches!(o.0, Goal::Explore(..)) && o.1 < 0.2));
     }
 
     #[test]

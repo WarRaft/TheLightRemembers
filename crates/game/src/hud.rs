@@ -682,6 +682,16 @@ impl Hud {
             self.gauge(name, value / 100.0, x, y, width, grade(value / 100.0));
             y += 21.0;
         }
+        if s.cold >= tlr_sim::cold::COUGH {
+            // Название болезни игрок узнаёт вместе с людьми: пока его никто не понял, видны только признаки.
+            let known = world.settlers().iter().any(|o| o.holds(Truth::ColdPasses));
+            let line = if known {
+                "Простуда: проходит в тепле и покое"
+            } else {
+                "Кашляет и зябнет"
+            };
+            self.text(line, x, y + 4.0, 15.0, PALE);
+        }
     }
 
     fn tab_soul(&self, world: &World, s: &Settler, x: f32, mut y: f32, width: f32) {
