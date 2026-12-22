@@ -5,7 +5,8 @@
 
 use crate::fruit::Savour;
 use crate::house::HOME_RADIUS;
-use crate::lore::{Belief, Source, Truth};
+use crate::lore::{Belief, Source, Thing, Truth};
+use crate::odds::{Chance, Glimpse};
 use crate::society::Value;
 use crate::{Aspect, Cut, Food, Goal, Hex, Item, Settler, World};
 
@@ -146,7 +147,8 @@ impl World {
             return;
         }
         let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Inscribe(_)));
-        if busy || self.is_high() || self.stock(Item::Wood(Cut::Bark)) == 0 {
+        // Кто не додумался, что знак хранит знание, коры не режет.
+        if busy || !s.holds(Truth::Writing) || self.is_high() || self.stock(Item::Wood(Cut::Bark)) == 0 {
             return;
         }
         if let Some(hex) = self.note_from(s).and_then(|note| self.place_for(&note)) {
@@ -184,6 +186,29 @@ impl World {
         true
     }
 
+    /// Как додумываются до письма. Знаки уже есть — столбик с именем над могилой и след на глине:
+    /// человека нет, а память о нём осталась. Мысль, что так можно сохранить и знание, приходит тому,
+    /// кому есть что хранить, и тем вернее, чем чаще он такое видел.
+    pub(crate) fn notice_marks(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        let worth = Truth::VITAL.iter().any(|t| !Truth::INBORN.contains(t) && s.holds(*t));
+        if s.holds(Truth::Writing) || s.asleep() || !worth {
+            return;
+        }
+        let pos = s.pos;
+        let grave = pos.neighbors().into_iter().chain([pos]).any(|h| self.grave_at(h).is_some());
+        let clay = self.tiles.get(&pos).and_then(Thing::at) == Some(Thing::Clay);
+        let (chance, line) = match () {
+            _ if grave => (Chance::NameKeeps, "Имя на столбике помнит… А если вырезать и то, что знаем?"),
+            _ if clay => (Chance::Footprint, "След остался, а того, кто прошёл, уже нет… Так и знак останется!"),
+            _ => return,
+        };
+        if self.dawns(i, Glimpse::Truth(Truth::Writing), self.odds(chance)) {
+            self.discover(i, Truth::Writing, "догадка");
+            self.settlers[i].speech = Some((line, self.tick + 60));
+        }
+    }
+
     /// Прочесть всё, чего ещё не читал. Своему опыту верят больше, чем доске.
     pub(crate) fn peruse(&mut self, i: usize, hex: Hex) -> bool {
         let Some(tablet) = self.tablet_at(hex) else { return false };
@@ -202,6 +227,8 @@ impl World {
             }
             let s = &mut self.settlers[i];
             s.read.push(sign.id);
+            // Прочёл знак — понял, что знак хранит знание.
+            s.realize(Truth::Writing, Source::Carved(sign.by));
             lie |= s.disproves(&sign.note);
             let news = match sign.note {
                 Note::Truth(truth) => {

@@ -11,8 +11,6 @@ use crate::{Item, Settler, Terrain, World, noise};
 
 const INEDIBLE: &str = "сырым не съесть";
 const FEELING_TICKS: u64 = 1_500;
-/// Доля жирных видов.
-const OILY: f32 = 0.2;
 /// С такого голода еда важнее всего остального, и едят даже то, от чего было плохо.
 pub(crate) const STARVING: f32 = 85.0;
 
@@ -295,20 +293,21 @@ impl Law {
             let nature = Nature {
                 size: size_of(seed, i),
                 place: [Place::Bush, Place::Tree, Place::Ground, Place::Under][(roll(211, 1) * 4.0) as usize],
-                deviance: 0.02 + 0.10 * roll(211, 2),
-                step: 1.5 + roll(211, 3),
+                deviance: crate::odds::Law::Deviance.of(seed, i as i64),
+                step: crate::odds::Law::Step.of(seed, i as i64),
             };
-            let savour = |salt, low: f32, high: f32| {
-                let swing = 2.0 * roll(salt, 3) - 1.0;
+            // Сырой и сваренный плод — разное: у каждого свои сытость, вкус и сила.
+            let savour = |stewed: bool| {
+                let (salt, key) = (if stewed { 223 } else { 227 }, 2 * i as i64 + stewed as i64);
                 let gifts = [Gift::Vigor, Gift::Warmth, Gift::Health, Gift::Calm, Gift::Juice];
                 Savour {
                     edible: true,
-                    satiety: low + (high - low) * roll(salt, 0),
-                    taste: 2.0 * roll(salt, 1) - 1.0,
+                    satiety: if stewed { crate::odds::Law::StewSatiety } else { crate::odds::Law::RawSatiety }
+                        .of(seed, i as i64),
+                    taste: crate::odds::Law::Taste.of(seed, key),
                     gift: gifts[(roll(salt, 2) * 5.0) as usize],
-                    // Сильное встречается реже слабого.
-                    force: swing * swing.abs(),
-                    oily: oily == Some(i) || roll(347, 0) < OILY,
+                    force: crate::odds::Law::Force.of(seed, key),
+                    oily: oily == Some(i) || roll(347, 0) < crate::odds::Law::Oily.of(seed, 0),
                 }
             };
             // В одном мире сырым не съесть каждый седьмой вид, в другом почти каждый второй.
@@ -320,11 +319,11 @@ impl Law {
                     taste: 0.0,
                     gift: Gift::Vigor,
                     force: 0.0,
-                    oily: savour(223, 0.0, 0.0).oily,
+                    oily: savour(true).oily,
                 },
-                false => savour(227, 20.0, 70.0),
+                false => savour(false),
             };
-            Law { nature, raw, stewed: savour(223, 45.0, 85.0), tried: [false; 2] }
+            Law { nature, raw, stewed: savour(true), tried: [false; 2] }
         })
     }
 }
@@ -384,7 +383,7 @@ impl Crop {
 /// Как охотно тьма рождает этот вид. В каждом мире одни виды сплошь и рядом,
 /// другие попадаются раз в жизни, а третьих не встретить вовсе.
 pub(crate) fn abundance(seed: u64, kind: Kind) -> f32 {
-    noise::hash01(seed ^ 199, kind.index() as i64, 0, 0).powi(4)
+    crate::odds::Law::Abundance.of(seed, kind.index() as i64)
 }
 
 fn size_of(seed: u64, kind: usize) -> Size {

@@ -1084,6 +1084,17 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 }
             }
         }
+        // Кусок коры с зарубками — и голова, что их помнит.
+        Note::Truth(Truth::Writing) => {
+            let c = at + vec2(left, 0.0);
+            pen.limb(c + vec2(0.0, -0.06), c + vec2(0.0, 0.06), 0.05, paint(0.50, 0.36, 0.24));
+            for y in [-0.035, 0.0, 0.035] {
+                pen.limb(c + vec2(-0.025, y), c + vec2(0.025, y + 0.01), 0.008, paint(0.20, 0.14, 0.10));
+            }
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
+            pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
+        }
         // Лапти над водой — и сухие лапти.
         Note::Truth(Truth::Barefoot) => {
             let boot = paint(0.62, 0.48, 0.30);

@@ -1628,8 +1628,8 @@ mod tests {
             chain(&world, Goal::Cook),
             [
                 "идти костёр",
-                "взять мелкий красный и круглый плод ×4",
-                "положить мелкий красный и круглый плод в горшок",
+                "взять мелкий белый и острый плод ×4",
+                "положить мелкий белый и острый плод в горшок",
                 "взять палки ×1",
                 "положить палки в костёр",
                 "варить похлёбку",
@@ -1796,12 +1796,12 @@ mod tests {
         furnish(&mut world, Piece::Bench, bench, Some(0));
         assert_eq!(
             chain(&world, Goal::Eat),
-            ["взять мелкий красный и круглый плод ×1", "идти лавка", "есть мелкий красный и круглый плод"]
+            ["взять мелкий белый и острый плод ×1", "идти лавка", "есть мелкий белый и острый плод"]
         );
         world.settlers[1].pos = bench;
         assert_eq!(
             chain(&world, Goal::Eat),
-            ["взять мелкий красный и круглый плод ×1", "есть мелкий красный и круглый плод"]
+            ["взять мелкий белый и острый плод ×1", "есть мелкий белый и острый плод"]
         );
     }
 
@@ -2126,6 +2126,46 @@ mod tests {
     }
 
     #[test]
+    fn writing_is_first_guessed_by_a_name_post_and_then_read_off_the_bark() {
+        let mut world = wise(1);
+        run(&mut world, 300);
+        for s in &mut world.settlers {
+            s.truths.retain(|t| t.0 != Truth::Writing);
+        }
+        *world.stock_mut(Item::Wood(Cut::Bark)) = 5;
+        // Кто не додумался до письма, коры не режет.
+        let mut options = Vec::new();
+        world.weigh_records(1, &mut options);
+        assert!(!options.iter().any(|o| matches!(o.0, Goal::Inscribe(_))));
+        // Столбик с именем у огня: ходящему мимо однажды приходит мысль.
+        world.settlers[0].health = -5.0;
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.tick();
+        until(&mut world, 1_500, "столбик", |w| w.fallen[0].grave.is_some());
+        let grave = world.fallen[0].grave.unwrap();
+        let mut steps = 0;
+        while !world.settlers[0].holds(Truth::Writing) {
+            world.tick += 1;
+            world.settlers[0].pos = grave.neighbors()[steps % 6];
+            world.notice_marks(0);
+            steps += 1;
+            assert!(steps < 5_000, "не догадались");
+        }
+        assert!(world.log.iter().any(|l| l.1.contains("знак на коре = хранит знание")));
+        // А новичок узнаёт о письме, прочтя первый же знак.
+        world.spawn(Hex::new(1, 0));
+        let k = world.settlers.len() - 1;
+        world.settlers[k].truths.retain(|t| t.0 != Truth::Writing);
+        let pos = Hex::new(-2, 1);
+        world.tablets.push(Tablet {
+            pos,
+            signs: vec![crate::record::Sign { id: 1, note: Note::Truth(Truth::FireParts), by: 0 }],
+        });
+        world.peruse(k, pos);
+        assert!(world.settlers[k].holds(Truth::Writing));
+    }
+
+    #[test]
     fn shades_keep_what_the_dark_took() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(25, 0);
@@ -2305,7 +2345,7 @@ mod tests {
         world.spawn(Hex::new(1, 0));
         assert!(world.settlers[0].heedless());
         assert!(world.name_of(author).is_some(), "имя того, кто вырезал, помнят");
-        until(&mut world, 1_500, "новичок прочёл", |w| !w.settlers[0].heedless());
+        until(&mut world, 3_000, "новичок прочёл", |w| !w.settlers[0].heedless());
         let source = world.settlers[0].truths.iter().find(|t| t.0 == Truth::DarkTakes).unwrap().1;
         assert_eq!(source, Source::Carved(author));
         // Даже без света резная доска не исчезает.

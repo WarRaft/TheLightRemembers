@@ -20,6 +20,10 @@ pub enum Chance {
     TalkGoes,
     /// Сорвавшийся уходит прочь, а не плачет, не молчит и не злится. Растёт с одиночеством.
     Leave,
+    /// У столбика с именем погибшего приходит мысль, что вырезать можно и знание. За шаг рядом.
+    NameKeeps,
+    /// След на глине остался, а человек ушёл: так и знак может остаться. За шаг по глине.
+    Footprint,
     /// Утешаемый раскрывается, если не доверяет ни больше, ни меньше обычного.
     OpenUp,
     /// Извинение принимают.
@@ -94,11 +98,13 @@ pub enum Chance {
 }
 
 impl Chance {
-    pub const ALL: [Chance; 40] = [
+    pub const ALL: [Chance; 42] = [
         Chance::Wake,
         Chance::Hush,
         Chance::TalkGoes,
         Chance::Leave,
+        Chance::NameKeeps,
+        Chance::Footprint,
         Chance::OpenUp,
         Chance::Accept,
         Chance::Heard,
@@ -144,6 +150,8 @@ impl Chance {
             Chance::Hush => (0.3, 0.5),
             Chance::TalkGoes => (0.62, 0.82),
             Chance::Leave => (0.25, 0.45),
+            Chance::NameKeeps => (0.002, 0.006),
+            Chance::Footprint => (0.0003, 0.0009),
             Chance::OpenUp => (0.5, 0.7),
             Chance::Accept => (0.5, 0.7),
             Chance::Heard => (0.4, 0.6),
@@ -232,10 +240,37 @@ pub enum Law {
     VeinShare,
     OreBurns,
     OreSoft,
+    /// Свойства плодов, у каждого вида свои. Насколько вид обычен: большинство редки. Чем гуще, тем чаще.
+    Abundance,
+    /// Насколько плоды одного вида разнятся размером и на сколько шагов растут.
+    Deviance,
+    Step,
+    /// Насколько сытен плод сырым и сваренным.
+    RawSatiety,
+    StewSatiety,
+    /// Вкус: от гадкого до чудесного.
+    Taste,
+    /// Сила действия: вред или польза. Сильное встречается реже слабого.
+    Force,
+    /// Какая доля видов жирна: из жирного давят масло для лампы.
+    Oily,
+}
+
+/// Как ложатся значения закона в его пределах.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Любое место равновероятно.
+    Even,
+    /// Чаще середина, края редки.
+    Bell,
+    /// Чаще середина, а к краям всё реже: сильное реже слабого.
+    Mild,
+    /// Чаще всего у нижнего края: почти всё скудно, щедрое — редкость.
+    Scarce,
 }
 
 impl Law {
-    pub const ALL: [Law; 21] = [
+    pub const ALL: [Law; 29] = [
         Law::Familiar,
         Law::FruitKeeps,
         Law::FruitDries,
@@ -257,6 +292,14 @@ impl Law {
         Law::VeinShare,
         Law::OreBurns,
         Law::OreSoft,
+        Law::Abundance,
+        Law::Deviance,
+        Law::Step,
+        Law::RawSatiety,
+        Law::StewSatiety,
+        Law::Taste,
+        Law::Force,
+        Law::Oily,
     ];
 
     /// В каких пределах закон.
@@ -283,23 +326,41 @@ impl Law {
             Law::VeinShare => (0.08, 0.20),
             Law::OreBurns => (0.15, 0.50),
             Law::OreSoft => (0.10, 0.35),
+            Law::Abundance => (0.0, 1.0),
+            Law::Deviance => (0.02, 0.12),
+            Law::Step => (1.5, 2.5),
+            Law::RawSatiety => (20.0, 70.0),
+            Law::StewSatiety => (45.0, 85.0),
+            Law::Taste => (-1.0, 1.0),
+            Law::Force => (-1.0, 1.0),
+            Law::Oily => (0.12, 0.28),
         }
     }
 
-    /// Чаще ли середина, чем края.
-    fn bell(self) -> bool {
-        matches!(self, Law::FruitKeeps | Law::SoakGrass | Law::SoakFur | Law::ColdDose | Law::WoodHeat)
+    /// Как ложатся значения.
+    pub fn shape(self) -> Shape {
+        match self {
+            Law::FruitKeeps | Law::SoakGrass | Law::SoakFur | Law::ColdDose | Law::WoodHeat => Shape::Bell,
+            Law::Force => Shape::Mild,
+            Law::Abundance => Shape::Scarce,
+            _ => Shape::Even,
+        }
     }
 
     /// Закон для одной вещи из многих (`key`) в мире с этим сидом.
     pub fn of(self, seed: u64, key: i64) -> f32 {
         let (lo, hi) = self.range();
         let salt = seed ^ 601;
-        let k = if self.bell() {
+        let even = noise::hash01(salt, self as i64, key, 0);
+        let k = match self.shape() {
+            Shape::Even => even,
             // Два сигмы — до края.
-            (0.5 + 0.25 * noise::normal(salt, self as i64, key, 0)).clamp(0.0, 1.0)
-        } else {
-            noise::hash01(salt, self as i64, key, 0)
+            Shape::Bell => (0.5 + 0.25 * noise::normal(salt, self as i64, key, 0)).clamp(0.0, 1.0),
+            Shape::Mild => {
+                let swing = 2.0 * even - 1.0;
+                0.5 + 0.5 * swing * swing.abs()
+            }
+            Shape::Scarce => even.powi(4),
         };
         lo + (hi - lo) * k
     }

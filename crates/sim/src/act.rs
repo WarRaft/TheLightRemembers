@@ -1692,6 +1692,7 @@ impl World {
                 }
                 self.stumble(i);
                 self.notice_sprout(i);
+                self.notice_marks(i);
             } else {
                 path.clear();
             }
