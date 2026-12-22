@@ -114,6 +114,8 @@ pub enum Action {
     Refit(Piece, Hex, Make),
     /// Положить доски поперёк воды.
     Span(Hex, crate::bridge::Deck),
+    /// Поднять подъёмный мост на ночь.
+    Hoist(Hex),
     /// Оттащить свою постель на соседний гекс.
     Shift(Hex),
     /// Укладывать кубики почвы на гекс.
@@ -453,6 +455,7 @@ impl Action {
                 let rope = crate::bridge::roped(hex, deck).then_some(Fact::Roped);
                 rope.into_iter().chain([Fact::Holding(item, n), Fact::Near(hex, 1)]).collect()
             }
+            Action::Hoist(hex) => vec![Fact::Near(hex, 1)],
             Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), BY_FIRE],
             Action::Shift(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
@@ -518,6 +521,7 @@ impl Action {
             | Action::Haft
             | Action::Refit(..)
             | Action::Span(..)
+            | Action::Hoist(_)
             | Action::Lash
             | Action::Shift(_)
             | Action::Harden
@@ -595,6 +599,7 @@ impl Action {
             Action::Refit(_, _, Make::Plank) => "перебирать",
             Action::Span(_, crate::bridge::Deck::Cane) => "вязать",
             Action::Span(..) => "класть",
+            Action::Hoist(_) => "поднять",
             Action::Refit(..) | Action::Lash => "вязать",
             Action::Shift(_) => "двигать",
             Action::Harden => "обжигать",
@@ -690,7 +695,7 @@ impl Action {
             Action::Haft => "лезвие на палку".into(),
             Action::Refit(piece, _, Make::Plank) => format!("{} в доски", piece.object()),
             Action::Refit(..) => "кровать из бамбука".into(),
-            Action::Span(..) => "мост".into(),
+            Action::Span(..) | Action::Hoist(_) => "мост".into(),
             Action::Lash => "бамбук".into(),
             Action::Arm => "палку за пояс".into(),
             // Пока не выкопан, это просто цветок.
@@ -937,6 +942,7 @@ impl World {
             Goal::Haft => vec![Fact::Done(Action::Haft)],
             Goal::Refit(piece, hex, make) => vec![Fact::Done(Action::Refit(piece, hex, make))],
             Goal::Span(hex, deck) => vec![Fact::Done(Action::Span(hex, deck))],
+            Goal::Hoist(hex) => vec![Fact::Done(Action::Hoist(hex))],
             Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],

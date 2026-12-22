@@ -72,6 +72,7 @@ impl Action {
             | Action::Carve(..)
             | Action::Inscribe(_)
             | Action::Shift(_) => 3,
+            Action::Hoist(_) => 2,
             Action::Extract(..) | Action::Cook | Action::Inquire(_) | Action::Apologize(_) | Action::Rouse(_) => 2,
             Action::Pastime(p) if PASTIMES[p as usize].line.is_some() => 2,
             Action::Go { .. } | Action::Approach(_) | Action::Search(..) | Action::Stray(..) | Action::Haul(_) => 1,

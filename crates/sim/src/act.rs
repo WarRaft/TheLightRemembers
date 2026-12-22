@@ -393,6 +393,12 @@ impl World {
                 self.log(format!("{name}: {} теперь {}", piece.label(), make.label()));
                 Done
             }
+            Action::Hoist(hex) => {
+                if !labour(work, crate::bridge::HOIST_TICKS) {
+                    return Going;
+                }
+                if self.hoist(i, hex) { Done } else { Failed }
+            }
             Action::Span(hex, deck) => {
                 if !labour(work, crate::bridge::SPAN_TICKS) {
                     return Going;

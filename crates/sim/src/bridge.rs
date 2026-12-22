@@ -70,6 +70,12 @@ const WORN: u32 = 6;
 /// Насколько хочется класть мост и насколько — перекладывать бамбук досками.
 const SPAN_PULL: f32 = 0.34;
 const REDECK_PULL: f32 = 0.30;
+/// За сколько до своего часа сна верящий в ров вспоминает про мост.
+const DUSK: f32 = 0.06;
+/// Как сильно тянет поднять мост на ночь: лечь, оставив его опущенным, не уснёшь.
+const HOIST_PULL: f32 = 1.5;
+/// Сколько тиков тянут верёвку.
+pub(crate) const HOIST_TICKS: u32 = 20;
 /// Сколько тиков кладут настил.
 pub(crate) const SPAN_TICKS: u32 = 120;
 
@@ -185,6 +191,53 @@ impl World {
         true
     }
 
+    /// Скоро ли этому человеку спать: тогда о мосте думают как о ночном.
+    fn near_bed(&self, s: &Settler) -> bool {
+        s.fatigue / 100.0 >= self.bedtime(s) / 100.0 - DUSK
+    }
+
+    /// Ночь у лагеря своя: когда спит или вот-вот ляжет хотя бы половина.
+    fn is_night(&self) -> bool {
+        let down = self.settlers.iter().filter(|s| s.asleep() || self.near_bed(s)).count();
+        down > 0 && 2 * down >= self.settlers.len()
+    }
+
+    /// Перед сном тот, кто верит в ров, идёт поднять опущенный мост: ночью к спящим не должно быть сухой дороги.
+    pub(crate) fn weigh_hoist(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if let Goal::Hoist(hex) = s.goal {
+            if self.bridge(hex).is_some_and(Bridge::down) {
+                options.push((s.goal, HOIST_PULL));
+            }
+            return;
+        }
+        if s.goal == Goal::Sleep || !s.believes(Rite::WaterHolds) || !self.near_bed(s) || !self.is_night() {
+            return;
+        }
+        if self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Hoist(_))) {
+            return;
+        }
+        let down = self.lifts.iter().filter(|&&h| self.bridge(h).is_some_and(Bridge::down));
+        if let Some(&hex) = down.min_by_key(|h| (h.distance(s.pos), h.q, h.r)) {
+            options.push((Goal::Hoist(hex), HOIST_PULL));
+        }
+    }
+
+    /// Поднять мост на ночь. Тихо: рядом уже спят.
+    pub(crate) fn hoist(&mut self, i: usize, hex: Hex) -> bool {
+        if self.settlers.iter().any(|s| s.pos == hex) {
+            return false;
+        }
+        let Some(b) = self.tiles.get_mut(&hex).and_then(|t| t.bridge.as_mut()).filter(|b| b.down()) else {
+            return false;
+        };
+        b.lift = Some(true);
+        self.stats.hauls += 1;
+        let name = self.settlers[i].name;
+        self.log(format!("{name}: мост поднят на ночь"));
+        true
+    }
+
     /// Подъёмный мост поднимают, когда рядом тень или навалилась тьма, и опускают, когда отпустило.
     /// Тянет верёвку тот, кто верит, что вода держит теней, и стоит неподалёку.
     pub(crate) fn haul(&mut self) {
@@ -193,8 +246,9 @@ impl World {
             let Some(bridge) = self.bridge(hex) else { continue };
             let threat = self.is_high() || self.shades.iter().any(|sh| sh.pos.distance(hex) <= crate::moat::SIGHT);
             let up = bridge.lift == Some(true);
-            // На настиле стоят — не поднимешь.
-            if up == threat || (threat && self.settlers.iter().any(|s| s.pos == hex)) {
+            // На настиле стоят — не поднимешь. Ночью, пока лагерь спит, мост не опускают.
+            let on = self.settlers.iter().any(|s| s.pos == hex);
+            if up == threat || (threat && on) || (!threat && self.is_night()) {
                 continue;
             }
             let hand = self.settlers.iter().position(|s| {

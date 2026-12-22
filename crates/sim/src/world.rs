@@ -3993,6 +3993,41 @@ mod tests {
     }
 
     #[test]
+    fn before_sleep_the_drawbridge_is_raised_and_stays_up_while_anyone_sleeps() {
+        use crate::bridge::{Bridge, Deck};
+        use crate::moat::Moat;
+        use crate::omen::Rite;
+        let mut world = river(1);
+        world.moat = Moat::Holds;
+        let ford = Hex::new(4, 2);
+        let axis = world.span_axis(ford, Deck::Cane).unwrap();
+        world.tiles.get_mut(&ford).unwrap().bridge = Some(Bridge { axis, deck: Deck::Cane, lift: Some(false) });
+        world.lifts.push(ford);
+        let o = world.settlers[0].omen_mut(Rite::WaterHolds);
+        (o.proven, o.faith) = (true, 1.0);
+        // Скоро спать: прежде чем лечь, верящий в ров идёт к мосту.
+        world.settlers[0].fatigue = crate::sleep::SLEEPY - 2.0;
+        world.sea.tide = crate::tide::Tide::Calm;
+        world.shades.clear();
+        until(&mut world, 3_000, "мост на ночь", |w| !w.bridge(ford).unwrap().down());
+        assert!(world.log.iter().any(|l| l.1.ends_with("мост поднят на ночь")), "{:?}", world.log);
+        until(&mut world, 3_000, "сон", |w| w.settlers[0].asleep());
+        // Ни тени, ни прилива, но человек спит — мост остаётся поднятым.
+        for _ in 0..200 {
+            world.shades.clear();
+            world.tick();
+        }
+        assert!(world.settlers[0].asleep() && !world.bridge(ford).unwrap().down());
+        // Выспался — и, проходя мимо, опускает.
+        (world.settlers[0].plan, world.settlers[0].goal, world.settlers[0].fatigue) =
+            (Default::default(), Goal::Idle, 0.0);
+        world.settlers[0].pos = Hex::new(3, 2);
+        (world.sea.tide, world.shades) = (crate::tide::Tide::Calm, Vec::new());
+        world.haul();
+        assert!(world.bridge(ford).unwrap().down());
+    }
+
+    #[test]
     fn shallows_are_forded_slowly_and_wet_the_feet() {
         let mut world = river(1);
         let (from, to) = (Hex::new(3, 0), Hex::new(6, -1));
