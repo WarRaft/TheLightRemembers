@@ -256,13 +256,13 @@ impl World {
             }
             _ => return,
         };
-        self.chance(i, truth, line, 0.01, 0.04);
+        self.chance(i, truth, line, true);
     }
 
     /// Дело сделано, а по пути вышло ещё что-то.
     pub(crate) fn surprise(&mut self, i: usize, action: Action) {
         if let Some((truth, line)) = self.telling_sort(i, action) {
-            self.chance(i, truth, line, 0.05, 0.25);
+            self.chance(i, truth, line, false);
         }
         let s = &self.settlers[i];
         let (truth, line) = match action {
@@ -292,11 +292,11 @@ impl World {
             },
             _ => return,
         };
-        self.chance(i, truth, line, 0.05, 0.25);
+        self.chance(i, truth, line, false);
     }
 
     /// Насколько охотно вещь выдаёт себя, у каждого мира своё и бросается один раз.
-    fn chance(&mut self, i: usize, truth: Truth, line: &'static str, min: f32, max: f32) {
+    fn chance(&mut self, i: usize, truth: Truth, line: &'static str, rare: bool) {
         let s = &self.settlers[i];
         if s.holds(truth) {
             return;
@@ -308,7 +308,8 @@ impl World {
             Truth::DenseClay => 302,
             _ => 300,
         };
-        let odds = min + (max - min) * noise::hash01(self.seed ^ 277, key, 0, 0);
+        let odds =
+            self.odds_of(if rare { crate::odds::Chance::RareAccident } else { crate::odds::Chance::Accident }, key);
         if noise::hash01(self.seed ^ 281, s.id as i64, self.tick as i64, key) >= odds {
             return;
         }

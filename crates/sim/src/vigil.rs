@@ -4,9 +4,19 @@
 //! Дорогу к кромке человек под чарами проходит медленно, и всё решает,
 //! есть ли рядом кто-то, кто не спит.
 
+use crate::house::HOME_RADIUS;
+use crate::odds::Chance;
 use crate::settler::Trait;
 use crate::society::Deed;
-use crate::{Goal, Hex, Settler, World, noise};
+use crate::{Goal, Hex, Piece, Settler, World, noise};
+
+/// Чем тьма достаёт: кошмаром, сном, что уводит от огня, или знакомым голосом.
+#[derive(Clone, Copy)]
+enum Woe {
+    Nightmare,
+    Walk,
+    Call,
+}
 
 const SHIFT_TICKS: u64 = 375;
 const OMEN_TICKS: u64 = 50;
@@ -204,31 +214,42 @@ impl World {
 
     // --- чары ---
 
-    /// Раз в несколько секунд тьма пробует кого-то достать.
-    fn omen(&mut self) {
-        let roll = |salt| noise::hash01(self.seed ^ 71, self.tick as i64, salt, 0);
-        // Пока кто-то не спит, тьма осторожнее.
-        let chance = if self.sentinel().is_some() { 0.13 } else { 0.22 };
-        if roll(0) > chance || self.settlers.iter().any(|s| s.spell.is_some()) {
+    /// Тьма достаёт того, кому и так тяжело, и у каждых чар своя причина. Кошмар снится тому,
+    /// у кого неспокойно на душе, и тому, кто спит на голой земле. Сон уводит того, кто лёг у самого края
+    /// света. Голос зовёт того, кто тоскует, а голосом неотпущенного погибшего — тем вернее.
+    /// Бросок только мерит, достала ли: спокойного, сытого сном в постели у огня она не трогает.
+    pub(crate) fn omen(&mut self) {
+        if self.settlers.iter().any(|s| s.spell.is_some()) {
             return;
         }
-        let kind = roll(1);
-        let sleepers: Vec<usize> = (0..self.settlers.len()).filter(|&i| self.settlers[i].asleep()).collect();
-        let pick = |all: &[usize]| all.get((roll(2) * all.len() as f32) as usize).copied();
-        if kind < 0.35 {
-            if let Some(i) = pick(&sleepers) {
-                self.nightmare(i);
+        // Пока кто-то не спит, тьма осторожнее.
+        let guard = if self.sentinel().is_some() { self.odds(Chance::Guarded) } else { 1.0 };
+        let restless = if self.restless().is_some() { 0.3 } else { 0.0 };
+        let mut worst: Option<(f32, usize, Woe)> = None;
+        for (i, s) in self.settlers.iter().enumerate() {
+            let bare = self.furniture_at(s.pos).is_none_or(|f| f.piece != Piece::Bed || !f.done);
+            let bare = if bare { 0.3 } else { 0.0 };
+            let edge = (s.pos.distance(Hex::ORIGIN) as f32 / HOME_RADIUS as f32).min(1.5);
+            let woes = [
+                (s.asleep(), s.strain / 100.0 + bare, Woe::Nightmare),
+                (s.asleep(), 0.6 * edge + 0.5 * bare, Woe::Walk),
+                (self.is_safe(s.pos), s.loneliness / 100.0 + restless, Woe::Call),
+            ];
+            for (open, dread, woe) in woes {
+                if open && worst.is_none_or(|w| dread > w.0) {
+                    worst = Some((dread, i, woe));
+                }
             }
-        } else if kind < 0.68 {
-            if let Some(i) = pick(&sleepers) {
-                self.sleepwalk(i);
-            }
-        } else {
-            // Голос слышат и те, кто не спит, в том числе дозорный.
-            let home: Vec<usize> = (0..self.settlers.len()).filter(|&i| self.is_safe(self.settlers[i].pos)).collect();
-            if let Some(i) = pick(&home) {
-                self.call(i);
-            }
+        }
+        let Some((dread, i, woe)) = worst else { return };
+        let roll = noise::hash01(self.seed ^ 71, self.tick as i64, 0, 0);
+        if roll >= self.odds(Chance::Omen) * guard * dread {
+            return;
+        }
+        match woe {
+            Woe::Nightmare => self.nightmare(i),
+            Woe::Walk => self.sleepwalk(i),
+            Woe::Call => self.call(i),
         }
     }
 
@@ -247,6 +268,7 @@ impl World {
 
     pub(crate) fn sleepwalk(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
+        // Куда уведёт сон, не угадать: может, и мимо дозорного.
         let turn = noise::hash01(self.seed ^ 73, self.tick as i64, i as i64, 0) * std::f32::consts::TAU;
         let (x, y) = pos.to_plane();
         let to = Hex::from_plane(x + turn.cos() * 28.0, y + turn.sin() * 28.0);
@@ -276,12 +298,12 @@ impl World {
         let (shade, to) = (shade.id, shade.pos);
 
         let s = &self.settlers[i];
-        let wits = if s.asleep() { 0.0 } else { 0.2 };
+        let wits = if s.asleep() { 0.0 } else { 0.8 };
         // Вещь погибшего на плечах напоминает, что тьма лжёт.
-        let keepsake = if s.garments.iter().any(|g| g.memory.is_some()) { 0.25 } else { 0.0 };
-        let careful = if s.is(Trait::Careful) { 0.25 } else { 0.0 };
-        let resists =
-            noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < 0.25 * s.courage() + wits + careful + keepsake;
+        let keepsake = if s.garments.iter().any(|g| g.memory.is_some()) { 1.0 } else { 0.0 };
+        let careful = if s.is(Trait::Careful) { 1.0 } else { 0.0 };
+        let odds = self.odds(Chance::Resist) * (s.courage() + wits + careful + keepsake);
+        let resists = noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < odds;
         if resists {
             let s = &mut self.settlers[i];
             s.feel(("голос из тьмы", -5.0), now + FEELING_TICKS);

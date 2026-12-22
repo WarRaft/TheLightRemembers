@@ -71,6 +71,7 @@ impl World {
         let now = self.tick;
         let roll = noise::normal(self.seed ^ 493, self.settlers[i].id as i64, now as i64, 0);
         let pick = noise::hash01(self.seed ^ 497, self.settlers[i].id as i64, now as i64, 0);
+        let count = self.odds(crate::odds::Chance::CountBySong);
         let s = &mut self.settlers[i];
         let fresh = s.watch.is_none();
         let musical = s.musical();
@@ -80,7 +81,7 @@ impl World {
             let bored = 1.0 + 0.4 * s.boredom / 100.0;
             let drift = (bored * (1.0 + 0.3 * roll)).clamp(0.5, 1.8);
             // Кто знает правило, поёт непременно, а иной поёт просто так.
-            let singing = s.song.is_some() && (rule.is_some() || pick < 0.3 + 0.5 * musical);
+            let singing = s.song.is_some() && (rule.is_some() || pick < count * (0.6 + musical));
             Watch { start: now, drift, sung: 0, singing }
         });
         if fresh && rule.is_some() {

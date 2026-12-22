@@ -509,8 +509,11 @@ impl World {
     /// Ладный стук радует, надоевший и бестолковый раздражают.
     fn listen_to(&mut self, j: usize, beats: Rhythm, surface: Surface, players: usize, sung: Option<(Melody, Theme)>) {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
-        let grumbles = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0) < 0.06;
+        let grumble = self.odds(crate::odds::Chance::Grumble);
+        let roll = noise::hash01(self.seed ^ 433, now as i64, j as i64, 0);
         let s = &mut self.settlers[j];
+        // Вслух ворчит тот, кому и так невмоготу: устал или стук приелся.
+        let grumbles = roll < grumble * (1.0 + 3.0 * s.fatigue / 100.0 + 4.0 * s.weary(beats));
         // Ладная песня поднимает и стук, а нестройная тянет вниз.
         let voice = sung.map_or(0.0, |(m, _)| 0.3 * (s.fancies(m, Some(beats)) - 0.55));
         let (joy, weary) = (s.relishes(beats) + surface.depth() + 0.05 * (players - 1) as f32 + voice, s.weary(beats));
@@ -555,6 +558,7 @@ impl World {
         self.settlers[i].drummed_at = Some(self.tick);
         let (Some(tune), pos) = (self.settlers[i].tune, self.settlers[i].pos) else { return };
         let name = self.settlers[i].name;
+        let take = self.odds(crate::odds::Chance::TakeUp);
         for j in 0..self.settlers.len() {
             let seed = self.seed ^ noise::hash(439, j as i64, self.tick as i64, 0);
             let s = &mut self.settlers[j];
@@ -563,7 +567,7 @@ impl World {
             if !near
                 || s.relishes(tune.beats) < 0.65
                 || !better(s)
-                || noise::hash01(seed, 1, 0, 0) > 0.2 + 0.5 * s.musical()
+                || noise::hash01(seed, 1, 0, 0) > take * (0.4 + s.musical())
             {
                 continue;
             }

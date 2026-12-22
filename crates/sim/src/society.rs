@@ -523,8 +523,9 @@ impl World {
         let o = &self.settlers[j];
         let regard = self.regard(o.id, by);
         let softened = o.grudges.iter().any(|g| g.by == by && g.softened);
-        let chance =
-            0.6 + (regard.liking + regard.trust) / 250.0 - o.hurt_by(by) / 110.0 + if softened { 0.25 } else { 0.0 };
+        let chance = self.odds(crate::odds::Chance::Accept) + (regard.liking + regard.trust) / 250.0
+            - o.hurt_by(by) / 110.0
+            + if softened { 0.25 } else { 0.0 };
         self.luck(by, o.id, start) < chance
     }
 
@@ -558,7 +559,8 @@ impl World {
     pub(crate) fn mediate(&mut self, i: usize, j: usize, other: u32, start: u64) {
         let (me, sore) = (self.settlers[i].id, self.settlers[j].id);
         let regard = self.regard(sore, me);
-        let heard = self.luck(me, sore, start) < 0.5 + regard.trust / 150.0 + regard.respect / 250.0;
+        let heard = self.luck(me, sore, start)
+            < self.odds(crate::odds::Chance::Heard) + regard.trust / 150.0 + regard.respect / 250.0;
         let cool = self.tick + COOL_TICKS;
         for g in self.settlers[j].grudges.iter_mut().filter(|g| g.by == other) {
             if heard {

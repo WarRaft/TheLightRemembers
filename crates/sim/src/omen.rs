@@ -142,7 +142,8 @@ impl World {
         if s.believes(Rite::SowingSong) {
             return true;
         }
-        noise::hash01(self.seed ^ 503, s.id as i64, self.tick as i64, 0) < 0.15 + 0.35 * s.musical()
+        noise::hash01(self.seed ^ 503, s.id as i64, self.tick as i64, 0)
+            < self.odds(crate::odds::Chance::SowSong) * (0.43 + s.musical())
     }
 
     /// Сколько тиков займёт посадка: верящий сперва поёт.

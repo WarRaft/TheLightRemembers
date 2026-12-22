@@ -94,9 +94,11 @@ impl World {
 
     pub(crate) fn burst(&mut self, i: usize) {
         let s = &self.settlers[i];
-        let roll = noise::hash(self.seed ^ 101, s.id as i64, self.tick as i64, 0);
+        let roll = noise::hash01(self.seed ^ 101, s.id as i64, self.tick as i64, 0);
+        // Уйти тянет того, кому одиноко и среди людей.
+        let leave = self.odds(crate::odds::Chance::Leave) * (0.5 + s.loneliness / 100.0);
         let kind = match () {
-            _ if roll.is_multiple_of(4) => Outburst::Leave,
+            _ if roll < leave => Outburst::Leave,
             _ if s.is(Trait::Grumpy) || s.is(Trait::Brave) => Outburst::Rage,
             _ if s.is(Trait::Kind) || s.is(Trait::Chatty) => Outburst::Cry,
             _ => Outburst::Silence,
@@ -161,7 +163,8 @@ impl World {
     pub(crate) fn comfort(&mut self, i: usize, j: usize, start: u64) {
         let (me, id) = (self.settlers[i].id, self.settlers[j].id);
         let trust = self.regard(id, me).trust;
-        let open = noise::hash01(self.seed ^ 103, me as i64, id as i64, start as i64) < 0.6 + trust / 150.0;
+        let open = noise::hash01(self.seed ^ 103, me as i64, id as i64, start as i64)
+            < self.odds(crate::odds::Chance::OpenUp) + trust / 150.0;
         let now = self.tick;
         let o = &mut self.settlers[j];
         o.comforted_at = Some(now);

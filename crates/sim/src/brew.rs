@@ -53,6 +53,11 @@ impl Settler {
     pub fn drunk(&self) -> bool {
         self.tipsy > DRUNK
     }
+
+    /// Насколько пьян сверх того, когда начинает шатать: 0 — только что, 1 — в стельку.
+    pub fn drunkenness(&self) -> f32 {
+        ((self.tipsy - DRUNK) / (100.0 - DRUNK)).clamp(0.0, 1.0)
+    }
 }
 
 impl World {
@@ -259,14 +264,16 @@ impl World {
         self.change_bond(me, other, 2.0);
         // Обиды под хмельком прощают легче, но не любую и не всегда.
         let sore = (self.settlers[i].hurt_by(other), self.settlers[j].hurt_by(me));
-        if sore.0.max(sore.1) > 0.0 && peace < 0.6 {
+        if sore.0.max(sore.1) > 0.0 && peace < self.odds(crate::odds::Chance::MakePeace) {
             let (a, b) = if sore.1 >= sore.0 { (i, j) } else { (j, i) };
             self.make_up(a, b, true);
             self.settlers[i].speech = Some(("Да ладно тебе, забыли!", now + 50));
         } else if let Some(trust) = self.artisan_for(&self.settlers[i], &self.settlers[j]) {
             self.recommend(j, trust);
             self.settlers[i].speech = Some(("А знаешь, кто у нас умелец?", now + 50));
-        } else if gossip < 0.3 && self.settlers[i].grudges.iter().any(|g| g.by != other) {
+        } else if gossip < self.odds(crate::odds::Chance::Gossip)
+            && self.settlers[i].grudges.iter().any(|g| g.by != other)
+        {
             // Что у трезвого на уме.
             self.settlers[i].speech = Some(("А я ведь не забыл обиду…", now + 50));
             self.tell_tales(i, j);
@@ -284,10 +291,20 @@ impl World {
                 continue;
             }
             let (now, until, name) = (self.tick, self.tick + FEELING_TICKS, s.name);
-            let (me, sodden) = (s.id, s.tipsy > SODDEN);
+            let (me, sodden, drunk) = (s.id, s.tipsy > SODDEN, s.drunkenness());
             let roll = noise::hash01(self.seed ^ 457, me as i64, now as i64, 0);
-            // Ноги больше не держат: спят там, где упали.
-            if (sodden && (s.fatigue > 55.0 || roll > 0.9)) && s.outburst.is_none() && s.carry.is_none() {
+            // Чем больше выпил, тем чаще чудит.
+            let much = 0.5 + drunk;
+            let [retch, hiccup, fond, wobble] = [
+                crate::odds::Chance::Retch,
+                crate::odds::Chance::Hiccup,
+                crate::odds::Chance::Fond,
+                crate::odds::Chance::Wobble,
+            ]
+            .map(|c| self.odds(c) * much);
+            let fell = roll < self.odds(crate::odds::Chance::PassOut) * much * 2.0;
+            // Ноги больше не держат: спят там, где упали. Уставшего валит наверняка, а бодрого — смотря сколько выпил.
+            if (sodden && (s.fatigue > 55.0 || fell)) && s.outburst.is_none() && s.carry.is_none() {
                 self.rethink(i);
                 let s = &mut self.settlers[i];
                 (s.goal, s.plan) = (Goal::Sleep, [Action::Sleep].into());
@@ -297,7 +314,7 @@ impl World {
                 continue;
             }
             let line = match () {
-                _ if sodden && roll < 0.10 => {
+                _ if sodden && roll < retch => {
                     let s = &mut self.settlers[i];
                     s.hunger = (s.hunger + 18.0).min(100.0);
                     s.thirst = (s.thirst + 15.0).min(100.0);
@@ -305,15 +322,15 @@ impl World {
                     s.feel(("всё обратно", -6.0), until);
                     "Ой… мне нехорошо…"
                 }
-                _ if roll < 0.28 => "Ик!",
-                _ if roll < 0.36 => {
+                _ if roll < retch + hiccup => "Ик!",
+                _ if roll < retch + hiccup + fond => {
                     let pos = self.settlers[i].pos;
                     let near = |o: &&Settler| o.id != me && !o.asleep() && o.pos.distance(pos) <= 3;
                     let Some(dear) = self.settlers.iter().find(near).map(|o| o.id) else { continue };
                     self.change_bond(me, dear, 2.0);
                     "Я вас всех так люблю!"
                 }
-                _ if roll < 0.42 => "Земля, стой смирно…",
+                _ if roll < retch + hiccup + fond + wobble => "Земля, стой смирно…",
                 _ => continue,
             };
             self.settlers[i].speech = Some((line, now + 30));
@@ -327,10 +344,13 @@ impl World {
             return false;
         }
         let roll = noise::hash(self.seed ^ 461, s.id as i64, self.tick as i64, 0);
-        match roll % 10 {
-            0..=2 => true,
-            3..=4 => {
-                let aside = s.pos.neighbors()[(roll / 10 % 6) as usize];
+        let (much, odds) = (0.5 + s.drunkenness(), noise::hash01(roll, 1, 0, 0));
+        let (stand, reel) =
+            (self.odds(crate::odds::Chance::Stagger) * much, self.odds(crate::odds::Chance::Reel) * much);
+        match () {
+            _ if odds < stand => true,
+            _ if odds < stand + reel => {
+                let aside = s.pos.neighbors()[(roll % 6) as usize];
                 let open = self.tiles.get(&aside).is_some_and(|t| t.terrain.passable());
                 // К огню и во тьму ноги всё же не несут.
                 if open && self.is_safe(aside) && !self.blocked(aside) && aside != Hex::ORIGIN {

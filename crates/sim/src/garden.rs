@@ -36,7 +36,7 @@ impl World {
             return;
         }
         // Насколько семена живучи, у каждого мира своё.
-        let odds = 0.02 + 0.08 * noise::hash01(self.seed ^ 293, 0, 0, 0);
+        let odds = self.odds(crate::odds::Chance::SeedTakes);
         let roll = noise::hash(self.seed ^ 307, s.id as i64, self.tick as i64, 0);
         let hex = s.pos.neighbors()[(roll % 6) as usize];
         if noise::hash01(roll, 1, 0, 0) < odds && self.arable(hex) {
@@ -78,7 +78,9 @@ impl World {
         }
         let sprout = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.young && t.growth >= SPROUT);
         let near = s.pos.neighbors().iter().chain([&s.pos]).any(sprout);
-        if near && noise::hash01(self.seed ^ 311, s.id as i64, self.tick as i64, 0) < 0.15 {
+        if near
+            && noise::hash01(self.seed ^ 311, s.id as i64, self.tick as i64, 0) < self.odds(crate::odds::Chance::Sprout)
+        {
             self.discover(i, Truth::Sprouts, "наблюдение");
             self.stats.by_chance += 1;
             self.settlers[i].speech = Some(("Здесь лежал плод, а теперь росток!", self.tick + 50));

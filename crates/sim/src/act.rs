@@ -1284,7 +1284,13 @@ impl World {
         let luck = noise::hash01(self.seed ^ 59, me as i64, start, id as i64);
         let kind = if a.is(Trait::Kind) || b.is(Trait::Cheerful) { 0.1 } else { 0.0 };
         let sour = if b.is(Trait::Grumpy) { 0.12 } else { 0.0 };
-        let good = luck < 0.72 + bond / 400.0 + 0.15 * self.kinship(a, b) + (b.mood() - 55.0) / 250.0 + kind - sour;
+        let good = luck
+            < self.odds(crate::odds::Chance::TalkGoes)
+                + bond / 400.0
+                + 0.15 * self.kinship(a, b)
+                + (b.mood() - 55.0) / 250.0
+                + kind
+                - sour;
 
         // Рассказать можно только то, что знаешь, а спросить — только у того, кто знает.
         let lesson = match talk.lore {
@@ -1499,7 +1505,7 @@ impl World {
         if matches!(thing, Thing::Clay | Thing::Turf) {
             return self.dig(i, hex);
         }
-        let roll = noise::hash(self.seed ^ 263, hex.q as i64, hex.r as i64, self.tick as i64);
+        let logs = self.tiles.get(&hex).map_or(1, |t| self.trunk_logs(t.breed));
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         match (tool, thing) {
@@ -1511,7 +1517,7 @@ impl World {
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {
                 tile.surface();
-                tile.logs = 1 + (roll % 3) as u32;
+                tile.logs = logs;
             }
             _ => {
                 let Some((item, amount)) = thing.gives(tool) else { return };

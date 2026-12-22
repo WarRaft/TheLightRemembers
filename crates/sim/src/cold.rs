@@ -13,9 +13,8 @@ use crate::{Goal, Hex, Settler, World, noise};
 
 /// Как часто бросают кубик: не простыл ли.
 const CHECK: u64 = 50;
-/// Сколько надо накопить, чтобы простыть почти наверняка: при такой дозе шанс за бросок — `ODDS`.
+/// Сколько надо накопить, чтобы закашлять с шансом `Chance::Cold` за бросок.
 const DOSE: f32 = 900.0;
-const ODDS: f32 = 0.3;
 /// Насколько копится в сухой одежде на лютом холоде: в мокрой — сколько холода вокруг.
 const DRY: f32 = 0.2;
 /// Как быстро накопленное отпускает, пока сухой, не мёрзнешь и рядом никто не кашляет.
@@ -91,7 +90,7 @@ impl World {
     /// Что делал, то и копится: сидел в мокром, мёрз, был вплотную к кашляющему. От накопленного
     /// растёт шанс простыть, а бросок решает, обошлось ли. Высушился и согрелся — накопленное уходит.
     pub(crate) fn spread(&mut self) {
-        let dose = self.dose();
+        let (dose, cough) = (self.dose(), self.odds(crate::odds::Chance::Cold));
         let check = self.tick.is_multiple_of(CHECK);
         for i in 0..self.settlers.len() {
             let s = &self.settlers[i];
@@ -118,7 +117,7 @@ impl World {
             let ease = if chilled == 0.0 && near == 0.0 { EASE } else { 0.0 };
             s.chill_dose = (s.chill_dose + chilled - ease).max(0.0);
             s.near_dose = (s.near_dose + near - ease).max(0.0);
-            let odds = ODDS * ((s.chill_dose + s.near_dose) / dose).powi(2);
+            let odds = cough * ((s.chill_dose + s.near_dose) / dose).powi(2);
             if !check || roll >= odds {
                 continue;
             }

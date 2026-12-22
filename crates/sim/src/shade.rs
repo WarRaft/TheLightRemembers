@@ -298,7 +298,7 @@ impl World {
     }
 
     fn snuff(&mut self, k: usize, i: usize) {
-        let odds = 0.7 * self.shades[k].might / self.settlers[i].might();
+        let odds = self.odds(crate::odds::Chance::Snuff) * self.shades[k].might / self.settlers[i].might();
         // Тлеет дольше, чем живут во тьме.
         let until = self.tick + 1_000;
         if self.fate(self.shades[k].id, 0) >= odds {
@@ -323,7 +323,7 @@ impl World {
     fn pounce(&mut self, k: usize, i: usize) {
         let s = &self.settlers[i];
         let armor: f32 = s.garments.iter().map(|g| g.kind.armor()).sum();
-        let odds = 0.75 * (1.0 - 0.5 * armor) * self.shades[k].might / s.might();
+        let odds = self.odds(crate::odds::Chance::Pounce) * (1.0 - 0.5 * armor) * self.shades[k].might / s.might();
         if self.fate(self.shades[k].id, 1) >= odds {
             self.shades[k].recoil(STUN_TICKS, 40);
             self.settlers[i].speech = Some(("Не трогай!", self.tick + 20));
@@ -399,7 +399,8 @@ impl World {
             let spots = at.neighbors().into_iter().filter(|&h| h != Hex::ORIGIN && !self.rocky(h));
             self.shades[k].pos = spots.min_by_key(|h| (h.distance(pos), h.q, h.r)).unwrap_or(pos);
         }
-        let odds = 0.10 * self.shades[k].might / self.settlers[i].might() * (1.0 - self.shades[k].melt / MELT_MAX);
+        let odds = self.odds(crate::odds::Chance::SlipFree) * self.shades[k].might / self.settlers[i].might()
+            * (1.0 - self.shades[k].melt / MELT_MAX);
         if self.tick.is_multiple_of(WRESTLE_TICKS as u64) && self.fate(id, 3) < odds {
             self.shades[k].held = None;
             self.shades[k].recoil(0, 120);
@@ -415,7 +416,8 @@ impl World {
         let Some(k) = self.shades.iter().position(|x| x.grip == Some(id)) else {
             return true;
         };
-        if self.fate(id, 4) >= 0.16 * (1.0 + armor) * s.might() / self.shades[k].might {
+        if self.fate(id, 4) >= self.odds(crate::odds::Chance::Wrest) * (1.0 + armor) * s.might() / self.shades[k].might
+        {
             return false;
         }
         self.shades[k].recoil(STUN_TICKS * 2, 120);
@@ -435,7 +437,7 @@ impl World {
             return false;
         }
         let busy = if shade.stun > 0 || shade.grip.is_some() { 0.3 } else { 0.0 };
-        if self.fate(id, 5) >= 0.45 * might / shade.might + busy {
+        if self.fate(id, 5) >= self.odds(crate::odds::Chance::Seize) * might / shade.might + busy {
             self.shades[k].recoil(0, 60);
             let rest = self.tick + REST;
             self.settlers[i].given_up.push((Goal::Catch(id), rest));

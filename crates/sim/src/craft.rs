@@ -350,7 +350,8 @@ impl World {
     pub(crate) fn hunch_at(&self, i: usize, aspect: Aspect) -> u8 {
         let s = &self.settlers[i];
         // Руки у пьяного не слушаются, даже если он мастер.
-        if s.drunk() && noise::hash01(self.seed ^ 443, s.id as i64, self.tick as i64, aspect as i64) < 0.4 {
+        let fumble = self.odds(crate::odds::Chance::Fumble) * (0.5 + s.drunkenness());
+        if s.drunk() && noise::hash01(self.seed ^ 443, s.id as i64, self.tick as i64, aspect as i64) < fumble {
             return 1 + (self.tick % 2) as u8;
         }
         if s.knows_how(aspect) {
@@ -397,10 +398,11 @@ impl World {
             self.settlers[j].rely(craft, me, now);
         }
         // Со стороны за раз подмечают что-то одно, и то если дело по душе.
+        let odds = self.odds(crate::odds::Chance::Heed);
         for j in near {
             let seed = self.seed;
             let s = &mut self.settlers[j];
-            let heed = 0.10 + 0.40 * s.fondness(Pursuit::Making).clamp(0.0, 1.0);
+            let heed = odds * (0.25 + s.fondness(Pursuit::Making).clamp(0.0, 1.0));
             if noise::hash01(seed ^ 311, s.id as i64, now as i64, 0) >= heed {
                 continue;
             }

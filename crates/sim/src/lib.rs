@@ -22,6 +22,7 @@ mod mind;
 pub mod moat;
 pub mod mound;
 pub mod noise;
+pub mod odds;
 mod oil;
 pub mod omen;
 pub mod ore;

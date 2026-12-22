@@ -47,7 +47,6 @@ const NOISY: u32 = 4;
 /// На сколько шагов дальше людей слышат тени.
 const KEEN: u32 = 3;
 /// Как часто тень вздрагивает от шума, за тик при шуме над самым ухом, и сколько потом бежит.
-const STARTLE: f32 = 0.05;
 const STARTLED: u32 = 40;
 
 /// Как тени относятся к шуму в этом мире.
@@ -139,7 +138,9 @@ impl World {
         if self.hark != Hark::Flee || heard <= HEED || shade.nerve >= 100.0 || shade.grip.is_some() {
             return;
         }
-        if noise::hash01(self.seed ^ 511, self.tick as i64, shade.id as i64, 0) < STARTLE * heard {
+        if noise::hash01(self.seed ^ 511, self.tick as i64, shade.id as i64, 0)
+            < self.odds(crate::odds::Chance::Startle) * heard
+        {
             self.shades[k].scare = self.shades[k].scare.max(STARTLED);
         }
     }
@@ -201,6 +202,7 @@ impl World {
     pub(crate) fn saw_shade(&mut self, i: usize, loud: bool, went: bool) {
         let (now, name) = (self.tick, self.settlers[i].name);
         let roll = noise::hash01(self.seed ^ 513, self.tick as i64, self.settlers[i].id as i64, 0);
+        let doubt = self.odds(crate::odds::Chance::Doubt);
         let s = &mut self.settlers[i];
         if s.settled_hark() {
             return;
@@ -208,7 +210,7 @@ impl World {
         let was = (s.believes(Rite::NoiseWards), s.believes(Rite::NoiseLures));
         // Верящий половину несходящегося пропускает мимо, а любопытный замечает всё.
         let against = (was.0 && loud != went) || (was.1 && loud == went);
-        if against && !s.is(Trait::Curious) && roll < 0.5 {
+        if against && !s.is(Trait::Curious) && roll < doubt {
             return;
         }
         let tally = if loud { &mut s.heed.loud } else { &mut s.heed.quiet };

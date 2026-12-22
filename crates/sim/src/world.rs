@@ -3761,13 +3761,20 @@ mod tests {
         let s = &mut world.settlers[0];
         (s.tipsy, s.fatigue, s.hunger, s.carry) = (60.0, 10.0, 10.0, None);
         assert!(s.drunk());
-        let mut slips = 0;
-        for _ in 0..200 {
-            world.tick += 1;
-            slips += world.reel_aside(0) as u32;
-            assert!(world.is_safe(world.settlers[0].pos), "во тьму ноги не несут");
-        }
-        assert!((60..140).contains(&slips), "{slips}");
+        // Чем больше выпил, тем больше шатает.
+        let reel = |world: &mut World, tipsy: f32| {
+            world.settlers[0].tipsy = tipsy;
+            let mut slips = 0;
+            for _ in 0..400 {
+                world.tick += 1;
+                slips += world.reel_aside(0) as u32;
+                assert!(world.is_safe(world.settlers[0].pos), "во тьму ноги не несут");
+            }
+            slips
+        };
+        let (tipsy, sodden) = (reel(&mut world, 50.0), reel(&mut world, 95.0));
+        assert!(tipsy > 40 && sodden > tipsy + 60, "{tipsy} {sodden}");
+        world.settlers[0].tipsy = 60.0;
         // И мастер с пьяных глаз ошибается.
         for aspect in Craft::Brewing.aspects() {
             world.settlers[0].retain(*aspect, 0, Source::Seen, 1, true);
@@ -4219,6 +4226,33 @@ mod tests {
         world.rest_when_ill(i, &mut options);
         assert!(options.iter().any(|o| o.0 == Goal::Return && o.1 > 0.4));
         assert!(options.iter().any(|o| matches!(o.0, Goal::Explore(..)) && o.1 < 0.2));
+    }
+
+    #[test]
+    fn the_dark_reaches_only_those_already_troubled() {
+        let mut world = river(1);
+        world.spawn(Hex::new(2, 0));
+        for (k, s) in world.settlers.iter_mut().enumerate() {
+            (s.strain, s.loneliness, s.pos) = (0.0, 0.0, Hex::new(1 + k as i32, 0));
+        }
+        // Спокойным и бодрым у огня тьме не за что зацепиться.
+        for k in 1..=2_000 {
+            world.tick = k * 50;
+            world.omen();
+        }
+        assert!(world.settlers.iter().all(|s| s.spell.is_none()) && !world.log.iter().any(|l| l.1.contains("кошмар")));
+        // Измученный бедами, уснувший на голой земле, видит кошмар.
+        let s = &mut world.settlers[0];
+        (s.strain, s.plan, s.work) = (90.0, [Action::Sleep].into(), 1);
+        for k in 2_001..=6_000 {
+            world.tick = k * 50;
+            world.settlers[0].work = 1;
+            world.omen();
+            if world.log.iter().any(|l| l.1.contains("кошмар")) {
+                break;
+            }
+        }
+        assert!(world.log.iter().any(|l| l.1.contains("кошмар")));
     }
 
     #[test]

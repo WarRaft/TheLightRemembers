@@ -331,13 +331,14 @@ impl World {
             s.feel(feeling, tick + FEELING_TICKS);
         }
         let (Some(song), pos, name) = (s.song, s.pos, s.name) else { return };
+        let take = self.odds(crate::odds::Chance::TakeUp);
         for j in 0..self.settlers.len() {
             let seed = self.seed ^ noise::hash(469, j as i64, self.tick as i64, 0);
             let s = &mut self.settlers[j];
             let near = j != i && !s.asleep() && s.pos.distance(pos) <= SIGHT;
             let theirs = s.fancies(song.melody, None);
             let better = s.song.is_none_or(|t| theirs > s.fancies(t.melody, None) + 0.05);
-            if !near || theirs < 0.62 || !better || noise::hash01(seed, 1, 0, 0) > 0.2 + 0.5 * s.musical() {
+            if !near || theirs < 0.62 || !better || noise::hash01(seed, 1, 0, 0) > take * (0.4 + s.musical()) {
                 continue;
             }
             let melody = song.melody.vary(seed);

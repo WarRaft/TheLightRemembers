@@ -204,7 +204,10 @@ impl World {
     /// Из горшка с жирным иногда капает в огонь.
     pub(crate) fn drip(&mut self, i: usize, kind: Kind) {
         let roll = noise::hash01(self.seed ^ 353, self.tick as i64, i as i64, 0);
-        if self.savour(Food { kind, stewed: true }).oily && roll < 0.35 && !self.settlers[i].holds(Truth::FatBurns) {
+        if self.savour(Food { kind, stewed: true }).oily
+            && roll < self.odds(crate::odds::Chance::Drip)
+            && !self.settlers[i].holds(Truth::FatBurns)
+        {
             self.flare(i);
         }
     }

@@ -64,7 +64,9 @@ impl World {
         let (tide, ticks, news) = match self.sea.tide {
             Tide::Calm => (Tide::Omen, between(150.0, 380.0, 0), "Пламя легло, стало тихо"),
             // Примета сбывается не всегда.
-            Tide::Omen if roll(1) < 0.18 => (Tide::Calm, between(500.0, 2_000.0, 2), "Пламя выпрямилось. Обошлось"),
+            Tide::Omen if roll(1) < self.odds(crate::odds::Chance::OmenPasses) => {
+                (Tide::Calm, between(500.0, 2_000.0, 2), "Пламя выпрямилось. Обошлось")
+            }
             Tide::Omen => (Tide::High, between(380.0, 1_150.0, 2), "Тьма навалилась"),
             // Квадрат: чаще коротко, но изредка затишье кажется бесконечным.
             Tide::High => (Tide::Calm, 900 + (roll(3).powi(2) * 4_200.0) as u64, "Тьма отступила"),

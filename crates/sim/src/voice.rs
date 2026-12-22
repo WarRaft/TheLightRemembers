@@ -87,7 +87,7 @@ impl World {
             return;
         }
         let rested = s.sang_at.is_none_or(|at| self.tick > at + REST);
-        let urge = 0.025 * (0.3 + s.musical()) * (0.5 + s.ardour + s.hush / 100.0);
+        let urge = self.odds(crate::odds::Chance::Hum) * (0.3 + s.musical()) * (0.5 + s.ardour + s.hush / 100.0);
         let roll = noise::hash01(self.seed ^ 479, s.id as i64, self.tick as i64, 0);
         if !rested || roll > urge || self.is_high() || self.hum_wakes(s) {
             return;

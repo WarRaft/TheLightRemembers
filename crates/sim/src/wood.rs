@@ -25,6 +25,14 @@ pub struct Breed {
     pub crown: Crown,
 }
 
+impl crate::World {
+    /// Сколько брёвен даёт поваленный ствол. Закон мира, свой у каждой породы:
+    /// одинаковые с виду деревья дают одинаково.
+    pub fn trunk_logs(&self, breed: Breed) -> u32 {
+        1 + (crate::noise::hash(self.seed ^ 599, breed.index() as i64, 0, 0) % 3) as u32
+    }
+}
+
 /// Столько палок оставляют на факелы.
 pub(crate) const TORCH_STICKS: u32 = 4;
 

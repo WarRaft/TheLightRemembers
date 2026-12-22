@@ -25,8 +25,6 @@ pub(crate) const SLEEPY: f32 = 66.0;
 /// Со всеми ложатся и чуть раньше, а разбуженный досыпает.
 const WITH_ALL: f32 = 40.0;
 const DROWSY: f32 = 12.0;
-/// За тик, при шуме над самым ухом и обычной чуткости.
-const WAKE: f32 = 0.006;
 /// С какой громкости работа рядом раздражает и того, кто не спит.
 const RACKET: u32 = 5;
 const FEELING_TICKS: u64 = 1_500;
@@ -213,7 +211,7 @@ impl World {
         }
         let Some((who, level)) = self.heard(s.pos, s.id) else { return };
         let roll = noise::hash01(self.seed ^ 107, self.tick as i64, s.id as i64, 0);
-        if roll < WAKE * level * s.light_sleeper()
+        if roll < self.odds(crate::odds::Chance::Wake) * level * s.light_sleeper()
             && let Some(j) = self.settlers.iter().position(|o| o.id == who)
         {
             self.startle(i, j);
@@ -253,7 +251,8 @@ impl World {
         let ideas = [Truth::SleepApart, Truth::SleepTogether];
         let ideas = if apart { ideas } else { [ideas[1], ideas[0]] };
         let idea = ideas.into_iter().find(|&t| !s.holds(t));
-        let dawns = noise::hash01(self.seed ^ 313, self.tick as i64, s.id as i64, 0) < 0.4;
+        let dawns =
+            noise::hash01(self.seed ^ 313, self.tick as i64, s.id as i64, 0) < self.odds(crate::odds::Chance::Hush);
         if let Some(truth) = idea.filter(|_| dawns) {
             self.discover(i, truth, "открытие");
         }
