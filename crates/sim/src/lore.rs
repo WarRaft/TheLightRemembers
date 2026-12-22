@@ -364,13 +364,15 @@ pub enum Truth {
     ColdSpreads,
     /// Знак на коре хранит знание: письменность.
     Writing,
+    /// У дерева одна тень, хотя огней много: это притаилась тень.
+    Lurker,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 52] = [
+    pub const VITAL: [Truth; 53] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -423,6 +425,7 @@ impl Truth {
         Truth::ColdPasses,
         Truth::ColdSpreads,
         Truth::Writing,
+        Truth::Lurker,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -529,6 +532,7 @@ impl Truth {
             Truth::ColdPasses => ("кашель и озноб", "проходят в тепле и покое"),
             Truth::ColdSpreads => ("кашель соседа", "переходит к тем, кто рядом"),
             Truth::Writing => ("знак на коре", "хранит знание"),
+            Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
         };
         (what.into(), how)
     }

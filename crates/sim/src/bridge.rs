@@ -250,7 +250,7 @@ impl World {
             let Some(bridge) = self.bridge(hex) else { continue };
             let up = bridge.lift == Some(true);
             let near = if up { CLEAR } else { CLOSE };
-            let threat = self.is_high() || self.shades.iter().any(|sh| sh.pos.distance(hex) <= near);
+            let threat = self.is_high() || self.shades.iter().any(|sh| !sh.hidden() && sh.pos.distance(hex) <= near);
             // На настиле стоят — не поднимешь. Ночью, пока лагерь спит, мост не опускают.
             let on = self.settlers.iter().any(|s| s.pos == hex);
             if up == threat || (threat && on) || (!threat && self.is_night()) {

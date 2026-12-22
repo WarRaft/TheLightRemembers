@@ -26,7 +26,7 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
     if let Some((_, s)) = person.min_by(|a, b| a.0.total_cmp(&b.0)) {
         return someone(world, s);
     }
-    if let Some(s) = world.shades().iter().find(|s| near(view.shade(s)) < 0.7) {
+    if let Some(s) = world.shades().iter().find(|s| !s.hidden() && near(view.shade(s)) < 0.7) {
         return shade(world, s);
     }
     let hex = Hex::from_plane(at.x, at.y);

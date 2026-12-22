@@ -12,7 +12,7 @@
 
 use crate::lore::Truth;
 use crate::moat::Moat;
-use crate::odds::Law;
+use crate::odds::{Chance, Law};
 use crate::settler::{FEAR_MAX, Wear};
 use crate::society::Deed;
 use crate::{Goal, Hex, Terrain, World, noise};
@@ -51,6 +51,14 @@ const DASH_DARE: f32 = 0.6;
 const DASH_REACH: u32 = 6;
 /// Где держится тень, которая идёт за гасящей.
 const ESCORT_DISTANCE: u32 = 3;
+/// В тени дерева притаившаяся не тает, пока свет там не ярче этого.
+const LURK_DARE: f32 = 0.5;
+/// Как далеко она ищет дерево и как часто.
+const LURK_RANGE: i32 = 10;
+const LURK_TICKS: u64 = 20;
+/// Откуда и как часто люди могут заметить, что у дерева не та тень.
+const SPOT_RANGE: u32 = 4;
+const SPOT_TICKS: u64 = 10;
 /// Насколько растаяв, тень бросает затею, и насколько — добычу, которую уже тащит.
 const PRUDENCE: f32 = 0.55;
 const GREED: f32 = 0.75;
@@ -73,6 +81,10 @@ pub enum Knack {
     Pairs,
     /// Тень терпит свет недолго: выскакивает к кромке, хватает и уносит.
     Dash,
+    /// Двое гасят факелы у тех, кто идёт вместе, третья хватает.
+    Trios,
+    /// Тень распластывается у дерева, выдаёт себя за его тень и хватает подошедшего.
+    Ambush,
 }
 
 #[derive(Clone, Debug)]
@@ -102,8 +114,12 @@ pub struct Shade {
     pub drinks: Option<Hex>,
     /// Кого зовёт чужим голосом и до какого тика.
     pub calls: Option<(u32, u64)>,
-    /// За кем она идёт следом за гасящей.
+    /// За кем она идёт следом за гасящей, а гасящая — чей факел гасить первым.
     pub escort: Option<u32>,
+    /// Дерево, в тени которого она притаилась или к которому крадётся.
+    pub lurk: Option<Hex>,
+    /// Схватила из засады: держит крепче.
+    pub(crate) ambushed: bool,
     /// Бежала ли и была ли близко к людям в прошлый тик: так замечают перемену.
     pub(crate) seen: (bool, bool),
     /// Сколько тиков подряд стоит у самой воды.
@@ -131,14 +147,22 @@ impl Shade {
             drinks: None,
             calls: None,
             escort: None,
+            lurk: None,
+            ambushed: false,
             seen: (false, false),
             bank: 0,
             until: u64::MAX,
         }
     }
 
+    /// Лежит в тени дерева и выдаёт себя за неё.
+    pub fn hidden(&self) -> bool {
+        self.lurk == Some(self.pos)
+    }
+
     fn recoil(&mut self, stun: u32, scare: u32) {
         (self.nerve, self.windup, self.grip) = (0.0, 0, None);
+        (self.lurk, self.ambushed) = (None, false);
         (self.stun, self.scare) = (stun, self.scare.max(scare));
     }
 }
@@ -151,6 +175,7 @@ impl World {
         for k in 0..self.shades.len() {
             self.stalk(k);
             self.watch_bank(k);
+            self.spot_lurker(k);
         }
         self.dissolve();
         let (people, now) = (&self.settlers, self.tick);
@@ -209,6 +234,8 @@ impl World {
             >= self.law(match knack {
                 Knack::Pairs => Law::PairsAt,
                 Knack::Dash => Law::DashAt,
+                Knack::Trios => Law::TriosAt,
+                Knack::Ambush => Law::AmbushAt,
             })
     }
 
@@ -224,6 +251,8 @@ impl World {
         let line = match knack {
             Knack::Pairs => "Они теперь ходят парами!",
             Knack::Dash => "Она выскочила прямо на свет!",
+            Knack::Trios => "Гасят у обоих разом, а третья хватает!",
+            Knack::Ambush => "Она пряталась в тени дерева!",
         };
         self.settlers[i].speech = Some((line, self.tick + 40));
         let name = self.settlers[i].name;
@@ -251,7 +280,7 @@ impl World {
     }
 
     fn stalk(&mut self, k: usize) {
-        let glare = self.glare(self.shades[k].pos);
+        let glare = self.scorch(k);
         let (now, dash) = (self.tick, self.knows(Knack::Dash));
         let shade = &mut self.shades[k];
         shade.drinks = None;
@@ -281,7 +310,96 @@ impl World {
         if shade.grip.is_some() {
             return self.drag(k);
         }
+        if self.wait_in_tree(k) {
+            return;
+        }
         self.prowl(k);
+    }
+
+    /// Как быстро тает эта тень там, где стоит: в тени дерева притаившуюся неяркий свет не берёт.
+    fn scorch(&self, k: usize) -> f32 {
+        let shade = &self.shades[k];
+        if shade.hidden() && self.light(shade.pos) <= LURK_DARE { 0.0 } else { self.glare(shade.pos) }
+    }
+
+    /// Годится ли дерево, чтобы в его тени притаиться.
+    fn lurkable(&self, hex: Hex) -> bool {
+        let tree = self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Tree && !t.young);
+        tree && hex != Hex::ORIGIN && self.light(hex) <= LURK_DARE && !self.bars_shades(hex)
+    }
+
+    /// Дерево поближе к костру: туда люди и ходят за палками.
+    fn pick_tree(&self, k: usize) -> Option<Hex> {
+        let pos = self.shades[k].pos;
+        let taken = |h: Hex| self.shades.iter().any(|x| x.lurk == Some(h));
+        (-LURK_RANGE..=LURK_RANGE)
+            .flat_map(|q| (-LURK_RANGE..=LURK_RANGE).map(move |r| Hex::new(pos.q + q, pos.r + r)))
+            .filter(|&h| h.distance(pos) <= LURK_RANGE as u32 && self.lurkable(h) && !taken(h))
+            .min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r))
+    }
+
+    /// Крадётся к своему дереву или ждёт под ним, не шелохнувшись. Подошедшего вплотную без огня хватает сразу.
+    fn wait_in_tree(&mut self, k: usize) -> bool {
+        let Shade { lurk, pos, burnt, scare, until, .. } = self.shades[k];
+        let Some(tree) = lurk else {
+            return false;
+        };
+        if burnt || scare > 0 || until < self.tick || self.is_high() || !self.lurkable(tree) {
+            self.shades[k].lurk = None;
+            return false;
+        }
+        if pos != tree {
+            if (self.tick + k as u64).is_multiple_of(STEP_TICKS) {
+                self.creep(k, tree, 0, false);
+            }
+            return true;
+        }
+        let near = |s: &crate::Settler| s.pos.distance(tree) <= 1 && s.torch == 0 && !self.bars_shades(s.pos);
+        let prey = (0..self.settlers.len())
+            .filter(|&i| near(&self.settlers[i]) && self.gripped(self.settlers[i].id).is_none())
+            .min_by_key(|&i| self.settlers[i].id);
+        if let Some(i) = prey {
+            self.shades[k].ambushed = true;
+            self.pounce(k, i);
+            self.shades[k].lurk = None;
+        }
+        true
+    }
+
+    /// Стоящий рядом может заметить, что у дерева не та тень: огней много, а она одна и не дрожит.
+    /// Знающий примету замечает вчетверо вернее, а незнающий, насмотревшись, догадывается сам.
+    fn spot_lurker(&mut self, k: usize) {
+        if !self.shades[k].hidden() || !(self.tick + k as u64).is_multiple_of(SPOT_TICKS) {
+            return;
+        }
+        let tree = self.shades[k].pos;
+        let gloom = self.gloom();
+        let lamps = self.lamps.iter().filter(|l| l.radius(gloom).is_some_and(|r| r >= l.pos.distance(tree))).count();
+        let torches = self.settlers.iter().filter(|s| s.torch > 0 && s.glow() >= s.pos.distance(tree)).count();
+        let odds = self.odds(Chance::SpotLurk) * (lamps + torches).max(1) as f32;
+        let id = self.shades[k].id;
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            if s.asleep() || s.pos.distance(tree) > SPOT_RANGE {
+                continue;
+            }
+            let seen = if s.holds(Truth::Lurker) {
+                self.fate(s.id, 6 + id as i64) < (4.0 * odds).min(1.0)
+            } else if self.dawns(i, crate::odds::Glimpse::Truth(Truth::Lurker), odds) {
+                self.discover(i, Truth::Lurker, "догадка");
+                true
+            } else {
+                false
+            };
+            if seen {
+                self.shades[k].recoil(0, 120);
+                let s = &mut self.settlers[i];
+                s.speech = Some(("У дерева не та тень — там она!", self.tick + 40));
+                let name = s.name;
+                self.log(format!("{name} замечает тень в засаде"));
+                return;
+            }
+        }
     }
 
     fn prowl(&mut self, k: usize) {
@@ -292,8 +410,29 @@ impl World {
         else {
             return;
         };
+        // Гасящая из тройки сперва гасит тот факел, что ей достался.
+        let focus = (self.shades[k].ilk == Ilk::Snuffer)
+            .then_some(self.shades[k].escort)
+            .flatten()
+            .and_then(|id| self.settlers.iter().position(|s| s.id == id))
+            .filter(|&p| self.craving(k, p) > 0.0);
+        let (prey, gain) = focus.map_or((prey, gain), |p| (p, self.craving(k, p)));
         let escort = (gain <= 0.0).then(|| self.escorted(k)).flatten();
-        self.shades[k].escort = escort.map(|p| self.settlers[p].id);
+        self.shades[k].escort = focus.or(escort).map(|p| self.settlers[p].id);
+        // Хватающей некого схватить и не за кем идти — прячется в тени дерева у кромки.
+        let idle = gain <= 0.0 && escort.is_none() && self.shades[k].ilk == Ilk::Snatcher;
+        let free = !self.shades[k].burnt && self.shades[k].scare == 0 && self.shades[k].until >= self.tick;
+        if idle
+            && free
+            && !self.is_high()
+            && self.knows(Knack::Ambush)
+            && (self.tick + k as u64).is_multiple_of(LURK_TICKS)
+        {
+            self.shades[k].lurk = self.pick_tree(k);
+            if self.shades[k].lurk.is_some() {
+                return;
+            }
+        }
         let goal = self.settlers[escort.unwrap_or(prey)].pos;
         let quick = self.knows(Knack::Dash) && self.glare(pos) > 0.0;
         let (heard, loudest) = self.shade_hears(pos);
@@ -384,6 +523,7 @@ impl World {
     }
 
     fn snuff(&mut self, k: usize, i: usize) {
+        let focused = self.shades[k].escort == Some(self.settlers[i].id);
         let odds = self.odds(crate::odds::Chance::Snuff) * self.shades[k].might / self.settlers[i].might();
         // Тлеет дольше, чем живут во тьме.
         let until = self.tick + 1_000;
@@ -413,6 +553,30 @@ impl World {
         }
         if paired {
             self.notice_knack(Knack::Pairs, at);
+        }
+        if focused {
+            self.notice_knack(Knack::Trios, at);
+        }
+        self.call_a_third(k, i);
+    }
+
+    /// Погасили одному, а светит ещё друг: тройка зовёт другую гасящую на его факел.
+    fn call_a_third(&mut self, k: usize, i: usize) {
+        if !self.knows(Knack::Trios) {
+            return;
+        }
+        let (victim, at) = (self.settlers[i].id, self.settlers[i].pos);
+        let Some(friend) = self.settlers.iter().find(|o| o.id != victim && o.torch > 0 && o.pos.distance(at) <= 3)
+        else {
+            return;
+        };
+        let (friend, there) = (friend.id, friend.pos);
+        let other = (0..self.shades.len())
+            .filter(|&j| j != k && self.shades[j].ilk == Ilk::Snuffer && self.shades[j].grip.is_none())
+            .filter(|&j| self.shades[j].held.is_none() && self.shades[j].pos.distance(there) <= 12)
+            .min_by_key(|&j| (self.shades[j].pos.distance(there), self.shades[j].id));
+        if let Some(j) = other {
+            (self.shades[j].escort, self.shades[j].nerve, self.shades[j].scare) = (Some(friend), 100.0, 0);
         }
     }
 
@@ -447,6 +611,15 @@ impl World {
         self.log(line);
         if bright && self.knows(Knack::Dash) {
             self.notice_knack(Knack::Dash, at);
+        }
+        // Кто видел засаду со стороны, понимает, чем она выдала себя.
+        if self.shades[k].ambushed {
+            let victim = self.settlers[i].id;
+            let near = |s: &crate::Settler| s.id != victim && !s.asleep() && s.pos.distance(at) <= 8;
+            for s in self.settlers.iter_mut().filter(|s| near(s)) {
+                s.realize(Truth::Lurker, crate::lore::Source::Seen);
+            }
+            self.notice_knack(Knack::Ambush, at);
         }
         self.stress(i, 8.0);
     }
@@ -517,7 +690,9 @@ impl World {
         let Some(k) = self.shades.iter().position(|x| x.grip == Some(id)) else {
             return true;
         };
-        if self.fate(id, 4) >= self.odds(crate::odds::Chance::Wrest) * (1.0 + armor) * s.might() / self.shades[k].might
+        let firm = if self.shades[k].ambushed { 0.5 } else { 1.0 };
+        if self.fate(id, 4)
+            >= self.odds(crate::odds::Chance::Wrest) * (1.0 + armor) * s.might() / self.shades[k].might * firm
         {
             return false;
         }
@@ -714,7 +889,7 @@ impl World {
         };
         self.shades
             .iter()
-            .filter(|x| x.held.is_none() && x.scare == 0 && !x.burnt && near(x) <= 4 && bold(x))
+            .filter(|x| x.held.is_none() && x.scare == 0 && !x.burnt && !x.hidden() && near(x) <= 4 && bold(x))
             .min_by_key(|x| (x.grip.is_none(), near(x), x.id))
     }
 }

@@ -165,13 +165,17 @@ impl World {
 
     /// Есть ли тень на глазах у этого места.
     pub(crate) fn shade_in_sight(&self, at: Hex) -> bool {
-        self.shades.iter().any(|x| x.held.is_none() && x.pos.distance(at) <= SIGHT)
+        self.shades.iter().any(|x| x.held.is_none() && !x.hidden() && x.pos.distance(at) <= SIGHT)
     }
 
     /// Человек замечает яркое: тень шарахнулась прочь или подобралась близко. И помнит, шумели ли тогда.
     /// Шумно ли было, судят по тому, что слышно самим, а не тени.
     pub(crate) fn watch_shade(&mut self, k: usize) {
         let shade = &self.shades[k];
+        // Притаившуюся не видно: она для глаз — тень дерева.
+        if shade.hidden() {
+            return;
+        }
         let (pos, fled) = (shade.pos, shade.scare > 0 || shade.burnt);
         // Спокойно смотреть можно только с безопасного места, а не в работе на кромке.
         let looks = self.settlers.iter().enumerate().filter(|(_, s)| !s.asleep() && s.pos.distance(pos) <= SIGHT);

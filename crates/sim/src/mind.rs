@@ -405,7 +405,8 @@ impl World {
             return;
         }
         let rim = |x: &Shade| self.safe.iter().map(|h| h.distance(x.pos)).min().unwrap_or(u32::MAX);
-        let calm = |x: &&Shade| x.held.is_none() && x.scare == 0 && !x.burnt && x.pos.distance(s.pos) <= 10;
+        let calm =
+            |x: &&Shade| x.held.is_none() && x.scare == 0 && !x.burnt && !x.hidden() && x.pos.distance(s.pos) <= 10;
         for shade in self.shades.iter().filter(calm).filter(|x| rim(x) <= 4) {
             if let Some(eager) = self.hunts(s, shade) {
                 options.push((Goal::Catch(shade.id), 0.3 * eager * s.courage()));

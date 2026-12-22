@@ -2297,6 +2297,106 @@ mod tests {
     }
 
     #[test]
+    fn a_trio_douses_both_and_the_third_grabs() {
+        let douse = |dark: f32| {
+            let mut world = wilds(16);
+            world.dark = dark;
+            world.spawn(Hex::new(17, 0));
+            for s in &mut world.settlers {
+                s.torch = 400;
+            }
+            world.relight();
+            world.shades.push(Shade { nerve: 100.0, might: 1.5, ..Shade::new(98, Hex::new(15, -1)) });
+            world.shades.push(Shade { ilk: Ilk::Snuffer, ..Shade::new(96, Hex::new(24, 0)) });
+            for _ in 0..400 {
+                world.haunt();
+                world.relight();
+                world.tick += 1;
+                if world.stats.doused > 0 {
+                    break;
+                }
+                world.shades[0].nerve = 100.0;
+            }
+            assert_eq!(world.stats.doused, 1);
+            world
+        };
+        let lone = douse(0.0);
+        let friend = |w: &World| w.settlers.iter().find(|s| s.torch > 0).map(|s| s.id);
+        assert!(friend(&lone).is_some(), "друг ещё светит");
+        assert_ne!(lone.shades[1].escort, friend(&lone));
+        let trio = douse(World::new(1).law(crate::odds::Law::TriosAt));
+        assert_eq!(trio.shades[1].escort, friend(&trio), "вторую гасящую зовут на факел друга");
+        assert!(trio.shades[1].nerve >= 100.0);
+    }
+
+    /// Поле, у кромки темноты одно дерево, рядом хватающая и человек с факелом.
+    fn grove(ambush: bool) -> (World, Hex) {
+        let mut world = wilds(16);
+        let tree = Hex::new(10, 0);
+        let tile = world.tiles.get_mut(&tree).unwrap();
+        (tile.terrain, tile.young) = (Terrain::Tree, false);
+        world.settlers[0].torch = 400;
+        world.relight();
+        if ambush {
+            world.dark = World::new(1).law(crate::odds::Law::AmbushAt);
+        }
+        world.shades.push(Shade { ilk: Ilk::Snatcher, might: 1.5, ..Shade::new(98, Hex::new(13, 3)) });
+        (world, tree)
+    }
+
+    fn lurk(world: &mut World) {
+        for _ in 0..600 {
+            world.haunt();
+            world.tick += 1;
+            if world.shades[0].hidden() {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn a_shade_hides_in_a_trees_shadow_and_grabs_whoever_comes_close() {
+        let (mut plain, _) = grove(false);
+        lurk(&mut plain);
+        assert!(!plain.shades[0].hidden(), "не научившись, не прячутся");
+        let (mut world, tree) = grove(true);
+        world.spawn(Hex::new(14, 0));
+        world.settlers[1].torch = 400;
+        world.relight();
+        lurk(&mut world);
+        assert_eq!(world.shades[0].pos, tree, "легла в тени дерева");
+        assert!(world.threat_to(0).is_none() && !world.shade_in_sight(Hex::new(13, 0)), "и её не видно");
+        // Пошёл за палками без огня.
+        world.settlers[0].put_out();
+        world.settlers[0].pos = Hex::new(11, 0);
+        world.relight();
+        world.haunt();
+        world.tick += 1;
+        let shade = &world.shades[0];
+        assert_eq!(shade.grip, Some(world.settlers[0].id));
+        assert!(shade.ambushed && !shade.hidden());
+        assert!(world.settlers[1].holds(Truth::Lurker), "кто видел со стороны, понял");
+        assert_eq!(world.noticed, [crate::shade::Knack::Ambush]);
+    }
+
+    #[test]
+    fn whoever_knows_the_sign_spots_the_wrong_shadow() {
+        let (mut world, tree) = grove(true);
+        lurk(&mut world);
+        assert!(world.shades[0].hidden());
+        world.settlers[0].put_out();
+        world.settlers[0].pos = Hex::new(13, 0);
+        world.settlers[0].realize(Truth::Lurker, Source::Seen);
+        world.relight();
+        let spotted = (0..3_000).any(|_| {
+            world.haunt();
+            world.tick += 1;
+            !world.shades.iter().any(|s| s.pos == tree && s.hidden())
+        });
+        assert!(spotted && world.log.iter().any(|l| l.1.contains("замечает тень в засаде")));
+    }
+
+    #[test]
     fn darkness_cannot_erase_a_name() {
         let (mut world, _, outside, _) = abandoned_outpost();
         let grave = outside[0];

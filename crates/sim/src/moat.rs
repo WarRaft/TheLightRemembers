@@ -57,7 +57,10 @@ impl World {
     /// Уходит ли этот человек от тени через воду.
     pub(crate) fn trusts_water(&self, s: &Settler) -> bool {
         s.believes(Rite::WaterHolds)
-            && self.shades.iter().any(|x| x.held.is_none() && x.pos.distance(s.pos) <= SIGHT && !self.is_safe(s.pos))
+            && self
+                .shades
+                .iter()
+                .any(|x| x.held.is_none() && !x.hidden() && x.pos.distance(s.pos) <= SIGHT && !self.is_safe(s.pos))
     }
 
     /// Кто не спит и видит это место.

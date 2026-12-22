@@ -1095,6 +1095,19 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
             pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
         }
+        // Дерево с одной-единственной тенью, а в тени — глаза.
+        Note::Truth(Truth::Lurker) => {
+            let c = at + vec2(left, 0.0);
+            pen.oval(c + vec2(0.06, 0.05), vec2(0.07, 0.022), paint(0.10, 0.08, 0.14));
+            pen.limb(c + vec2(0.0, 0.05), c + vec2(0.0, -0.01), 0.018, paint(0.45, 0.30, 0.18));
+            pen.dot(c + vec2(0.0, -0.04), 0.045, paint(0.25, 0.45, 0.25));
+            for x in [0.05, 0.08] {
+                pen.dot(c + vec2(x, 0.05), 0.008, paint(0.95, 0.85, 0.40));
+            }
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
+            pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
+        }
         // Лапти над водой — и сухие лапти.
         Note::Truth(Truth::Barefoot) => {
             let boot = paint(0.62, 0.48, 0.30);

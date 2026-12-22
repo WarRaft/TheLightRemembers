@@ -357,26 +357,40 @@ impl View {
         let lamps = world.lamps().iter().enumerate().filter_map(|(i, lamp)| {
             let reach = lamp.radius(gloom)? as f32 * camera.zoom;
             let at: Vec2 = lamp.pos.to_plane().into();
-            Some(Fire { at: camera.to_screen(at), reach, sway: self.flicker(i as f32) })
+            Some(Fire { at: camera.to_screen(at), reach, sway: self.flicker(i as f32), carried: false })
         });
         let torches = world.settlers().iter().filter(|s| s.torch > 0).map(|s| {
             let sway = if s.lamp.is_some() { 1.0 } else { self.flicker(s.id as f32 + 0.5) };
-            Fire { at: camera.to_screen(self.body(s)), reach: (s.glow() as f32 - 0.5) * camera.zoom, sway }
+            Fire {
+                at: camera.to_screen(self.body(s)),
+                reach: (s.glow() as f32 - 0.5) * camera.zoom,
+                sway,
+                carried: true,
+            }
         });
         lamps.chain(torches).collect()
     }
 
     /// Тень дерева от каждого огня, что до него достаёт: чем дальше огонь, тем она длиннее и бледнее,
     /// и дрожит вместе с пламенем. Где огня нет, нет и тени.
-    fn tree_shadows(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile, fires: &[Fire]) {
+    /// Притаившаяся тень изображает только одну — от самого яркого из неподвижных огней, и та не дрожит
+    /// и не поворачивается за проходящим факелом.
+    fn tree_shadows(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile, fires: &[Fire], lurker: bool) {
         let roll = |salt| noise::hash01(salt, hex.q as i64, hex.r as i64, 0);
         // То же место и тот же рост, что и у самого дерева.
         let p = p + vec2(roll(1) - 0.5, roll(2) - 0.5) * z * 0.3;
         let size = z * (1.35 + 0.5 * roll(4));
         let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
-        for fire in fires {
+        let far = |fire: &Fire| (p - fire.at).length() / (fire.reach + z);
+        let fake = lurker.then(|| {
+            let still = fires.iter().filter(|f| !f.carried);
+            let fire = still.min_by(|a, b| far(a).total_cmp(&far(b)))?;
+            Some(Fire { reach: fire.reach.max((p - fire.at).length() * 1.25), sway: 1.0, ..*fire })
+        });
+        let fake: Vec<Fire> = fake.flatten().into_iter().collect();
+        for fire in if lurker { &fake[..] } else { fires } {
             let away = p - fire.at;
-            let far = away.length() / (fire.reach + z);
+            let far = far(fire);
             if far >= 1.0 || away.length() < 1.0 {
                 continue;
             }
@@ -548,7 +562,8 @@ impl View {
         for t in world.tablets() {
             things.push((t.pos.to_plane().into(), Thing::Tablet(t)));
         }
-        for s in world.shades() {
+        // Притаившуюся не видно: её выдаёт только тень дерева, которая лежит не так.
+        for s in world.shades().iter().filter(|s| !s.hidden()) {
             things.push((self.shade(s), Thing::Shade(s)));
         }
         for s in world.settlers() {
@@ -565,7 +580,8 @@ impl View {
                 && !tile.young
                 && camera.sees(p)
             {
-                self.tree_shadows(p, camera.zoom, *hex, tile, &fires);
+                let lurker = world.shades().iter().any(|s| s.hidden() && s.pos == *hex);
+                self.tree_shadows(p, camera.zoom, *hex, tile, &fires, lurker);
             }
         }
 
@@ -1614,10 +1630,13 @@ fn wading(world: &World, hex: Hex) -> u32 {
 }
 
 /// Огонь глазами тени дерева.
+#[derive(Clone, Copy)]
 struct Fire {
     at: Vec2,
     reach: f32,
     sway: f32,
+    /// Факел в руках: тень за ним поворачивается.
+    carried: bool,
 }
 
 fn shadow(p: Vec2, radius: f32) {

@@ -180,7 +180,7 @@ impl World {
     pub(crate) fn sight(&mut self, i: usize) {
         let (pos, now) = (self.settlers[i].pos, self.tick);
         let roll = noise::hash(self.seed ^ 67, now as i64, i as i64, 0);
-        let (line, feeling) = if self.shades.iter().any(|x| x.pos.distance(pos) <= KNOCK_RANGE) {
+        let (line, feeling) = if self.shades.iter().any(|x| !x.hidden() && x.pos.distance(pos) <= KNOCK_RANGE) {
             ("Кто там?", None)
         } else if roll.is_multiple_of(3) {
             let (line, feeling) = SIGHTS[(roll / 3 % SIGHTS.len() as u64) as usize];
@@ -280,7 +280,7 @@ impl World {
     pub(crate) fn call(&mut self, i: usize) {
         let s = &self.settlers[i];
         let (id, name, pos, now) = (s.id, s.name, s.pos, self.tick);
-        let near = |x: &&mut crate::Shade| x.scare == 0 && x.pos.distance(pos) <= VOICE_RANGE;
+        let near = |x: &&mut crate::Shade| x.scare == 0 && !x.hidden() && x.pos.distance(pos) <= VOICE_RANGE;
         let dear = self
             .settlers
             .iter()
