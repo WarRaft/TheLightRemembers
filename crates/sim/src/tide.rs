@@ -24,7 +24,7 @@ pub(crate) struct Sea {
 
 impl Sea {
     pub fn new(seed: u64) -> Self {
-        let until = 1_800 + noise::hash(seed ^ 89, 0, 0, 0) % 1_500;
+        let until = crate::odds::Law::FirstTide.of(seed, 0) as u64;
         Self { tide: Tide::Calm, until, level: 0.0, strength: 0.0, count: 0 }
     }
 }

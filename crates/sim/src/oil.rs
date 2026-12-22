@@ -8,7 +8,7 @@ use crate::craft::Craft;
 use crate::fruit::State;
 use crate::fruit::{Food, Kind};
 use crate::lore::{Thing, Tool, Truth};
-use crate::{Fruit, Goal, Hex, Item, Settler, World, noise};
+use crate::{Fruit, Goal, Hex, Item, Settler, World};
 
 /// Сколько огня в одной мере масла.
 pub(crate) const OIL_FIRE: f32 = 2.5;
@@ -203,10 +203,11 @@ impl World {
 
     /// Из горшка с жирным иногда капает в огонь.
     pub(crate) fn drip(&mut self, i: usize, kind: Kind) {
-        let roll = noise::hash01(self.seed ^ 353, self.tick as i64, i as i64, 0);
+        // Капает, может, и всякий раз, но заметят тем вернее, чем чаще варили жирное.
+        let odds = self.odds(crate::odds::Chance::Drip);
         if self.savour(Food { kind, stewed: true }).oily
-            && roll < self.odds(crate::odds::Chance::Drip)
             && !self.settlers[i].holds(Truth::FatBurns)
+            && self.dawns(i, crate::odds::Glimpse::Truth(Truth::FatBurns), odds)
         {
             self.flare(i);
         }

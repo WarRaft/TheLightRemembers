@@ -10,7 +10,7 @@ use crate::craft::Craft;
 use crate::fruit::State;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
-use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World};
 
 const FEELING_TICKS: u64 = 1_500;
 /// Дальше этого ради опыта не ходят.
@@ -310,7 +310,8 @@ impl World {
         };
         let odds =
             self.odds_of(if rare { crate::odds::Chance::RareAccident } else { crate::odds::Chance::Accident }, key);
-        if noise::hash01(self.seed ^ 281, s.id as i64, self.tick as i64, key) >= odds {
+        // Чем чаще случалось на глазах, тем вернее заметят.
+        if !self.dawns(i, crate::odds::Glimpse::Truth(truth), odds) {
             return;
         }
         self.discover(i, truth, "случай");

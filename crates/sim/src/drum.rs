@@ -9,7 +9,7 @@ use crate::clay::Crock;
 use crate::craft::{Aspect, Craft};
 use crate::lore::{Thing, Tool, Truth};
 use crate::settler::Wear;
-use crate::{Goal, Item, Settler, World, noise};
+use crate::{Goal, Item, Settler, World};
 
 /// Натянутая на горшок кожа.
 #[derive(Clone, Copy, Debug)]
@@ -27,7 +27,7 @@ impl World {
 
     /// Сколько раз можно постучать, пока кожа не лопнет.
     fn skin_lasts(&self) -> u32 {
-        14 + (14.0 * noise::hash01(self.seed ^ 463, 0, 0, 0)) as u32
+        crate::odds::Law::DrumSkin.whole(self.seed, 0)
     }
 
     /// Найдётся ли мех. Кто сам в плаще, возьмёт и последний, а остальным сперва нужно одеться.

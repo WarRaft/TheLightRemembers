@@ -250,10 +250,10 @@ impl World {
         let apart = s.cares(Value::Quiet) >= s.cares(Value::Joy);
         let ideas = [Truth::SleepApart, Truth::SleepTogether];
         let ideas = if apart { ideas } else { [ideas[1], ideas[0]] };
-        let idea = ideas.into_iter().find(|&t| !s.holds(t));
-        let dawns =
-            noise::hash01(self.seed ^ 313, self.tick as i64, s.id as i64, 0) < self.odds(crate::odds::Chance::Hush);
-        if let Some(truth) = idea.filter(|_| dawns) {
+        let Some(truth) = ideas.into_iter().find(|&t| !s.holds(t)) else { return };
+        // Каждый прерванный сон — ещё один повод задуматься.
+        let odds = self.odds(crate::odds::Chance::Hush);
+        if self.dawns(i, crate::odds::Glimpse::Truth(truth), odds) {
             self.discover(i, truth, "открытие");
         }
     }

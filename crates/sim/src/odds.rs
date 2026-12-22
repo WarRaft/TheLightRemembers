@@ -1,6 +1,6 @@
-//! Все шансы мира в одном месте.
+//! Все шансы и законы мира в одном месте.
 //!
-//! Ни один шанс не задан одним числом: у каждого — диапазон, а где в нём он окажется,
+//! Ни один шанс и ни один закон не задан одним числом: у каждого — диапазон, а где в нём он окажется,
 //! мир решает по сиду, один раз. Сам по себе шанс ничего не значит: на месте его домножают
 //! или дополняют причинами — сколько человек выпил, как устал, насколько дружен с другим.
 //! Беспричинных событий нет: бросок только мерит, чем кончилось то, что сделали.
@@ -184,7 +184,164 @@ impl Chance {
     }
 }
 
+/// Что человек видел, но ещё не понял: истину или тонкость ремесла.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glimpse {
+    Truth(crate::Truth),
+    Aspect(crate::craft::Aspect),
+}
+
+/// Закон мира: величина, которую мир выбирает по сиду один раз, в своих пределах. Одни законы
+/// ложатся куда угодно в диапазоне, у других («колокол») чаще середина, а края — редкость.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Law {
+    /// Сколько раз надо увидеть одно и то же, чтобы догадаться о нём вдвое вернее.
+    Familiar,
+    /// Сколько тиков плод лежит свежим, у каждого вида своё. Колокол.
+    FruitKeeps,
+    /// Сколько тиков сохнет плод на палке у огня.
+    FruitDries,
+    /// Сколько тиков бродит брага.
+    Ferments,
+    /// Сколько работ выдерживает топор и сколько брёвен — клин.
+    AxeLasts,
+    WedgeLasts,
+    /// Сколько раз можно постучать в барабан, пока кожа не лопнет.
+    DrumSkin,
+    /// Сколько тиков тлеет угольная куча и сколько остывает потом.
+    MoundBurns,
+    MoundCools,
+    /// Какую долю тепла теряет намокшая трава и намокший мех. Колокол.
+    SoakGrass,
+    SoakFur,
+    /// Сколько надо намёрзнуться в мокром, чтобы простуда стала вероятной. Колокол.
+    ColdDose,
+    /// Сколько брёвен даёт поваленный ствол, у каждой породы своё.
+    TrunkLogs,
+    /// Насколько жарко горит порода, к среднему. Колокол.
+    WoodHeat,
+    /// Через сколько тиков придёт первый прилив тьмы.
+    FirstTide,
+    /// Сколько тиков сохнет сырой горшок.
+    ClayDries,
+    /// Какую долю видов плодов сырыми не съесть.
+    Tough,
+    /// Где прибило валежник: доля открытых мест.
+    Deadwood,
+    /// Какая доля скал прячет руду, и какие из руд горят, а какие мягкие.
+    VeinShare,
+    OreBurns,
+    OreSoft,
+}
+
+impl Law {
+    pub const ALL: [Law; 21] = [
+        Law::Familiar,
+        Law::FruitKeeps,
+        Law::FruitDries,
+        Law::Ferments,
+        Law::AxeLasts,
+        Law::WedgeLasts,
+        Law::DrumSkin,
+        Law::MoundBurns,
+        Law::MoundCools,
+        Law::SoakGrass,
+        Law::SoakFur,
+        Law::ColdDose,
+        Law::TrunkLogs,
+        Law::WoodHeat,
+        Law::FirstTide,
+        Law::ClayDries,
+        Law::Tough,
+        Law::Deadwood,
+        Law::VeinShare,
+        Law::OreBurns,
+        Law::OreSoft,
+    ];
+
+    /// В каких пределах закон.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Law::Familiar => (5.0, 15.0),
+            Law::FruitKeeps => (6_000.0, 26_000.0),
+            Law::FruitDries => (700.0, 1_600.0),
+            Law::Ferments => (1_500.0, 3_000.0),
+            Law::AxeLasts => (18.0, 45.0),
+            Law::WedgeLasts => (4.0, 12.0),
+            Law::DrumSkin => (14.0, 28.0),
+            Law::MoundBurns => (1_200.0, 2_400.0),
+            Law::MoundCools => (400.0, 1_200.0),
+            Law::SoakGrass => (0.73, 0.97),
+            Law::SoakFur => (0.25, 0.65),
+            Law::ColdDose => (450.0, 1_350.0),
+            Law::TrunkLogs => (1.0, 3.0),
+            Law::WoodHeat => (0.44, 1.56),
+            Law::FirstTide => (1_800.0, 3_300.0),
+            Law::ClayDries => (500.0, 1_500.0),
+            Law::Tough => (0.15, 0.40),
+            Law::Deadwood => (0.01, 0.04),
+            Law::VeinShare => (0.08, 0.20),
+            Law::OreBurns => (0.15, 0.50),
+            Law::OreSoft => (0.10, 0.35),
+        }
+    }
+
+    /// Чаще ли середина, чем края.
+    fn bell(self) -> bool {
+        matches!(self, Law::FruitKeeps | Law::SoakGrass | Law::SoakFur | Law::ColdDose | Law::WoodHeat)
+    }
+
+    /// Закон для одной вещи из многих (`key`) в мире с этим сидом.
+    pub fn of(self, seed: u64, key: i64) -> f32 {
+        let (lo, hi) = self.range();
+        let salt = seed ^ 601;
+        let k = if self.bell() {
+            // Два сигмы — до края.
+            (0.5 + 0.25 * noise::normal(salt, self as i64, key, 0)).clamp(0.0, 1.0)
+        } else {
+            noise::hash01(salt, self as i64, key, 0)
+        };
+        lo + (hi - lo) * k
+    }
+
+    /// Целое: каждое из чисел диапазона выпадает одинаково часто.
+    pub fn whole(self, seed: u64, key: i64) -> u32 {
+        let (lo, hi) = self.range();
+        let k = noise::hash01(seed ^ 601, self as i64, key, 0);
+        (lo + ((hi - lo + 1.0) * k).floor()).min(hi) as u32
+    }
+}
+
 impl World {
+    /// Закон этого мира.
+    pub fn law(&self, l: Law) -> f32 {
+        l.of(self.seed, 0)
+    }
+
+    /// Закон для одной вещи из многих: у каждой своё место в том же диапазоне.
+    pub fn law_of(&self, l: Law, key: i64) -> f32 {
+        l.of(self.seed, key)
+    }
+
+    /// Человек снова видит то, о чём ещё не догадался: чем чаще видел, тем вернее догадка.
+    /// `odds` — шанс с первого раза, уже с причинами.
+    pub(crate) fn dawns(&mut self, i: usize, key: Glimpse, odds: f32) -> bool {
+        let familiar = self.law(Law::Familiar);
+        let s = &mut self.settlers[i];
+        let seen = match s.seen.iter_mut().find(|x| x.0 == key) {
+            Some(x) => {
+                x.1 += 1;
+                x.1
+            }
+            None => {
+                s.seen.push((key, 1));
+                1
+            }
+        };
+        let odds = (odds * (1.0 + (seen - 1) as f32 / familiar)).min(1.0);
+        noise::hash01(self.seed ^ 607, self.tick as i64, s.id as i64, seen as i64) < odds
+    }
+
     /// Шанс в этом мире: место в диапазоне решено по сиду раз и навсегда.
     pub fn odds(&self, c: Chance) -> f32 {
         self.odds_of(c, 0)
@@ -213,5 +370,33 @@ mod tests {
         }
         // Разные миры — разные шансы.
         assert!(Chance::ALL.iter().any(|&c| worlds[0].odds(c) != worlds[1].odds(c)));
+        for l in Law::ALL {
+            let (lo, hi) = l.range();
+            assert!(lo < hi, "{l:?}");
+            for seed in 0..50 {
+                assert!((lo..=hi).contains(&l.of(seed, 3)), "{l:?}");
+                assert!((lo as u32..=hi as u32).contains(&l.whole(seed, 3)), "{l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn seen_again_and_again_the_guess_comes_surer() {
+        let mut world = World::new(1);
+        // С шансом в одну сотую с первого раза к сотому разу догадаться уже легко.
+        let first = (0..200u64)
+            .filter(|&k| {
+                world.tick = k;
+                world.settlers[0].seen.clear();
+                world.dawns(0, Glimpse::Truth(crate::Truth::Sprouts), 0.01)
+            })
+            .count();
+        world.settlers[0].seen.clear();
+        let mut later = 0;
+        for k in 0..200u64 {
+            world.tick = 1_000 + k;
+            later += world.dawns(0, Glimpse::Truth(crate::Truth::Sprouts), 0.01) as usize;
+        }
+        assert!(later > 5 * first.max(1), "{first} {later}");
     }
 }

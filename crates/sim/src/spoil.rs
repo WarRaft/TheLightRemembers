@@ -56,8 +56,7 @@ impl World {
 
     /// Сколько тиков в среднем держится такая еда. Закон мира, свой у каждого вида.
     pub(crate) fn keeps(&self, item: Item) -> Option<f32> {
-        let bell = |kind: Kind| 1.0 + 0.35 * noise::normal(self.seed ^ 367, kind.index() as i64, 0, 0);
-        let fresh = |kind: Kind| (16_000.0 * bell(kind)).clamp(6_000.0, 30_000.0);
+        let fresh = |kind: Kind| self.law_of(crate::odds::Law::FruitKeeps, kind.index() as i64);
         match item {
             Item::Fruit(f) => match f.state {
                 State::Fresh => Some(fresh(f.kind)),
@@ -80,7 +79,7 @@ impl World {
     pub(crate) fn spoil(&mut self) {
         let lit = self.lamps[0].fuel > 0.0;
         // Сколько сохнет плод, решает мир.
-        let span = 700.0 + 900.0 * noise::hash01(self.seed ^ 373, 0, 0, 0);
+        let span = self.law(crate::odds::Law::FruitDries);
         for rack in self.racks.iter_mut().filter(|_| lit) {
             rack.done = (rack.done + 1.0 / span).min(1.0);
         }

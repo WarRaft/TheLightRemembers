@@ -87,7 +87,7 @@ impl World {
 
     /// Бродит, пока тепло, а хмель понемногу выветривается.
     pub(crate) fn ferment(&mut self) {
-        let span = 1_500.0 + 1_500.0 * noise::hash01(self.seed ^ 383, 0, 0, 0);
+        let span = self.law(crate::odds::Law::Ferments);
         if self.lamps[0].fuel > 0.0 {
             for vat in &mut self.vats {
                 vat.done = (vat.done + 1.0 / span).min(1.0);

@@ -312,7 +312,7 @@ impl Law {
                 }
             };
             // В одном мире сырым не съесть каждый седьмой вид, в другом почти каждый второй.
-            let tough = 0.15 + 0.25 * noise::hash01(seed ^ 331, 0, 0, 0);
+            let tough = crate::odds::Law::Tough.of(seed, 0);
             let raw = match staples.iter().all(|s| s.is_none_or(|s| s.index() != i)) && roll(337, 0) < tough {
                 true => Savour {
                     edible: false,

@@ -399,16 +399,13 @@ impl World {
         }
         // Со стороны за раз подмечают что-то одно, и то если дело по душе.
         let odds = self.odds(crate::odds::Chance::Heed);
+        // Чем чаще смотрел, тем вернее подметит.
         for j in near {
-            let seed = self.seed;
-            let s = &mut self.settlers[j];
+            let s = &self.settlers[j];
             let heed = odds * (0.25 + s.fondness(Pursuit::Making).clamp(0.0, 1.0));
-            if noise::hash01(seed ^ 311, s.id as i64, now as i64, 0) >= heed {
-                continue;
-            }
-            let unseen = craft.aspects().iter().copied().find(|&a| !s.knows_how(a));
-            if let Some(aspect) = unseen {
-                s.retain(aspect, 0, Source::Seen, now, false);
+            let Some(aspect) = craft.aspects().iter().copied().find(|&a| !s.knows_how(a)) else { continue };
+            if self.dawns(j, crate::odds::Glimpse::Aspect(aspect), heed) {
+                self.settlers[j].retain(aspect, 0, Source::Seen, now, false);
             }
         }
         true
@@ -471,7 +468,7 @@ impl World {
 
     /// Насколько стирает топор одна работа. Закон мира, бросается один раз.
     pub(crate) fn axe_wear(&self) -> f32 {
-        1.0 / (18.0 + 27.0 * noise::hash01(self.seed ^ 293, 0, 0, 0))
+        1.0 / self.law(crate::odds::Law::AxeLasts)
     }
 
     /// Инструмент поработал, и по нему это видно.
@@ -488,7 +485,7 @@ impl World {
 
     /// Насколько мнёт клин одно бревно. Дерево по дереву долго не служит.
     pub(crate) fn wedge_wear(&self) -> f32 {
-        1.0 / (4.0 + 8.0 * noise::hash01(self.seed ^ 307, 0, 0, 0))
+        1.0 / self.law(crate::odds::Law::WedgeLasts)
     }
 
     pub(crate) fn wear_wedge(&mut self, i: usize) {

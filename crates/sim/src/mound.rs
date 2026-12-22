@@ -8,7 +8,7 @@ use crate::craft::Craft;
 use crate::lore::{Fuel, Truth};
 use crate::soil::{LAYER, Matter};
 use crate::wood::{Logs, TORCH_STICKS};
-use crate::{Breed, Cube, Cut, Fate, Goal, Hex, Item, Ore, Settler, World, noise};
+use crate::{Breed, Cube, Cut, Fate, Goal, Hex, Item, Ore, Settler, World};
 
 /// Столько тиков горн держит жар на одном угле.
 const GLOW: u64 = 900;
@@ -194,7 +194,7 @@ impl World {
         }
         let cover = self.spend_cubes(i, matter, LAYER);
         // Сколько тлеет куча, решает мир.
-        let span = 1_200 + (1_200.0 * noise::hash01(self.seed ^ 317, 0, 0, 0)) as u64;
+        let span = self.law(crate::odds::Law::MoundBurns) as u64;
         let now = self.tick;
         if let Some(mound) = &mut self.mound {
             (mound.cover, mound.since, mound.until) = (cover, now, now + span);

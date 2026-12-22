@@ -29,7 +29,7 @@ impl crate::World {
     /// Сколько брёвен даёт поваленный ствол. Закон мира, свой у каждой породы:
     /// одинаковые с виду деревья дают одинаково.
     pub fn trunk_logs(&self, breed: Breed) -> u32 {
-        1 + (crate::noise::hash(self.seed ^ 599, breed.index() as i64, 0, 0) % 3) as u32
+        crate::odds::Law::TrunkLogs.whole(self.seed, breed.index() as i64)
     }
 }
 
@@ -132,7 +132,7 @@ pub struct Heat(pub f32);
 impl Heat {
     /// Выпадает один раз, при сотворении мира. Чаще среднее, но края возможны.
     pub(crate) fn all(seed: u64) -> [Heat; Breed::COUNT] {
-        std::array::from_fn(|i| Heat((1.0 + 0.28 * noise::normal(seed ^ 241, i as i64, 0, 0)).clamp(0.35, 1.65)))
+        std::array::from_fn(|i| Heat(crate::odds::Law::WoodHeat.of(seed, i as i64)))
     }
 
     pub fn label(&self) -> &'static str {

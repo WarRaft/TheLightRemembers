@@ -7,7 +7,7 @@
 
 use crate::lore::Truth;
 use crate::settler::{Garment, Wear};
-use crate::{Goal, Hex, Item, Settler, World, noise};
+use crate::{Goal, Hex, Item, Settler, World};
 
 /// С такой мокрости вещь хочется снять и просушить.
 const SOGGY: f32 = 0.3;
@@ -65,11 +65,7 @@ impl World {
     /// Какую долю тепла теряет намокшая вещь. Закон мира, свой у травы и у меха.
     pub fn soak(&self, kind: Wear) -> f32 {
         let (item, _) = kind.cost();
-        let bell = |k: i64| noise::normal(self.seed ^ 541, k, 0, 0);
-        match item {
-            Item::Pelt => (0.45 + 0.10 * bell(1)).clamp(0.2, 0.7),
-            _ => (0.85 + 0.06 * bell(0)).clamp(0.6, 0.98),
-        }
+        self.law(if item == Item::Pelt { crate::odds::Law::SoakFur } else { crate::odds::Law::SoakGrass })
     }
 
     /// Насколько греет одежда человека сейчас, с поправкой на мокрое.

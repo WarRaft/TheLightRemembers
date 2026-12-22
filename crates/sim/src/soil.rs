@@ -128,7 +128,7 @@ impl Earth {
     pub(crate) fn new(seed: u64) -> Earth {
         let roll = |k| noise::hash01(seed ^ 271, k, 0, 0);
         let rising = |salt: i64| [0, 1, 2].map(|k| (k as f32 + roll(salt + k)) / 3.0);
-        Earth { drying: (500.0 + 1_000.0 * roll(0)) as u32, density: rising(10), fertility: rising(20) }
+        Earth { drying: crate::odds::Law::ClayDries.of(seed, 0) as u32, density: rising(10), fertility: rising(20) }
     }
 
     /// Сколько варок выдерживает горшок из такой глины.

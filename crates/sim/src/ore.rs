@@ -114,8 +114,8 @@ impl Ores {
         let mut order = Ore::all().map(|o| (noise::hash(seed, o.tone as i64, o.grain as i64, 1), o));
         order.sort_by_key(|o| o.0);
         let count = 3 + (noise::hash(seed, 0, 0, 2) % 4) as usize;
-        let burning = 0.15 + 0.35 * noise::hash01(seed, 0, 0, 3);
-        let soft = burning + 0.10 + 0.25 * noise::hash01(seed, 0, 0, 9);
+        let burning = crate::odds::Law::OreBurns.of(seed, 0);
+        let soft = burning + crate::odds::Law::OreSoft.of(seed, 0);
         // Мир без твёрдого металла пересоздают: дальше камня в нём не уйти.
         let natures = (0..).map(|again| -> Vec<Fate> {
             let nature = |k: i64| {
@@ -135,7 +135,7 @@ impl Ores {
         let natures = natures.next().expect("бесконечный перебор");
         let part = |k: usize| 0.05 + noise::hash01(seed, k as i64, 0, 6).powi(2);
         let kinds = natures.into_iter().enumerate().map(|(k, n)| (order[k].1, n, part(k))).collect();
-        Self { kinds, share: 0.08 + 0.12 * noise::hash01(seed, 0, 0, 7) }
+        Self { kinds, share: crate::odds::Law::VeinShare.of(seed, 0) }
     }
 
     /// Жила, которой случилось быть в этой скале.

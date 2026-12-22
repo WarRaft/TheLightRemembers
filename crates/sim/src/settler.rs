@@ -656,6 +656,8 @@ pub struct Settler {
     /// Сколько намёрз и сколько пробыл вплотную к кашляющему с тех пор, как отпустило.
     pub(crate) chill_dose: f32,
     pub(crate) near_dose: f32,
+    /// Что видел, но ещё не понял: сколько раз. Чем чаще, тем вернее догадка.
+    pub(crate) seen: Vec<(crate::odds::Glimpse, u32)>,
     /// Сама не растёт: пить хочется только от съеденного.
     pub thirst: f32,
     pub health: f32,
@@ -815,6 +817,7 @@ impl Settler {
             cold_rest: 0,
             chill_dose: 0.0,
             near_dose: 0.0,
+            seen: Vec::new(),
             thirst: 0.0,
             health: 100.0,
             fear: 0,

@@ -63,7 +63,7 @@ impl Settler {
 impl World {
     /// Сколько тиков куча остывает после того, как ушёл дым. Закон мира.
     pub(crate) fn cooling(&self) -> u64 {
-        400 + (800.0 * noise::hash01(self.seed ^ 491, 0, 0, 0)) as u64
+        self.law(crate::odds::Law::MoundCools) as u64
     }
 
     /// Ждать у кучи. Вернёт, решил ли человек, что пора раскапывать.
