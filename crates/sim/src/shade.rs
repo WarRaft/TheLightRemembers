@@ -59,6 +59,8 @@ const LURK_TICKS: u64 = 20;
 /// Откуда и как часто люди могут заметить, что у дерева не та тень.
 const SPOT_RANGE: u32 = 4;
 const SPOT_TICKS: u64 = 10;
+/// Откуда зовут вторую тень на обратную дорогу и докуда она стережёт.
+const GUARD_RANGE: u32 = 10;
 /// Насколько растаяв, тень бросает затею, и насколько — добычу, которую уже тащит.
 const PRUDENCE: f32 = 0.55;
 const GREED: f32 = 0.75;
@@ -120,6 +122,8 @@ pub struct Shade {
     pub lurk: Option<Hex>,
     /// Схватила из засады: держит крепче.
     pub(crate) ambushed: bool,
+    /// Кому она стережёт обратную дорогу к костру.
+    pub guards: Option<u32>,
     /// Бежала ли и была ли близко к людям в прошлый тик: так замечают перемену.
     pub(crate) seen: (bool, bool),
     /// Сколько тиков подряд стоит у самой воды.
@@ -149,6 +153,7 @@ impl Shade {
             escort: None,
             lurk: None,
             ambushed: false,
+            guards: None,
             seen: (false, false),
             bank: 0,
             until: u64::MAX,
@@ -162,7 +167,7 @@ impl Shade {
 
     fn recoil(&mut self, stun: u32, scare: u32) {
         (self.nerve, self.windup, self.grip) = (0.0, 0, None);
-        (self.lurk, self.ambushed) = (None, false);
+        (self.lurk, self.ambushed, self.guards) = (None, false, None);
         (self.stun, self.scare) = (stun, self.scare.max(scare));
     }
 }
@@ -310,7 +315,7 @@ impl World {
         if shade.grip.is_some() {
             return self.drag(k);
         }
-        if self.wait_in_tree(k) {
+        if self.guard_way(k) || self.wait_in_tree(k) {
             return;
         }
         self.prowl(k);
@@ -362,6 +367,67 @@ impl World {
             self.shades[k].ambushed = true;
             self.pounce(k, i);
             self.shades[k].lurk = None;
+        }
+        true
+    }
+
+    /// Засада сработала: ближайшая свободная тень встаёт на обратную дорогу, лучше хватающая.
+    fn call_a_warden(&mut self, k: usize, i: usize) {
+        let (victim, at) = (self.settlers[i].id, self.settlers[i].pos);
+        let free = |x: &Shade| x.grip.is_none() && x.held.is_none() && !x.burnt && x.scare == 0 && x.guards.is_none();
+        let warden = (0..self.shades.len())
+            .filter(|&j| j != k && free(&self.shades[j]) && self.shades[j].pos.distance(at) <= GUARD_RANGE)
+            .min_by_key(|&j| (self.shades[j].ilk != Ilk::Snatcher, self.shades[j].pos.distance(at), self.shades[j].id));
+        if let Some(j) = warden {
+            (self.shades[j].guards, self.shades[j].lurk) = (Some(victim), None);
+        }
+    }
+
+    /// Стережёт обратную дорогу: держится между схваченным и костром. Вырвавшегося хватающая хватает снова,
+    /// а гасящая задувает огонь тому, кто бежит на выручку.
+    fn guard_way(&mut self, k: usize) -> bool {
+        let Shade { guards, pos, burnt, scare, ilk, .. } = self.shades[k];
+        let Some(id) = guards else {
+            return false;
+        };
+        let victim = self.settlers.iter().position(|s| s.id == id).filter(|_| !burnt && scare == 0);
+        let Some(i) = victim.filter(|&i| {
+            let at = self.settlers[i].pos;
+            at.distance(pos) <= GUARD_RANGE && !(self.is_safe(at) && self.light(at) > DARE)
+        }) else {
+            self.shades[k].guards = None;
+            return false;
+        };
+        let at = self.settlers[i].pos;
+        if ilk == Ilk::Snuffer
+            && let Some(j) = self.settlers.iter().position(|o| o.id != id && o.torch > 0 && o.pos.distance(pos) <= 1)
+        {
+            self.snuff(k, j);
+            return true;
+        }
+        let loose = self.gripped(id).is_none() && self.settlers[i].torch == 0 && !self.bars_shades(at);
+        if ilk == Ilk::Snatcher && loose && at.distance(pos) <= 1 {
+            self.shades[k].ambushed = true;
+            self.pounce(k, i);
+            self.shades[k].guards = None;
+            if self.shades[k].grip == Some(id) {
+                let s = &mut self.settlers[i];
+                s.speech = Some(("Не пускает назад!", self.tick + 30));
+                let name = s.name;
+                self.log(format!("{name}: тень не пускает назад"));
+            }
+            return true;
+        }
+        let way = at
+            .neighbors()
+            .into_iter()
+            .filter(|&h| h != Hex::ORIGIN && !self.rocky(h) && !self.bars_shades(h))
+            .min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));
+        if let Some(way) = way
+            && pos != way
+            && (self.tick + k as u64).is_multiple_of(STEP_TICKS)
+        {
+            self.creep(k, way, 0, false);
         }
         true
     }
@@ -620,6 +686,7 @@ impl World {
                 s.realize(Truth::Lurker, crate::lore::Source::Seen);
             }
             self.notice_knack(Knack::Ambush, at);
+            self.call_a_warden(k, i);
         }
         self.stress(i, 8.0);
     }

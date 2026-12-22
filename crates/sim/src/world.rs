@@ -2380,6 +2380,40 @@ mod tests {
     }
 
     #[test]
+    fn a_second_shade_guards_the_way_back() {
+        let ambushed = |ilk: Ilk| {
+            let (mut world, _) = grove(true);
+            world.shades.push(Shade { ilk, might: 3.0, ..Shade::new(97, Hex::new(14, -3)) });
+            lurk(&mut world);
+            world.settlers[0].put_out();
+            world.settlers[0].pos = Hex::new(11, 0);
+            world.relight();
+            world.haunt();
+            world.tick += 1;
+            assert_eq!(world.shades[0].grip, Some(world.settlers[0].id));
+            assert_eq!(world.shades[1].guards, Some(world.settlers[0].id), "вторая встаёт на обратную дорогу");
+            world
+        };
+        // Вырвался — а дорогу назад стережёт хватающая.
+        let mut world = ambushed(Ilk::Snatcher);
+        let (victim, at) = (world.settlers[0].id, world.settlers[0].pos);
+        (world.shades[0].grip, world.shades[0].scare) = (None, 120);
+        world.shades[1].pos = at.neighbors().into_iter().min_by_key(|h| h.distance(Hex::ORIGIN)).unwrap();
+        world.haunt();
+        world.tick += 1;
+        assert_eq!(world.shades[1].grip, Some(victim), "вырвавшегося хватают снова");
+        assert!(world.log.iter().any(|l| l.1.contains("не пускает назад")));
+        // А гасящая задувает огонь тому, кто бежит на выручку.
+        let mut world = ambushed(Ilk::Snuffer);
+        let warden = world.shades[1].pos;
+        world.spawn(warden.neighbors()[0]);
+        world.settlers[1].torch = 400;
+        world.relight();
+        world.haunt();
+        assert_eq!((world.stats.doused, world.settlers[1].torch), (1, 0));
+    }
+
+    #[test]
     fn whoever_knows_the_sign_spots_the_wrong_shadow() {
         let (mut world, tree) = grove(true);
         lurk(&mut world);
