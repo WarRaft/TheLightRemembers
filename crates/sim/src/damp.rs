@@ -103,9 +103,8 @@ impl World {
             self.stats.barefoot += 1;
             return;
         }
-        // Кто знает, что мокрое холодит, на третий-четвёртый раз замечает: лапти можно было снять.
-        let dawns = noise::hash01(self.seed ^ 547, self.tick as i64, s.id as i64, 0) < 0.3;
-        if wise && dry_boots && s.wears(Wear::Boots).is_some() && !s.holds(Truth::Barefoot) && dawns {
+        // Кто знает, что мокрое холодит, промочив лапти, понимает: их можно было снять.
+        if wise && dry_boots && !s.holds(Truth::Barefoot) {
             self.discover(i, Truth::Barefoot, "догадка");
         }
     }

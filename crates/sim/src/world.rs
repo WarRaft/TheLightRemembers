@@ -4115,19 +4115,42 @@ mod tests {
     }
 
     #[test]
-    fn a_long_chill_brings_a_cough_that_worsens_in_cold_and_passes_in_warmth() {
+    fn sitting_wet_in_the_cold_risks_a_cough_and_drying_takes_the_risk_away() {
+        use crate::settler::{Garment, Wear};
         let mut world = river(1);
-        let s = &mut world.settlers[0];
-        (s.pos, s.chill) = (Hex::new(10, 0), 100.0);
-        for k in 1..=400 {
-            world.tick = k * 50;
-            world.settlers[0].chill = 100.0;
+        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 1.0 };
+        world.settlers[0].garments = vec![g(Wear::Shirt), g(Wear::Boots)];
+        world.settlers[0].pos = Hex::new(10, 0);
+        // В мокром на холоде копится быстрее, чем в сухом.
+        world.settlers[0].chill = 80.0;
+        world.spread();
+        let wet = world.settlers[0].chill_dose;
+        for g in &mut world.settlers[0].garments {
+            g.wet = 0.0;
+        }
+        world.spread();
+        assert!(wet > 2.0 * (world.settlers[0].chill_dose - wet));
+        // Высушился и согрелся — накопленное уходит.
+        world.settlers[0].chill_dose = 300.0;
+        world.settlers[0].chill = 10.0;
+        for _ in 0..100 {
+            world.spread();
+        }
+        assert!(world.settlers[0].chill_dose < 300.0 - 40.0);
+        // Долго в мокром на холоде — рано или поздно закашляет.
+        world.settlers[0].chill_dose = 0.0;
+        for k in 1..=20_000 {
+            world.tick = k;
+            world.settlers[0].chill = 80.0;
+            for g in &mut world.settlers[0].garments {
+                g.wet = 1.0;
+            }
             world.spread();
             if world.settlers[0].cold > 0.0 {
                 break;
             }
         }
-        assert!(world.settlers[0].cold > 0.0 && world.stats.colds == 1, "в холоде простывают");
+        assert!(world.settlers[0].cold > 0.0 && world.stats.colds == 1, "в мокром на холоде простывают");
         // В холоде хуже.
         let start = world.settlers[0].cold;
         for _ in 0..100 {
@@ -4160,8 +4183,8 @@ mod tests {
         world.spawn(Hex::new(2, 0));
         (world.settlers[0].pos, world.settlers[1].pos) = (Hex::new(1, 0), Hex::new(2, 0));
         world.settlers[0].cold = 80.0;
-        for k in 1..=2_000 {
-            world.tick = k * 50;
+        for k in 1..=20_000 {
+            world.tick = k;
             world.settlers[0].cold = 80.0;
             world.spread();
             if world.settlers[1].cold > 0.0 {
@@ -4169,7 +4192,9 @@ mod tests {
             }
         }
         assert!(world.settlers[1].cold > 0.0, "от кашляющего рядом заражаются");
-        // Переболев в тепле, кто-нибудь да поймёт, что простуда проходит в покое.
+        // Сам не мёрз, а заболел — значит, от соседа.
+        assert!(world.settlers[1].holds(Truth::ColdSpreads));
+        // Переболев в тепле, понимают, что простуда проходит в покое.
         for episode in 0..20 {
             for s in &mut world.settlers {
                 (s.cold, s.chill) = (20.0, 0.0);

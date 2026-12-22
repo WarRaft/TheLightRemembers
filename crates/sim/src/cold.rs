@@ -1,5 +1,7 @@
-//! Простуда. Кто долго мёрз, а в мокром — тем более, начинает кашлять. В холоде становится хуже,
-//! в тепле и во сне проходит. Больной быстрее устаёт. От кашляющего соседа можно заразиться.
+//! Простуда — следствие мокрой одежды. Кто сидит в мокром, особенно на холоде, копит простуду:
+//! чем дольше, тем больше шанс закашлять, но может и обойтись. Высушился — шанс уходит.
+//! Так же копится и от кашляющего вплотную. В холоде болезнь крепнет, в тепле и во сне проходит.
+//! Больной быстрее устаёт.
 //!
 //! Названия у болезни нет, пока его не поймут: видно только, что человек кашляет и зябнет.
 //! Поняв, что всё проходит в тепле и покое, больной держится у огня и ложится раньше,
@@ -9,8 +11,15 @@
 use crate::lore::Truth;
 use crate::{Goal, Hex, Settler, World, noise};
 
-/// Как часто проверяют, не простыл ли кто и не заразился ли.
+/// Как часто бросают кубик: не простыл ли.
 const CHECK: u64 = 50;
+/// Сколько надо накопить, чтобы простыть почти наверняка: при такой дозе шанс за бросок — `ODDS`.
+const DOSE: f32 = 900.0;
+const ODDS: f32 = 0.3;
+/// Насколько копится в сухой одежде на лютом холоде: в мокрой — сколько холода вокруг.
+const DRY: f32 = 0.2;
+/// Как быстро накопленное отпускает, пока сухой, не мёрзнешь и рядом никто не кашляет.
+const EASE: f32 = 0.5;
 /// С какого холода можно простыть.
 const CATCH: f32 = 55.0;
 /// Насколько плохо с самого начала, из 100.
@@ -29,17 +38,15 @@ const EARLY: f32 = 0.25;
 const FEELING_TICKS: u64 = 200;
 
 impl World {
-    /// Насколько легко в этом мире простыть и заразиться. Закон мира.
-    fn frailty(&self) -> (f32, f32) {
-        let bell = |k: i64| 1.0 + 0.3 * noise::normal(self.seed ^ 557, k, 0, 0);
-        ((0.04 * bell(0)).clamp(0.01, 0.08), (0.02 * bell(1)).clamp(0.005, 0.04))
+    /// Сколько надо намёрзнуться или пробыть вплотную к кашляющему, чтобы простыть. Закон мира.
+    fn dose(&self) -> f32 {
+        (DOSE * (1.0 + 0.25 * noise::normal(self.seed ^ 557, 0, 0, 0))).clamp(0.5 * DOSE, 1.5 * DOSE)
     }
 
     /// Простуда за тик: становится хуже в холоде, проходит в тепле и во сне. Больной покашливает.
     pub(crate) fn ail(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
         let warm = self.is_safe(pos) && pos.distance(Hex::ORIGIN) <= 3;
-        let roll = noise::hash01(self.seed ^ 563, self.tick as i64, self.settlers[i].id as i64, 0);
         let now = self.tick;
         let s = &mut self.settlers[i];
         if s.cold <= 0.0 {
@@ -62,7 +69,9 @@ impl World {
         s.cold_rest += resting as u32;
         if s.cold >= COUGH {
             s.feel(("простуда", -4.0), now + FEELING_TICKS);
-            if !asleep && s.speech.is_none() && roll < 0.004 {
+            // Чем хуже, тем чаще кашляет.
+            let every = (400.0 - 2.5 * s.cold) as u64;
+            if !asleep && s.speech.is_none() && (now + 53 * s.id as u64).is_multiple_of(every) {
                 s.speech = Some(("Кхе-кхе…", now + 30));
             }
         }
@@ -74,44 +83,54 @@ impl World {
         (s.cold_ticks, s.cold_rest) = (0, 0);
         let name = s.name;
         self.log(format!("{name}: кашель прошёл"));
-        if rested && !self.settlers[i].holds(Truth::ColdPasses) && roll < 0.6 {
+        if rested && !self.settlers[i].holds(Truth::ColdPasses) {
             self.discover(i, Truth::ColdPasses, "наблюдение");
         }
     }
 
-    /// Простывают от холода, особенно в мокром, и заражаются от кашляющих рядом.
+    /// Что делал, то и копится: сидел в мокром, мёрз, был вплотную к кашляющему. От накопленного
+    /// растёт шанс простыть, а бросок решает, обошлось ли. Высушился и согрелся — накопленное уходит.
     pub(crate) fn spread(&mut self) {
-        if !self.tick.is_multiple_of(CHECK) {
-            return;
-        }
-        let (chill_odds, near_odds) = self.frailty();
+        let dose = self.dose();
+        let check = self.tick.is_multiple_of(CHECK);
         for i in 0..self.settlers.len() {
             let s = &self.settlers[i];
             if s.cold > 0.0 {
                 continue;
             }
-            let roll = |k: i64| noise::hash01(self.seed ^ 569, self.tick as i64, s.id as i64, k);
+            // Мокрая одежда холодит тем сильнее, чем холоднее вокруг; сухого берёт только лютый холод.
+            let soggy = crate::damp::soggy(s);
             let raw = (s.chill - CATCH).max(0.0) / (100.0 - CATCH);
-            let chilled = roll(0) < chill_odds * raw * (1.0 + crate::damp::soggy(s));
+            let chilled = soggy * s.chill / 100.0 + DRY * raw;
             // Кашляющий вплотную; кто знает, что кашель переходит, кашляет в сторону.
-            let from = self.settlers.iter().find(|o| {
+            let cougher = self
+                .settlers
+                .iter()
+                .filter(|o| o.id != s.id && o.cold >= COUGH && o.pos.distance(s.pos) <= 1)
+                .max_by(|a, b| a.cold.total_cmp(&b.cold));
+            let near = cougher.map_or(0.0, |o| {
                 let care = if o.holds(Truth::ColdSpreads) && !o.asleep() { 0.25 } else { 1.0 };
-                o.id != s.id
-                    && o.cold >= COUGH
-                    && o.pos.distance(s.pos) <= 1
-                    && roll(o.id as i64 + 1) < near_odds * care * o.cold / 50.0
+                care * o.cold / 100.0
             });
-            let from = from.map(|o| o.name);
-            if !chilled && from.is_none() {
+            let from = cougher.map(|o| o.name);
+            let roll = noise::hash01(self.seed ^ 569, self.tick as i64, s.id as i64, 0);
+            let s = &mut self.settlers[i];
+            let ease = if chilled == 0.0 && near == 0.0 { EASE } else { 0.0 };
+            s.chill_dose = (s.chill_dose + chilled - ease).max(0.0);
+            s.near_dose = (s.near_dose + near - ease).max(0.0);
+            let odds = ODDS * ((s.chill_dose + s.near_dose) / dose).powi(2);
+            if !check || roll >= odds {
                 continue;
             }
-            self.catch_cold(i, from);
+            // Больше всего набралось от соседа — значит, от него.
+            let caught = (s.near_dose > s.chill_dose).then_some(from).flatten();
+            (s.chill_dose, s.near_dose) = (0.0, 0.0);
+            self.catch_cold(i, caught);
         }
     }
 
-    /// Простыл или заразился. Заразившийся может догадаться, от кого.
+    /// Простыл или заразился. Кто заразился от соседа, а сам не мёрз, понимает, откуда кашель.
     pub(crate) fn catch_cold(&mut self, i: usize, from: Option<&'static str>) {
-        let roll = noise::hash01(self.seed ^ 571, self.tick as i64, self.settlers[i].id as i64, 0);
         let s = &mut self.settlers[i];
         s.cold = ONSET;
         s.speech = Some(("Кхе-кхе…", self.tick + 30));
@@ -120,7 +139,6 @@ impl World {
         self.log(format!("{name} кашляет и зябнет"));
         if let Some(other) = from
             && !self.settlers[i].holds(Truth::ColdSpreads)
-            && roll < 0.4
         {
             self.discover(i, Truth::ColdSpreads, "догадка");
             self.settlers[i].speech = Some(("Это от соседа…", self.tick + 40));
