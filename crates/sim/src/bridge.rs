@@ -37,11 +37,33 @@ impl Deck {
 }
 
 /// Мост на гексе: поперёк какой оси он лежит (соседи `k` и `k + 3` — его берега) и из чего.
+/// Через ров мост подъёмный: `lift` — поднят ли он сейчас.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bridge {
     pub axis: u8,
     pub deck: Deck,
+    pub lift: Option<bool>,
 }
+
+impl Bridge {
+    /// Лежит ли настил: по нему можно пройти.
+    pub fn down(self) -> bool {
+        self.lift != Some(true)
+    }
+}
+
+/// Через ров мост делают подъёмным: на верёвке, чтобы на ночь его поднимать.
+pub(crate) fn lifts(hex: Hex) -> bool {
+    hex.distance(Hex::ORIGIN) == MOAT
+}
+
+/// Нужна ли на этот мост верёвка: бамбук ею вяжут, подъёмный на ней поднимают.
+pub(crate) fn roped(hex: Hex, deck: Deck) -> bool {
+    deck == Deck::Cane || lifts(hex)
+}
+
+/// С какого расстояния тот, кто верит в ров, тянется к верёвке.
+const HAUL: u32 = 4;
 
 /// Сколько раз должны пройти здесь вброд, чтобы захотелось моста.
 const WORN: u32 = 6;
@@ -74,21 +96,19 @@ impl World {
         })
     }
 
-    /// Самый исхоженный брод, через который можно перекинуть мост. Кто верит, что вода держит
-    /// теней, свой ров не перекрывает: для того в нём и оставлен проход.
-    fn worn_ford(&self, s: &Settler) -> Option<Hex> {
-        let guards = |h: Hex| h.distance(Hex::ORIGIN) == MOAT && s.believes(Rite::WaterHolds);
+    /// Самый исхоженный брод, через который можно перекинуть мост.
+    fn worn_ford(&self) -> Option<Hex> {
         let open = |h: Hex| self.tiles[&h].bridge.is_none() && self.span_axis(h, Deck::Cane).is_some();
         self.tiles
             .iter()
-            .filter(|(h, t)| t.crossings >= WORN && !guards(**h) && self.is_safe(**h) && open(**h))
+            .filter(|(h, t)| t.crossings >= WORN && self.is_safe(**h) && open(**h))
             .max_by_key(|(h, t)| (t.crossings, -h.q, -h.r))
             .map(|(h, _)| *h)
     }
 
     /// Есть ли брод, через который кто-то из умеющих вязать бамбук хотел бы положить мост.
     pub(crate) fn wants_bridge(&self) -> bool {
-        self.settlers.iter().any(|s| self.lashes(s) && self.worn_ford(s).is_some())
+        self.settlers.iter().any(|s| self.lashes(s)) && self.worn_ford().is_some()
     }
 
     /// Из чего этот человек может сложить настил сейчас: из лучшего, что умеет и что есть.
@@ -117,7 +137,7 @@ impl World {
             return;
         }
         let Some(deck) = self.deck_for(s) else { return };
-        let worn = self.worn_ford(s).map(|h| (h, SPAN_PULL));
+        let worn = self.worn_ford().map(|h| (h, SPAN_PULL));
         let cane = || {
             let mut old = self.tiles.iter().filter(|(_, t)| t.bridge.is_some_and(|b| b.deck < deck));
             old.next().map(|(h, _)| (*h, REDECK_PULL))
@@ -136,27 +156,62 @@ impl World {
         else {
             return false;
         };
-        if deck == Deck::Cane && !self.settlers[i].has_rope {
+        if roped(hex, deck) && !self.settlers[i].has_rope {
             return false;
         }
-        match deck {
-            Deck::Cane => self.settlers[i].has_rope = false,
-            Deck::Plank => {
-                self.spend_logs(i, n, false);
-            }
+        self.settlers[i].has_rope &= !roped(hex, deck);
+        if deck == Deck::Plank {
+            self.spend_logs(i, n, false);
         }
         self.settlers[i].carry = (left > 0).then_some((item, left));
         let tile = self.tiles.get_mut(&hex).expect("ось нашлась, значит, гекс есть");
-        let old = tile.bridge.replace(Bridge { axis, deck });
+        let lift = lifts(hex).then_some(false);
+        let old = tile.bridge.replace(Bridge { axis, deck, lift });
+        if lift.is_some() && !self.lifts.contains(&hex) {
+            self.lifts.push(hex);
+        }
         tile.crossings = 0;
         if old.is_none() {
             self.stats.bridges += 1;
             self.settlers[i].feel(("сухие ноги", 8.0), self.tick + FEELING_TICKS);
         }
         let name = self.settlers[i].name;
-        let what =
-            if old.is_some() { "мост теперь из досок" } else { "через воду лёг мост" };
+        let what = match (old, lift) {
+            (Some(_), _) => "мост теперь из досок",
+            (None, Some(_)) => "через ров лёг подъёмный мост",
+            (None, None) => "через воду лёг мост",
+        };
         self.log(format!("{name}: {what}"));
         true
+    }
+
+    /// Подъёмный мост поднимают, когда рядом тень или навалилась тьма, и опускают, когда отпустило.
+    /// Тянет верёвку тот, кто верит, что вода держит теней, и стоит неподалёку.
+    pub(crate) fn haul(&mut self) {
+        for k in 0..self.lifts.len() {
+            let hex = self.lifts[k];
+            let Some(bridge) = self.bridge(hex) else { continue };
+            let threat = self.is_high() || self.shades.iter().any(|sh| sh.pos.distance(hex) <= crate::moat::SIGHT);
+            let up = bridge.lift == Some(true);
+            // На настиле стоят — не поднимешь.
+            if up == threat || (threat && self.settlers.iter().any(|s| s.pos == hex)) {
+                continue;
+            }
+            let hand = self.settlers.iter().position(|s| {
+                !s.asleep() && s.pos != hex && s.pos.distance(hex) <= HAUL && s.believes(Rite::WaterHolds)
+            });
+            let Some(i) = hand else { continue };
+            if let Some(b) = self.tiles.get_mut(&hex).and_then(|t| t.bridge.as_mut()) {
+                b.lift = Some(threat);
+            }
+            let name = self.settlers[i].name;
+            if threat {
+                self.stats.hauls += 1;
+                self.settlers[i].speech = Some(("Поднимай мост!", self.tick + 40));
+                self.log(format!("{name}: мост поднят"));
+            } else {
+                self.log(format!("{name}: мост опущен"));
+            }
+        }
     }
 }

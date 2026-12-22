@@ -334,9 +334,9 @@ impl Sketch<'_> {
             Action::Stoke => self.coal = false,
             Action::Forge => (self.nugget, self.blade) = (false, true),
             Action::Haft => (self.blade, self.stick, self.rope, self.adze) = (false, false, false, true),
-            Action::Span(_, deck) => {
+            Action::Span(hex, deck) => {
                 self.spend(deck.cost().1);
-                self.rope &= deck != crate::bridge::Deck::Cane;
+                self.rope &= !crate::bridge::roped(hex, deck);
             }
             Action::Refit(piece, _, make) => {
                 self.spend(piece.cost(make).1);
@@ -450,7 +450,7 @@ impl Action {
             }
             Action::Span(hex, deck) => {
                 let (item, n) = deck.cost();
-                let rope = (deck == crate::bridge::Deck::Cane).then_some(Fact::Roped);
+                let rope = crate::bridge::roped(hex, deck).then_some(Fact::Roped);
                 rope.into_iter().chain([Fact::Holding(item, n), Fact::Near(hex, 1)]).collect()
             }
             Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), BY_FIRE],

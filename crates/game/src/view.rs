@@ -627,13 +627,39 @@ impl View {
             return;
         }
         let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
-        let (a, b) = edge(axis as usize);
-        let (c, d) = edge(axis as usize + 3);
+        // `a`, `b` — сторона у ближнего к костру берега: там у подъёмного моста петли.
+        let inner = |k: usize| hex.neighbors()[k % 6].distance(Hex::ORIGIN);
+        let near = if inner(axis as usize + 3) < inner(axis as usize) { axis as usize + 3 } else { axis as usize };
+        let (a, b) = edge(near);
+        let (c, d) = edge(near + 3);
         // Края настила чуть внутри углов гекса, чтобы было видно воду по бокам.
         let (a, b, c, d) = (a.lerp(b, 0.08), b.lerp(a, 0.08), c.lerp(d, 0.08), d.lerp(c, 0.08));
+        let Some(up) = bridge.lift else {
+            self.lay_deck(&pen, [a, b, c, d], bridge.deck, look);
+            return;
+        };
+        // Поднятый стоит у петель, чуть откинувшись к воде, и под ним снова вода.
+        let rise = vec2(0.0, LIFT_HEIGHT) + (d - a) * LIFT_LEAN;
+        let far = if up { [b + rise, a + rise] } else { [c, d] };
+        let posts = [a, b].map(|p| p + (a - d).normalize() * 0.14);
+        for p in posts {
+            pen.limb(p, p + vec2(0.0, 0.62), 0.07, look.paint(darker(PLANK, 0.5)));
+        }
+        if up {
+            self.lay_deck(&pen, [a, b, far[0], far[1]], bridge.deck, look);
+        } else {
+            self.lay_deck(&pen, [a, b, c, d], bridge.deck, look);
+        }
+        // Верёвки от столбов к дальнему краю настила.
+        pen.limb(posts[0] + vec2(0.0, 0.60), far[1], 0.022, look.paint(ROPE));
+        pen.limb(posts[1] + vec2(0.0, 0.60), far[0], 0.022, look.paint(ROPE));
+    }
+
+    /// Настил прямоугольником `a b c d`: `a b` и `c d` — его концы.
+    fn lay_deck(&self, pen: &Pen, [a, b, c, d]: [Vec2; 4], deck: Deck, look: Look) {
         let shade = vec2(0.0, -0.07);
         pen.shape(&[a + shade, b + shade, c + shade, d + shade], look.paint(Color::new(0.0, 0.0, 0.0, 0.35)));
-        if bridge.deck == Deck::Plank {
+        if deck == Deck::Plank {
             pen.shape(&[a, b, c, d], look.paint(PLANK));
             // Доски поперёк, брусья вдоль.
             for k in 1..PLANKS {
@@ -649,7 +675,7 @@ impl View {
         let wide = a.distance(b) / canes as f32;
         for k in 0..canes {
             let t = (k as f32 + 0.5) / canes as f32;
-            produce::cane(&pen, a.lerp(b, t), d.lerp(c, t), wide * 0.95, 1.0, look);
+            produce::cane(pen, a.lerp(b, t), d.lerp(c, t), wide * 0.95, 1.0, look);
         }
         // Верёвка перехватывает стволы у обоих берегов.
         for t in [0.12, 0.88] {
@@ -1520,7 +1546,7 @@ fn place(world: &World, pos: Hex) -> Vec2 {
 
 /// Насколько здесь вода под ногами. На мосту сухо.
 fn wading(world: &World, hex: Hex) -> u32 {
-    if world.bridge(hex).is_some() { 0 } else { world.depth(hex).unwrap_or(0) }
+    if world.bridge(hex).is_some_and(|b| b.down()) { 0 } else { world.depth(hex).unwrap_or(0) }
 }
 
 fn shadow(p: Vec2, radius: f32) {
@@ -1541,6 +1567,10 @@ const BANK: f32 = 0.10;
 const CUT: Color = Color::new(0.42, 0.31, 0.21, 1.0);
 const PLANK: Color = Color::new(0.62, 0.46, 0.28, 1.0);
 const ROPE: Color = Color::new(0.78, 0.68, 0.46, 1.0);
+/// Высота поднятого моста.
+const LIFT_HEIGHT: f32 = 1.05;
+/// Насколько поднятый мост откинут от петель: долю своей длины.
+const LIFT_LEAN: f32 = 0.30;
 /// Сколько досок в мосту.
 const PLANKS: u32 = 6;
 

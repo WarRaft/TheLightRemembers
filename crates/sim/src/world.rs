@@ -263,8 +263,9 @@ pub struct Stats {
     pub escapes: u32,
     /// Сколько гексов рва залила вода.
     pub moat: u32,
-    /// Сколько мостов положили.
+    /// Сколько мостов положили и сколько раз поднимали подъёмный.
     pub bridges: u32,
+    pub hauls: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -360,6 +361,8 @@ pub struct World {
     pub(crate) moat: crate::moat::Moat,
     /// Проход во рву, когда его начали рыть.
     pub(crate) gate: Option<Hex>,
+    /// Подъёмные мосты.
+    pub(crate) lifts: Vec<Hex>,
     /// Сколько тьма недавно съела гексов и где: на это и сходятся тени.
     pub(crate) bait: f32,
     pub(crate) crumbs: Vec<Hex>,
@@ -465,6 +468,7 @@ impl World {
             hark: crate::hark::Hark::roll(seed),
             moat: crate::moat::Moat::roll(seed),
             gate: None,
+            lifts: Vec::new(),
             bait: 0.0,
             crumbs: Vec::new(),
             watch: None,
@@ -555,6 +559,7 @@ impl World {
         }
         self.listen();
         self.haunt();
+        self.haul();
         self.part();
         self.relight();
         self.forget();
@@ -3919,7 +3924,7 @@ mod tests {
         world.tiles.get_mut(&ford).unwrap().crossings = 6;
         until(&mut world, 4_000, "мост", |w| w.bridge(ford).is_some());
         // Доски легли поперёк реки, с берега на берег.
-        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank }));
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank, lift: None }));
         assert!(world.is_dry(ford) && !world.is_ford(ford) && world.built_on(ford));
         assert_eq!(world.depth(ford), Some(2), "вода под мостом никуда не делась");
         world.moat = Moat::Holds;
@@ -3943,15 +3948,48 @@ mod tests {
         *world.stock_mut(Item::Fiber) = 30;
         world.tiles.get_mut(&ford).unwrap().crossings = 6;
         until(&mut world, 6_000, "бамбуковый мост", |w| w.bridge(ford).is_some());
-        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Cane }));
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Cane, lift: None }));
         assert!(world.is_dry(ford));
         // Научились тесать доски — перекладывают, но мост остаётся тем же и лежит так же.
         world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
         // Досок хватит и на мебель: её перебирают первой.
         world.woodpile[Cut::Plank as usize][0] = 40;
         until(&mut world, 8_000, "мост из досок", |w| w.bridge(ford).is_some_and(|b| b.deck == Deck::Plank));
-        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank }));
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank, lift: None }));
         assert_eq!(world.stats.bridges, 1);
+    }
+
+    #[test]
+    fn a_bridge_over_the_moat_is_raised_when_a_shade_comes() {
+        use crate::moat::Moat;
+        use crate::omen::Rite;
+        let mut world = river(1);
+        world.moat = Moat::Holds;
+        // Река пересекает кольцо рва: этот гекс и есть ров.
+        let ford = Hex::new(4, 2);
+        assert_eq!(ford.distance(Hex::ORIGIN), crate::moat::MOAT);
+        world.settlers[0].realize(Truth::Yields(Tool::Hand, Thing::Cane), Source::Seen);
+        world.settlers[0].realize(Truth::Yields(Tool::Hand, Thing::Fiber), Source::Seen);
+        let o = world.settlers[0].omen_mut(Rite::WaterHolds);
+        (o.proven, o.faith) = (true, 1.0);
+        *world.stock_mut(Item::Cane) = 24;
+        *world.stock_mut(Item::Fiber) = 30;
+        world.tiles.get_mut(&ford).unwrap().crossings = 6;
+        until(&mut world, 6_000, "подъёмный мост", |w| w.bridge(ford).is_some());
+        assert!(world.bridge(ford).unwrap().lift.is_some(), "через ров мост подъёмный");
+        world.settlers[0].plan.clear();
+        (world.settlers[0].pos, world.settlers[0].goal) = (Hex::new(3, 2), Goal::Idle);
+        // Ни тени, ни прилива — мост опущен, по нему ходят посуху.
+        world.shades.clear();
+        world.sea.tide = crate::tide::Tide::Calm;
+        world.haul();
+        assert!(world.bridge(ford).unwrap().down() && world.is_dry(ford) && !world.bars_shades(ford));
+        // Тень подошла: кто рядом и верит в ров, поднимает мост, и тени через него не пройти.
+        let hauls = world.stats.hauls;
+        world.shades.push(Shade::new(99, Hex::new(9, 2)));
+        world.haul();
+        assert_eq!(world.bridge(ford).unwrap().lift, Some(true));
+        assert!(!world.is_dry(ford) && world.bars_shades(ford) && world.stats.hauls == hauls + 1);
     }
 
     #[test]

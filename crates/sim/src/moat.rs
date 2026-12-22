@@ -13,7 +13,7 @@ use crate::terrain::FORD;
 use crate::{Goal, Hex, Item, Settler, Terrain, World, noise};
 
 /// Со стольких шагов видно, что делает тень у воды.
-const SIGHT: u32 = 8;
+pub(crate) const SIGHT: u32 = 8;
 /// Сколько тиков тень должна простоять на берегу, чтобы это бросилось в глаза.
 const LINGER: u32 = 20;
 /// Насколько каждый такой случай убеждает и сколько их нужно любопытному, чтобы сказать наверняка.
@@ -44,7 +44,7 @@ impl Moat {
 impl World {
     /// Останавливает ли эта вода теней.
     pub(crate) fn bars_shades(&self, hex: Hex) -> bool {
-        if self.bridge(hex).is_some() {
+        if self.bridge(hex).is_some_and(|b| b.down()) {
             return false;
         }
         self.depth(hex).is_some_and(|d| match self.moat {
