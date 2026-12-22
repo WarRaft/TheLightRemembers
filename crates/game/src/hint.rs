@@ -241,7 +241,7 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
             None => vec!["Скала".into(), "Звук и свет сквозь неё не проходят".into()],
         },
         Terrain::Water if tile.bridge.is_some() => vec![
-            "Мост из досок".into(),
+            tile.bridge.map_or("", |b| b.deck.label()).into(),
             format!("Под ним вода, глубина: {} из {DEEPEST}", world.depth(hex).unwrap_or(0)),
             "По нему ходят посуху".into(),
         ],

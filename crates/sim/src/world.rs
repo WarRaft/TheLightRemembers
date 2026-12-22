@@ -70,7 +70,7 @@ pub struct Tile {
     /// Вода пришла в выкопанное: берега у неё ровные.
     pub dug: bool,
     /// Мост поперёк гекса: соседи `k` и `k + 3` — его берега.
-    pub bridge: Option<u8>,
+    pub bridge: Option<crate::bridge::Bridge>,
     /// Сколько раз здесь шли вброд.
     pub(crate) crossings: u32,
 }
@@ -3906,10 +3906,11 @@ mod tests {
 
     #[test]
     fn a_bridge_is_laid_over_a_worn_ford_and_crossed_dry() {
+        use crate::bridge::{Bridge, Deck};
         use crate::moat::Moat;
         let mut world = river(1);
         let ford = Hex::new(4, 0);
-        world.woodpile[Cut::Plank as usize][0] = crate::bridge::SPAN_PLANKS;
+        world.woodpile[Cut::Plank as usize][0] = 4;
         world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
         // Пока бродили мало, о мосте не думают.
         world.tiles.get_mut(&ford).unwrap().crossings = 2;
@@ -3918,7 +3919,7 @@ mod tests {
         world.tiles.get_mut(&ford).unwrap().crossings = 6;
         until(&mut world, 4_000, "мост", |w| w.bridge(ford).is_some());
         // Доски легли поперёк реки, с берега на берег.
-        assert_eq!(world.bridge(ford), Some(0));
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank }));
         assert!(world.is_dry(ford) && !world.is_ford(ford) && world.built_on(ford));
         assert_eq!(world.depth(ford), Some(2), "вода под мостом никуда не делась");
         world.moat = Moat::Holds;
@@ -3928,6 +3929,29 @@ mod tests {
         world.settlers[0].wet = 0.0;
         assert_eq!(world.reachable(Hex::new(3, 0), false).get(&to), Some(&2));
         assert!(world.find_path(&world.settlers[0], to, 0, false).is_some_and(|p| p.contains(&ford)));
+    }
+
+    #[test]
+    fn bamboo_is_lashed_across_first_and_planked_over_later() {
+        use crate::bridge::{Bridge, Deck};
+        let mut world = river(1);
+        let ford = Hex::new(4, 0);
+        world.settlers[0].realize(Truth::Yields(Tool::Hand, Thing::Cane), Source::Seen);
+        world.settlers[0].realize(Truth::Yields(Tool::Hand, Thing::Fiber), Source::Seen);
+        // Хватит и на мост, и на кровать: кровать нужнее, и её свяжут первой.
+        *world.stock_mut(Item::Cane) = 24;
+        *world.stock_mut(Item::Fiber) = 30;
+        world.tiles.get_mut(&ford).unwrap().crossings = 6;
+        until(&mut world, 6_000, "бамбуковый мост", |w| w.bridge(ford).is_some());
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Cane }));
+        assert!(world.is_dry(ford));
+        // Научились тесать доски — перекладывают, но мост остаётся тем же и лежит так же.
+        world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
+        // Досок хватит и на мебель: её перебирают первой.
+        world.woodpile[Cut::Plank as usize][0] = 40;
+        until(&mut world, 8_000, "мост из досок", |w| w.bridge(ford).is_some_and(|b| b.deck == Deck::Plank));
+        assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank }));
+        assert_eq!(world.stats.bridges, 1);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use tlr_sim::terrain::DEEPEST;
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
+use tlr_sim::bridge::{Bridge, Deck};
 use tlr_sim::fruit::{Crop, Place as Grows, State};
 use tlr_sim::moat::Moat;
 use tlr_sim::settler::FEAR_MAX;
@@ -468,8 +469,8 @@ impl View {
             if tile.dug {
                 self.draw_banks(world, camera, hex);
             }
-            if let Some(axis) = tile.bridge {
-                self.draw_bridge(camera, hex, axis);
+            if let Some(bridge) = tile.bridge {
+                self.draw_bridge(camera, hex, bridge);
             }
             if !tile.terrain.open() && tile.terrain != Terrain::Water
                 || tile.crop.is_some()
@@ -617,8 +618,10 @@ impl View {
         }
     }
 
-    /// Мост — доски от одной стороны гекса до противоположной.
-    fn draw_bridge(&self, camera: &Camera, hex: Hex, axis: u8) {
+    /// Мост — настил от одной стороны гекса до противоположной: доски поперёк
+    /// или стволы бамбука вдоль, перехваченные верёвкой.
+    fn draw_bridge(&self, camera: &Camera, hex: Hex, bridge: Bridge) {
+        let axis = bridge.axis;
         let at = camera.to_screen(hex.to_plane());
         if !camera.sees(at) {
             return;
@@ -630,14 +633,28 @@ impl View {
         let (a, b, c, d) = (a.lerp(b, 0.08), b.lerp(a, 0.08), c.lerp(d, 0.08), d.lerp(c, 0.08));
         let shade = vec2(0.0, -0.07);
         pen.shape(&[a + shade, b + shade, c + shade, d + shade], look.paint(Color::new(0.0, 0.0, 0.0, 0.35)));
-        pen.shape(&[a, b, c, d], look.paint(PLANK));
-        // Доски поперёк, брусья вдоль.
-        for k in 1..PLANKS {
-            let t = k as f32 / PLANKS as f32;
-            pen.limb(a.lerp(d, t), b.lerp(c, t), 0.02, look.paint(darker(PLANK, 0.7)));
+        if bridge.deck == Deck::Plank {
+            pen.shape(&[a, b, c, d], look.paint(PLANK));
+            // Доски поперёк, брусья вдоль.
+            for k in 1..PLANKS {
+                let t = k as f32 / PLANKS as f32;
+                pen.limb(a.lerp(d, t), b.lerp(c, t), 0.02, look.paint(darker(PLANK, 0.7)));
+            }
+            pen.limb(a, d, 0.05, look.paint(darker(PLANK, 0.6)));
+            pen.limb(b, c, 0.05, look.paint(darker(PLANK, 0.6)));
+            return;
         }
-        pen.limb(a, d, 0.05, look.paint(darker(PLANK, 0.6)));
-        pen.limb(b, c, 0.05, look.paint(darker(PLANK, 0.6)));
+        // Стволы вдоль, от берега до берега: тот же бамбук, что лежит в запасе.
+        let canes = Deck::Cane.cost().1;
+        let wide = a.distance(b) / canes as f32;
+        for k in 0..canes {
+            let t = (k as f32 + 0.5) / canes as f32;
+            produce::cane(&pen, a.lerp(b, t), d.lerp(c, t), wide * 0.95, 1.0, look);
+        }
+        // Верёвка перехватывает стволы у обоих берегов.
+        for t in [0.12, 0.88] {
+            pen.limb(a.lerp(d, t), b.lerp(c, t), 0.035, look.paint(ROPE));
+        }
     }
 
     fn draw_plant(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile) {
@@ -1523,6 +1540,7 @@ const APOTHEM: f32 = 0.866;
 const BANK: f32 = 0.10;
 const CUT: Color = Color::new(0.42, 0.31, 0.21, 1.0);
 const PLANK: Color = Color::new(0.62, 0.46, 0.28, 1.0);
+const ROPE: Color = Color::new(0.78, 0.68, 0.46, 1.0);
 /// Сколько досок в мосту.
 const PLANKS: u32 = 6;
 

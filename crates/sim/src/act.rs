@@ -393,11 +393,11 @@ impl World {
                 self.log(format!("{name}: {} теперь {}", piece.label(), make.label()));
                 Done
             }
-            Action::Span(hex) => {
+            Action::Span(hex, deck) => {
                 if !labour(work, crate::bridge::SPAN_TICKS) {
                     return Going;
                 }
-                if self.span(i, hex) { Done } else { Failed }
+                if self.span(i, hex, deck) { Done } else { Failed }
             }
             Action::Lay(matter, n, hex) => {
                 if !labour(work, LAY_TICKS * n) {

@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use crate::act::{PICK_TICKS, ROPE_FIBER};
+use crate::bridge::Deck;
 use crate::clay::CLAY;
 use crate::craft::Craft;
 use crate::fruit::{Place as Grows, STARVING, Size};
@@ -1111,7 +1112,8 @@ impl World {
         if ready < missing { 0.45 } else { 0.0 }
     }
 
-    /// Бамбук нужен на мебель, а пока никто не знает, на что он годен, — на пробу.
+    /// Бамбук нужен на мебель и на мост через исхоженный брод, а пока никто не знает,
+    /// на что он годен, — на пробу.
     fn cane_need(&self) -> f32 {
         let wise = self.settlers.iter().any(|s| self.lashes(s));
         let rough = |f: &crate::Furniture| f.piece == Piece::Bed && f.make == Make::Grass;
@@ -1121,8 +1123,12 @@ impl World {
             _ if bare || self.furniture.iter().any(rough) => 12.0,
             // И на брагу пригодится.
             _ if self.settlers.iter().any(|s| s.holds(Truth::Foams)) => 4.0,
-            _ => return 0.0,
+            _ => 0.0,
         };
+        let want = if wise && self.wants_bridge() { want + Deck::Cane.cost().1 as f32 } else { want };
+        if want == 0.0 {
+            return 0.0;
+        }
         0.45 * (1.0 - self.stock(Item::Cane) as f32 / want).max(0.0)
     }
 
