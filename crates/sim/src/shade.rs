@@ -56,6 +56,15 @@ const LURK_DARE: f32 = 0.5;
 /// Как далеко она ищет дерево и как часто.
 const LURK_RANGE: i32 = 10;
 const LURK_TICKS: u64 = 20;
+/// Как часто и издалека люди сравнивают теней с теми, что видели прежде, и насколько крупнее
+/// должна быть тень, чтобы это бросилось в глаза.
+const SIZE_TICKS: u64 = 10;
+const SIZE_SIGHT: u32 = 8;
+const LOOKS_BIGGER: f32 = 0.15;
+/// Столько брошенного, чтобы связать его с окрепшими тенями было проще всего.
+const PLENTY_GIVEN: f32 = 40.0;
+/// Брошенная лампа или посадка тьме сытнее голой земли, и заметнее людям.
+const LOST_WEIGHS: f32 = 4.0;
 /// Откуда и как часто люди могут заметить, что у дерева не та тень.
 const SPOT_RANGE: u32 = 4;
 const SPOT_TICKS: u64 = 10;
@@ -182,6 +191,7 @@ impl World {
             self.watch_bank(k);
             self.spot_lurker(k);
         }
+        self.sense_growth();
         self.dissolve();
         let (people, now) = (&self.settlers, self.tick);
         self.shades.retain(|s| {
@@ -464,6 +474,44 @@ impl World {
                 let name = s.name;
                 self.log(format!("{name} замечает тень в засаде"));
                 return;
+            }
+        }
+    }
+
+    /// Человек видит тень крупнее прежних или больше теней разом и вспоминает, сколько земли
+    /// с тех пор отдали тьме. Чем больше брошено, тем скорее одно свяжется с другим.
+    pub(crate) fn sense_growth(&mut self) {
+        if !self.tick.is_multiple_of(SIZE_TICKS) {
+            return;
+        }
+        let given = self.stats.eaten_hexes as f32 + LOST_WEIGHS * self.stats.lost as f32;
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            if s.asleep() {
+                continue;
+            }
+            let near = self.shades.iter().filter(|x| x.held.is_none() && !x.hidden());
+            let near = near.filter(|x| x.pos.distance(s.pos) <= SIZE_SIGHT);
+            let (might, count) = near.fold((0.0_f32, 0), |(m, c), x| (m.max(x.might), c + 1));
+            if count == 0 {
+                continue;
+            }
+            let Some((peak, most, then)) = s.dark_seen else {
+                self.settlers[i].dark_seen = Some((might, count, given));
+                continue;
+            };
+            if might <= peak + LOOKS_BIGGER && count <= most {
+                continue;
+            }
+            self.settlers[i].dark_seen = Some((peak.max(might), most.max(count), given));
+            let fed = given - then;
+            if fed <= 0.0 || self.settlers[i].holds(Truth::DarkFeeds) {
+                continue;
+            }
+            let odds = self.odds(Chance::SenseFeeds) * (fed / PLENTY_GIVEN).min(1.0);
+            if self.dawns(i, crate::odds::Glimpse::Truth(Truth::DarkFeeds), odds) {
+                self.discover(i, Truth::DarkFeeds, "догадка");
+                self.settlers[i].speech = Some(("Бросили землю — вот тьма и окрепла", self.tick + 40));
             }
         }
     }

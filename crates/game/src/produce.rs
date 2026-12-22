@@ -1108,6 +1108,19 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
             pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
         }
+        // Брошенная грядка гаснет, а рядом — тень, крупная и с глазами.
+        Note::Truth(Truth::DarkFeeds) => {
+            let c = at + vec2(left, 0.0);
+            pen.oval(c + vec2(-0.04, 0.04), vec2(0.035, 0.015), paint(0.30, 0.24, 0.16));
+            pen.limb(c + vec2(-0.05, 0.03), c + vec2(-0.05, 0.01), 0.008, paint(0.30, 0.36, 0.24));
+            pen.dot(c + vec2(0.035, -0.01), 0.06, paint(0.10, 0.08, 0.14));
+            for x in [0.015, 0.055] {
+                pen.dot(c + vec2(x, -0.025), 0.009, paint(0.95, 0.85, 0.40));
+            }
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
+            pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
+        }
         // Лапти над водой — и сухие лапти.
         Note::Truth(Truth::Barefoot) => {
             let boot = paint(0.62, 0.48, 0.30);

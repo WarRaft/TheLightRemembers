@@ -886,10 +886,17 @@ impl World {
                     lamp.pos == Hex::ORIGIN && holds(|i| matches!(i, Item::Wood(_))) && self.fuel_for(s, 5.0).is_some()
                 }
             };
-            if able && empty > 0.3 && s.holds(Truth::Burns(Fuel::Wood)) && !self.claimed(i, lamp.pos) && near(lamp.pos)
+            // Кто понял, что брошенное кормит тьму, не ждёт, пока дальняя лампа догорит.
+            let wary = lamp.pos != Hex::ORIGIN && s.holds(Truth::DarkFeeds);
+            let low = if wary { 0.15 } else { 0.3 };
+            if able && empty > low && s.holds(Truth::Burns(Fuel::Wood)) && !self.claimed(i, lamp.pos) && near(lamp.pos)
             {
                 // Погаснет костёр — погибнут все.
-                let weight = if lamp.pos == Hex::ORIGIN { 1.7 } else { 1.0 };
+                let weight = match lamp.pos {
+                    Hex::ORIGIN => 1.7,
+                    _ if wary => 1.3,
+                    _ => 1.0,
+                };
                 options.push((Goal::Refuel(lamp.pos), empty * weight));
             }
         }

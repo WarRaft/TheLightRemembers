@@ -299,6 +299,9 @@ pub struct Stats {
     pub deaths: u32,
     /// Люди, которых поглотила тьма.
     pub swallowed: u32,
+    /// Забытые тьмой гексы и сколько из них было с посадками или постройками.
+    pub eaten_hexes: u32,
+    pub lost: u32,
 }
 
 pub struct World {
@@ -775,6 +778,8 @@ impl World {
             }
             kept
         });
+        self.stats.eaten_hexes += eaten.len() as u32;
+        self.stats.lost += rich as u32;
         self.dark += eaten.len() as f32 * self.law(crate::odds::Law::HexFeeds)
             + rich as f32 * self.law(crate::odds::Law::BuiltFeeds);
         self.feast(eaten);
@@ -2377,6 +2382,29 @@ mod tests {
         assert!(shade.ambushed && !shade.hidden());
         assert!(world.settlers[1].holds(Truth::Lurker), "кто видел со стороны, понял");
         assert_eq!(world.noticed, [crate::shade::Knack::Ambush]);
+    }
+
+    /// Человек раз за разом видит тени крупнее прежних; бросали ли за это время землю.
+    fn sees_them_grow(given: bool) -> bool {
+        let mut world = wilds(8);
+        world.settlers[0].truths.retain(|t| t.0 != Truth::DarkFeeds);
+        world.shades.push(Shade { ilk: Ilk::Snatcher, might: 1.0, ..Shade::new(98, Hex::new(5, 0)) });
+        for n in 0..300 {
+            world.tick = 10 * n;
+            world.stats.eaten_hexes += if given { 40 } else { 0 };
+            world.shades[0].might = 1.0 + 0.2 * n as f32;
+            world.sense_growth();
+            if world.settlers[0].holds(Truth::DarkFeeds) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn people_guess_that_forgotten_land_feeds_the_dark() {
+        assert!(sees_them_grow(true), "тени крепнут, пока бросают землю: догадаются");
+        assert!(!sees_them_grow(false), "ничего не бросали — не с чем и связать");
     }
 
     #[test]

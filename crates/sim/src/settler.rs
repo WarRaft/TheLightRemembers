@@ -658,6 +658,8 @@ pub struct Settler {
     pub(crate) near_dose: f32,
     /// Что видел, но ещё не понял: сколько раз. Чем чаще, тем вернее догадка.
     pub(crate) seen: Vec<(crate::odds::Glimpse, u32)>,
+    /// Самая крупная тень и больше всего теней разом, что видел, и сколько было брошено земли тогда.
+    pub(crate) dark_seen: Option<(f32, usize, f32)>,
     /// Сама не растёт: пить хочется только от съеденного.
     pub thirst: f32,
     pub health: f32,
@@ -818,6 +820,7 @@ impl Settler {
             chill_dose: 0.0,
             near_dose: 0.0,
             seen: Vec::new(),
+            dark_seen: None,
             thirst: 0.0,
             health: 100.0,
             fear: 0,
