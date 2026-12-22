@@ -3986,10 +3986,21 @@ mod tests {
         assert!(world.bridge(ford).unwrap().down() && world.is_dry(ford) && !world.bars_shades(ford));
         // Тень подошла: кто рядом и верит в ров, поднимает мост, и тени через него не пройти.
         let hauls = world.stats.hauls;
+        // Тень бродит поодаль — мост не трогают. Подошла — поднимают.
         world.shades.push(Shade::new(99, Hex::new(9, 2)));
+        world.haul();
+        assert!(world.bridge(ford).unwrap().down());
+        world.shades[0].pos = Hex::new(7, 2);
         world.haul();
         assert_eq!(world.bridge(ford).unwrap().lift, Some(true));
         assert!(!world.is_dry(ford) && world.bars_shades(ford) && world.stats.hauls == hauls + 1);
+        // Отошла на шаг — ещё держат. Ушла дальше — опускают.
+        world.shades[0].pos = Hex::new(9, 2);
+        world.haul();
+        assert!(!world.bridge(ford).unwrap().down());
+        world.shades[0].pos = Hex::new(11, 2);
+        world.haul();
+        assert!(world.bridge(ford).unwrap().down());
     }
 
     #[test]

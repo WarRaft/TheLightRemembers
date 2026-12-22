@@ -64,6 +64,10 @@ pub(crate) fn roped(hex: Hex, deck: Deck) -> bool {
 
 /// С какого расстояния тот, кто верит в ров, тянется к верёвке.
 const HAUL: u32 = 4;
+/// Тень ближе этого — мост поднимают. Опускают, когда ни одной не осталось и в `CLEAR` шагах,
+/// чтобы не дёргать верёвку, пока тень топчется у края.
+const CLOSE: u32 = 4;
+const CLEAR: u32 = 6;
 
 /// Сколько раз должны пройти здесь вброд, чтобы захотелось моста.
 const WORN: u32 = 6;
@@ -238,14 +242,15 @@ impl World {
         true
     }
 
-    /// Подъёмный мост поднимают, когда рядом тень или навалилась тьма, и опускают, когда отпустило.
+    /// Подъёмный мост поднимают, когда тень подошла близко или навалилась тьма, и опускают, когда отпустило.
     /// Тянет верёвку тот, кто верит, что вода держит теней, и стоит неподалёку.
     pub(crate) fn haul(&mut self) {
         for k in 0..self.lifts.len() {
             let hex = self.lifts[k];
             let Some(bridge) = self.bridge(hex) else { continue };
-            let threat = self.is_high() || self.shades.iter().any(|sh| sh.pos.distance(hex) <= crate::moat::SIGHT);
             let up = bridge.lift == Some(true);
+            let near = if up { CLEAR } else { CLOSE };
+            let threat = self.is_high() || self.shades.iter().any(|sh| sh.pos.distance(hex) <= near);
             // На настиле стоят — не поднимешь. Ночью, пока лагерь спит, мост не опускают.
             let on = self.settlers.iter().any(|s| s.pos == hex);
             if up == threat || (threat && on) || (!threat && self.is_night()) {
