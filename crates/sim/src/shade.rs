@@ -338,7 +338,7 @@ impl World {
     }
 
     /// Годится ли дерево, чтобы в его тени притаиться.
-    fn lurkable(&self, hex: Hex) -> bool {
+    pub(crate) fn lurkable(&self, hex: Hex) -> bool {
         let tree = self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Tree && !t.young);
         tree && hex != Hex::ORIGIN && self.light(hex) <= LURK_DARE && !self.bars_shades(hex)
     }

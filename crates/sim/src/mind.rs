@@ -31,6 +31,9 @@ const HEARING: u32 = 25;
 /// Насколько тянет поесть, когда едят все.
 const TOGETHER: f32 = 0.35;
 const CALL_TICKS: u64 = 80;
+/// Как далеко от костра расчищают опушку от деревьев, где может притаиться тень, и как охотно.
+const CLEAR_RANGE: u32 = 9;
+const CLEAR_WEIGHT: f32 = 0.55;
 
 /// Сколько огня нужно, чтобы дойти отсюда до костра с запасом на обходы.
 fn way_back(from: Hex) -> u32 {
@@ -574,6 +577,16 @@ impl World {
         push(splitter && room(Cut::Billet), split, Thing::Log, |h| Goal::Gather(Item::Wood(Cut::Billet), h));
         let fell = knows(Tool::Axe, Thing::Trunk) && axe && s.carry.is_none();
         push(fell, fuel.max(boards) * 1.05, Thing::Trunk, Goal::Fell);
+        // Кто знает, что тень прячется в тени дерева, расчищает опушку у дома, даже когда дров хватает.
+        if fell && s.holds(Truth::Lurker) && !self.is_high() {
+            let bare = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Tree && t.crop.is_none());
+            let r = CLEAR_RANGE as i32;
+            let near = (-r..=r).flat_map(|q| (-r..=r).map(move |r| Hex::new(q, r)));
+            let near = near.filter(|h| h.distance(Hex::ORIGIN) <= CLEAR_RANGE);
+            let cover = near.filter(|h| bare(h) && self.lurkable(*h));
+            let cover = cover.filter(|&h| !self.claimed(i, h)).min_by_key(|&h| (h.distance(s.pos), h.q, h.r));
+            options.extend(cover.map(|h| (Goal::Fell(h), CLEAR_WEIGHT)));
+        }
 
         // Горючая руда жарче дров, но сперва надо узнать, какая горит.
         let held = s.ore.map(|o| s.knows_burning(o));
@@ -1096,7 +1109,7 @@ impl World {
     }
 
     /// Подбросить нечего, а костёр слабеет: всё остальное подождёт.
-    fn fire_is_dying(&self) -> bool {
+    pub(crate) fn fire_is_dying(&self) -> bool {
         self.firewood() == 0.0 && self.lamps[0].fuel < 18.0
     }
 

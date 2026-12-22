@@ -278,7 +278,10 @@ impl World {
                 // Кору снимают один раз.
                 let bare = (tool, thing) == (Tool::Flake, Thing::Trunk) && self.tiles.get(&hex).is_some_and(|t| t.bare);
                 let dug = matches!(thing, Thing::Clay | Thing::Turf) && self.built_on(hex);
-                let there = self.tiles.get(&hex).is_some_and(|t| t.offers(thing));
+                // Топору ветки не помеха: валят и дерево, с которого ещё не обобрали палки.
+                let felled = (tool, thing) == (Tool::Axe, Thing::Trunk);
+                let there =
+                    self.tiles.get(&hex).is_some_and(|t| t.offers(thing) || felled && t.terrain == Terrain::Tree);
                 let s = &self.settlers[i];
                 let armed = s.wields(tool) && (tool != Tool::Wedge || s.has_stone);
                 if bare || dug || !there || !armed {
@@ -1553,7 +1556,7 @@ impl World {
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {
                 tile.surface();
-                tile.logs = logs;
+                (tile.logs, tile.sticks) = (logs, 0);
             }
             _ => {
                 let Some((item, amount)) = thing.gives(tool) else { return };

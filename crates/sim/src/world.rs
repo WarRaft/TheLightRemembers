@@ -2475,6 +2475,48 @@ mod tests {
         assert!(!sees_them_grow(false), "ничего не бросали — не с чем и связать");
     }
 
+    /// Дерево на тёмной опушке, в котором может притаиться тень; человек у костра без огня.
+    fn edge_tree(knows: bool, sticks: u32) -> (World, Hex) {
+        let mut world = wilds(16);
+        let tree = Hex::new(7, 0);
+        let tile = world.tiles.get_mut(&tree).unwrap();
+        (tile.terrain, tile.young, tile.sticks) = (Terrain::Tree, false, sticks);
+        (world.settlers[0].torch, world.settlers[0].pos) = (0, Hex::new(1, 0));
+        world.settlers[0].truths.retain(|t| t.0 != Truth::Lurker);
+        if knows {
+            world.settlers[0].realize(Truth::Lurker, crate::lore::Source::Seen);
+        }
+        world.relight();
+        assert!(world.lurkable(tree));
+        (world, tree)
+    }
+
+    #[test]
+    fn whoever_knows_the_sign_goes_to_an_edge_tree_only_with_fire() {
+        let lights = |knows| {
+            let (world, tree) = edge_tree(knows, 3);
+            let plan = world.plan(&world.settlers[0], Goal::Gather(Item::Wood(Cut::Stick), tree)).unwrap();
+            plan.contains(&Action::LightTorch)
+        };
+        assert!(lights(true), "знающий примету берёт огонь");
+        assert!(!lights(false), "не знающий идёт как есть");
+    }
+
+    #[test]
+    fn whoever_knows_the_sign_clears_the_trees_where_a_shade_could_hide() {
+        let fells = |knows| {
+            let (mut world, tree) = edge_tree(knows, 3);
+            world.settlers[0].has_axe = true;
+            let wants = world.weigh(0).iter().any(|o| o.0 == Goal::Fell(tree) && o.1 >= 0.5);
+            for _ in 0..1_500 {
+                world.tick();
+            }
+            (wants, world.tiles[&tree].terrain != Terrain::Tree)
+        };
+        assert_eq!(fells(true), (true, true), "знающий валит дерево на опушке, даже не обобрав палки");
+        assert!(!fells(false).0, "не знающий валит, только когда нужны дрова");
+    }
+
     #[test]
     fn a_second_shade_guards_the_way_back() {
         let ambushed = |ilk: Ilk| {
