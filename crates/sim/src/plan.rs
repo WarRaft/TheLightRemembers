@@ -116,6 +116,8 @@ pub enum Action {
     Span(Hex, crate::bridge::Deck),
     /// Поднять подъёмный мост на ночь.
     Hoist(Hex),
+    /// Снять мокрую вещь и повесить на палку у огня.
+    Air(Wear),
     /// Оттащить свою постель на соседний гекс.
     Shift(Hex),
     /// Укладывать кубики почвы на гекс.
@@ -471,6 +473,7 @@ impl Action {
                 vec![Fact::Holding(item, n), BY_FIRE]
             }
             Action::PutOn(wear) => vec![Fact::HandsFree, Fact::Sewn(wear), BY_FIRE],
+            Action::Air(_) => vec![Fact::HandsFree, BY_FIRE],
             Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
@@ -537,6 +540,7 @@ impl Action {
             | Action::Inscribe(_)
             | Action::Sew(_)
             | Action::PutOn(_)
+            | Action::Air(_)
             | Action::WarmUp
             | Action::Drink(_)
             | Action::Seize(_)
@@ -620,6 +624,7 @@ impl Action {
             Action::Stuff(_) => "стелить",
             Action::Sew(_) => "шить",
             Action::PutOn(_) => "надеть",
+            Action::Air(_) => "развесить",
             Action::WarmUp => "греть",
             Action::Drink(_) => "пить",
             Action::Talk(t, _) => TALKS[t as usize].verb,
@@ -725,7 +730,7 @@ impl Action {
             Action::Approach(Who::Person(id)) | Action::Talk(_, id) | Action::Rouse(id) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) | Action::Seize(_) => "тень".into(),
             Action::PickUp(_) => "мех".into(),
-            Action::Sew(wear) | Action::PutOn(wear) => wear.label().into(),
+            Action::Sew(wear) | Action::PutOn(wear) | Action::Air(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
             Action::Drink(_) => "воду".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
@@ -950,6 +955,7 @@ impl World {
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],
+            Goal::Air(wear) => vec![Fact::Done(Action::Air(wear))],
             Goal::Talk(talk, id) => vec![Fact::Done(Action::Talk(talk, id))],
             Goal::Pastime(p) if PASTIMES[p as usize].place == Place::Seat => {
                 vec![Fact::Near(self.seat_for(s)?, 0), Fact::Done(Action::Pastime(p))]

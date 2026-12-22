@@ -1075,7 +1075,13 @@ impl Hud {
                         y += 24.0;
                         continue;
                     }
-                    self.text(wear.label(), x + 20.0, y, 15.0, PALE);
+                    let wet = match wear {
+                        Wear::Boots => "мокрые",
+                        Wear::Shirt | Wear::Hat => "мокрая",
+                        Wear::Scarf | Wear::Cloak => "мокрый",
+                    };
+                    let label = if g.wet >= 0.15 { format!("{} {wet}", wear.label()) } else { wear.label().into() };
+                    self.text(&label, x + 20.0, y, 15.0, PALE);
                     let bar = Rect::new(x + 104.0, y - 10.0, width - 104.0, 9.0);
                     rounded(bar, 4.5, WHITE.with_alpha(0.10));
                     rounded(Rect::new(bar.x, bar.y, (bar.w * g.state).max(9.0), bar.h), 4.5, grade(g.state));
@@ -1092,7 +1098,7 @@ impl Hud {
             y += 24.0;
         }
         y += 14.0;
-        let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
+        let warmth = world.warmth(s);
         let armor: f32 = s.garments.iter().map(|g| g.kind.armor()).sum();
         self.gauge("Греет", warmth, x, y, width, FAIR);
         self.gauge("Защищает", armor, x, y + 21.0, width, FAIR);

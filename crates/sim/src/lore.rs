@@ -354,13 +354,17 @@ pub enum Truth {
     Beat,
     /// Горшок с натянутой кожей.
     Drum,
+    /// Мокрая одежда холодит.
+    WetChills,
+    /// Лапти, снятые перед бродом, остаются сухими.
+    Barefoot,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 47] = [
+    pub const VITAL: [Truth; 49] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -408,6 +412,8 @@ impl Truth {
         Truth::FatBurns,
         Truth::Press,
         Truth::Lamp,
+        Truth::WetChills,
+        Truth::Barefoot,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -509,6 +515,8 @@ impl Truth {
             Truth::Drum => ("горшок, мех и верёвка", "барабан"),
             Truth::Brew => ("сладкие плоды в бамбуке у огня", "бродят в брагу"),
             Truth::Compost => ("гниль в земле", "тёмная земля"),
+            Truth::WetChills => ("мокрая одежда", "холодит"),
+            Truth::Barefoot => ("лапти в руке вброд", "остаются сухими"),
         };
         (what.into(), how)
     }

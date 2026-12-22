@@ -255,5 +255,6 @@ impl World {
         s.wet = s.wet.max((30.0 * depth as f32).min(100.0));
         let until = self.tick + 10 * s.wet as u64;
         s.feel(("мокрые ноги", -3.0), until);
+        self.soak_through(i, depth);
     }
 }

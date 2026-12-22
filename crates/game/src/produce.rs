@@ -6,7 +6,8 @@ use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
-    Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth, Vat,
+    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth,
+    Vat, Wear,
 };
 
 use crate::figure::darker;
@@ -165,6 +166,61 @@ pub fn rack(pen: &Pen, at: Vec2, lean: f32, rack: &Rack, look: Look) {
             }
         }
     }
+}
+
+/// Вещь сушится у огня: палка с перекладиной, на ней рубаха с рукавами, плащ с меховым воротом,
+/// лапти на шнурке, шарф перекинут через перекладину. Мокрая темнее, и с неё капает.
+pub fn airing(pen: &Pen, at: Vec2, lean: f32, a: &Airing, time: f32, look: Look) {
+    let wood = look.paint(Color::new(0.45, 0.28, 0.17, 1.0));
+    let tip = at + vec2(lean * 0.12, 0.80);
+    pen.limb(at, tip, 0.04, wood);
+    let c = look.paint(crate::figure::tint(&a.garment));
+    let bar = |w: f32| pen.limb(tip + vec2(-w, 0.0), tip + vec2(w, 0.0), 0.03, wood);
+    let p = |x: f32, y: f32| tip + vec2(x, y);
+    let hem = match a.garment.kind {
+        Wear::Shirt => {
+            bar(0.26);
+            // Рукава свисают по краям, стан — посередине.
+            pen.shape(&[p(-0.22, 0.0), p(-0.12, 0.0), p(-0.13, -0.22), p(-0.23, -0.20)], darker(c, 0.9));
+            pen.shape(&[p(0.12, 0.0), p(0.22, 0.0), p(0.23, -0.20), p(0.13, -0.22)], darker(c, 0.9));
+            pen.shape(&[p(-0.14, 0.0), p(0.14, 0.0), p(0.15, -0.40), p(-0.15, -0.40)], c);
+            pen.limb(p(-0.06, -0.01), p(0.06, -0.01), 0.03, darker(c, 0.65));
+            pen.limb(p(-0.14, -0.36), p(0.14, -0.36), 0.03, look.paint(Color::new(0.90, 0.82, 0.62, 1.0)));
+            vec![p(-0.20, -0.21), p(-0.08, -0.41), p(0.07, -0.41), p(0.19, -0.21)]
+        }
+        Wear::Cloak => {
+            bar(0.28);
+            pen.shape(&[p(-0.24, 0.0), p(0.24, 0.0), p(0.30, -0.52), p(-0.30, -0.52)], c);
+            pen.limb(p(0.0, -0.02), p(0.0, -0.50), 0.012, darker(c, 0.7));
+            for k in -4..=4 {
+                pen.dot(p(k as f32 * 0.055, 0.0), 0.05, darker(c, 1.25));
+            }
+            vec![p(-0.22, -0.53), p(-0.05, -0.53), p(0.10, -0.53), p(0.24, -0.53)]
+        }
+        Wear::Boots => {
+            bar(0.20);
+            for x in [-0.11, 0.11] {
+                pen.limb(p(x, 0.0), p(x, -0.10), 0.010, look.paint(Color::new(0.80, 0.72, 0.55, 1.0)));
+                pen.limb(p(x, -0.10), p(x, -0.26), 0.075, c);
+                pen.limb(p(x, -0.26), p(x + 0.08, -0.29), 0.065, c);
+            }
+            vec![p(-0.10, -0.31), p(0.14, -0.33)]
+        }
+        Wear::Scarf => {
+            bar(0.16);
+            pen.limb(p(-0.07, 0.0), p(-0.08, -0.34), 0.07, c);
+            pen.limb(p(0.07, 0.0), p(0.08, -0.22), 0.07, darker(c, 0.85));
+            for x in [-0.10, -0.08, -0.06] {
+                pen.limb(p(x, -0.36), p(x, -0.41), 0.008, c);
+            }
+            vec![p(-0.08, -0.40), p(0.08, -0.25)]
+        }
+        Wear::Hat => {
+            pen.dot(p(0.0, 0.02), 0.11, c);
+            vec![p(0.0, -0.09)]
+        }
+    };
+    crate::figure::drips(pen, &hem, a.garment.wet, time + a.slot as f32, look);
 }
 
 /// Бамбуковая кружка с пеной. На краю плод, из которого она: по нему и узнают крепость.
@@ -989,6 +1045,34 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             blaze(pen, at, look);
             let end = at + vec2(right, 0.0);
             if wet { shards(pen, end, 0.06, look) } else { crock(pen, end - vec2(0.0, 0.06), 0.07, fired(1), look) }
+        }
+        // Капля — и человек мёрзнет: снежинка.
+        Note::Truth(Truth::WetChills) => {
+            let c = at + vec2(left, 0.0);
+            pen.dot(c - vec2(0.0, 0.02), 0.045, look.paint(crate::figure::DRIP));
+            pen.shape(
+                &[c + vec2(-0.04, 0.0), c + vec2(0.04, 0.0), c + vec2(0.0, 0.07)],
+                look.paint(crate::figure::DRIP),
+            );
+            let e = at + vec2(right, 0.0);
+            let frost = paint(0.80, 0.90, 0.98);
+            for k in 0..3 {
+                let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_3) * 0.06;
+                pen.limb(e - d, e + d, 0.016, frost);
+            }
+        }
+        // Лапти над водой — и сухие лапти.
+        Note::Truth(Truth::Barefoot) => {
+            let boot = paint(0.62, 0.48, 0.30);
+            let pair = |c: Vec2| {
+                for x in [-0.025, 0.025] {
+                    pen.limb(c + vec2(x, 0.03), c + vec2(x, -0.03), 0.022, boot);
+                }
+            };
+            let c = at + vec2(left, 0.02);
+            pair(c + vec2(0.0, 0.03));
+            pen.limb(c + vec2(-0.07, -0.05), c + vec2(0.07, -0.05), 0.014, look.paint(crate::figure::DRIP));
+            pair(at + vec2(right, 0.0));
         }
         // Плод, огонь — и сморщенный плод.
         Note::Truth(Truth::Dries | Truth::Burns(Fuel::Fruit)) => {

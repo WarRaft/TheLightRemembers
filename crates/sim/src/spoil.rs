@@ -16,7 +16,7 @@ use crate::{Fruit, Goal, Hex, Item, Kind, Settler, World, noise};
 /// Как часто проверяют запас.
 const CHECK: u64 = 50;
 /// Сколько палок с плодами помещается у костра.
-const RACKS: u8 = 4;
+pub(crate) const RACKS: u8 = 4;
 /// Во сколько раз быстрее портится то, что лежит рядом с гнилым.
 const TAINT: f32 = 1.6;
 /// Сколько сушёных плодов на человека держат про запас.
@@ -185,7 +185,7 @@ impl World {
     /// Нарезать и насадить на палку у огня.
     pub(crate) fn hang(&mut self, i: usize, fruit: Fruit, n: u32) -> bool {
         let sound = matches!(fruit.state, State::Fresh | State::Wilted);
-        let slot = (0..RACKS).find(|&k| self.racks.iter().all(|r| r.slot != k));
+        let slot = self.free_slot();
         let (Some(slot), true) = (slot, sound && n > 0 && self.lamps[0].fuel > 0.0) else { return false };
         let way = self.hunch_at(i, Aspect::Slice);
         self.racks.push(Rack { slot, fruit, n, way, done: 0.0 });

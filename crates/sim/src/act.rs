@@ -393,6 +393,12 @@ impl World {
                 self.log(format!("{name}: {} теперь {}", piece.label(), make.label()));
                 Done
             }
+            Action::Air(wear) => {
+                if !labour(work, crate::damp::AIR_TICKS) {
+                    return Going;
+                }
+                if self.air(i, wear) { Done } else { Failed }
+            }
             Action::Hoist(hex) => {
                 if !labour(work, crate::bridge::HOIST_TICKS) {
                     return Going;
@@ -768,7 +774,7 @@ impl World {
                 let left = self.settlers[i].carried(item) - n;
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 let dye = (noise::hash(self.seed ^ 53, self.tick as i64, i as i64, 0) % 251) as u8;
-                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None });
+                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None, wet: 0.0 });
                 self.stats.sewn += 1;
                 Done
             }

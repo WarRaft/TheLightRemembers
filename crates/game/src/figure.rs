@@ -4,7 +4,7 @@ use crate::produce::Age;
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
 use tlr_sim::rhythm::{STEPS, Surface};
-use tlr_sim::{Action, Cut, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{Action, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::Pen;
 use crate::produce;
@@ -59,16 +59,36 @@ fn face_of(s: &Settler) -> Face {
 
 /// Цвет вещи; потёртая выцветает.
 pub fn cloth(s: &Settler, kind: Wear) -> Option<Color> {
-    let g = s.wears(kind)?;
+    s.wears(kind).map(tint)
+}
+
+/// Цвет вещи самой по себе: потёртая выцветает, мокрая темнеет на тон.
+pub fn tint(g: &Garment) -> Color {
     let hue = g.dye as f32 / 251.0;
     let fresh = 0.45 + 0.55 * g.state;
-    Some(match kind {
+    let c = match g.kind {
         // Мех теней тёмный, краска даёт ему только отлив.
         Wear::Cloak | Wear::Hat => hsl_to_rgb(hue, 0.22 * fresh, 0.27),
         Wear::Boots => hsl_to_rgb(0.10, 0.38 * fresh, 0.52),
         Wear::Shirt => hsl_to_rgb(hue, 0.48 * fresh, 0.46),
         Wear::Scarf => hsl_to_rgb((hue + 0.35).fract(), 0.62 * fresh, 0.50),
-    })
+    };
+    darker(c, 1.0 - 0.32 * g.wet)
+}
+
+/// Вода, что капает с мокрого.
+pub const DRIP: Color = Color::new(0.42, 0.62, 0.86, 0.85);
+
+/// Капли падают с подола одна за другой, пока вещь не подсохнет.
+pub fn drips(pen: &Pen, hem: &[Vec2], wet: f32, t: f32, look: Look) {
+    if wet < 0.15 {
+        return;
+    }
+    for (k, &from) in hem.iter().enumerate() {
+        let phase = (t * (0.9 + 0.5 * wet) + k as f32 * 0.37).fract();
+        let at = from - vec2(0.0, phase * 0.40);
+        pen.dot(at, 0.032 * (1.0 - 0.4 * phase), look.paint(DRIP).with_alpha(0.85 * (1.0 - phase)));
+    }
 }
 
 /// Цвет одеяла: по нему видно, чья это постель.
@@ -197,6 +217,8 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
     let (neck, bow) = if bowed { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
     draw_head(Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen }, s, look, t);
+    let soggy = tlr_sim::damp::soggy(s);
+    drips(&pen, &[vec2(-0.16, 0.40), vec2(0.05, 0.40), vec2(0.18, 0.40)], soggy / 0.6, t, look);
 }
 
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.

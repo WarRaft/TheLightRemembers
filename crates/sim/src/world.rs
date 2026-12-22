@@ -266,6 +266,9 @@ pub struct Stats {
     /// Сколько мостов положили и сколько раз поднимали подъёмный.
     pub bridges: u32,
     pub hauls: u32,
+    /// Сколько раз переходили вброд разувшись и сколько вещей сушили у огня.
+    pub barefoot: u32,
+    pub aired: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -343,6 +346,7 @@ pub struct World {
     pub(crate) mound: Option<Mound>,
     /// Палки с плодами у костра.
     pub(crate) racks: Vec<Rack>,
+    pub(crate) airing: Vec<crate::damp::Airing>,
     pub(crate) vats: Vec<Vat>,
     pub(crate) drum: Option<Drum>,
     /// До какого тика длится посиделка.
@@ -457,6 +461,7 @@ impl World {
             coal_until: 0,
             mound: None,
             racks: Vec::new(),
+            airing: Vec::new(),
             vats: Vec::new(),
             drum: None,
             feast_until: 0,
@@ -556,7 +561,9 @@ impl World {
         self.besiege();
         for i in 0..self.settlers.len() {
             self.live(i);
+            self.shiver(i);
         }
+        self.air_out();
         self.listen();
         self.haunt();
         self.haul();
@@ -817,6 +824,8 @@ impl World {
         self.toss(i);
         self.hum(i);
         let recovery = self.repose(&self.settlers[i]);
+        let (warmth, soggy) = (self.warmth(&self.settlers[i]), crate::damp::soggy(&self.settlers[i]));
+        let drying = World::drying_rate(safe, by_fire);
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
 
@@ -827,14 +836,14 @@ impl World {
         rise(&mut s.fatigue, if asleep { -recovery } else { tiring });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
-        let warmth: f32 = s.garments.iter().map(|g| g.kind.warmth()).sum();
         rise(
             &mut s.chill,
             match (safe, by_fire) {
                 (false, _) => 100.0 / 900.0 * (1.0 - warmth),
                 (true, false) => -0.08,
                 (true, true) => -0.35,
-            } + 0.12 * s.wet / 100.0,
+            } + 0.12 * s.wet / 100.0
+                + crate::damp::CHILL * soggy,
         );
         rise(
             &mut s.wet,
@@ -866,11 +875,12 @@ impl World {
         let dawning = s.heedless() && s.spell.is_none() && s.fear >= s.alarm() && s.holds(Truth::Vanishing);
 
         for g in &mut s.garments {
-            // Во тьме вещи рвутся быстрее.
+            g.wet = (g.wet - drying).max(0.0);
+            // Во тьме вещи рвутся быстрее, а мокрые — ещё быстрее.
             if g.memory.is_some() {
                 continue;
             }
-            g.state -= if safe { 1.0 / 30_000.0 } else { 1.0 / 8_000.0 };
+            g.state -= (1.0 + g.wet) * if safe { 1.0 / 30_000.0 } else { 1.0 / 8_000.0 };
         }
         s.garments.retain(|g| g.state > 0.0);
         s.moodlets.retain(|m| m.until > now);
@@ -4036,6 +4046,67 @@ mod tests {
         (world.sea.tide, world.shades) = (crate::tide::Tide::Calm, Vec::new());
         world.haul();
         assert!(world.bridge(ford).unwrap().down());
+    }
+
+    #[test]
+    fn wading_soaks_what_goes_under_and_wet_clothes_warm_less() {
+        use crate::settler::{Garment, Wear};
+        let mut world = river(1);
+        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 0.0 };
+        world.settlers[0].garments = vec![g(Wear::Boots), g(Wear::Shirt), g(Wear::Cloak), g(Wear::Hat)];
+        let dry = world.warmth(&world.settlers[0]);
+        world.settlers[0].pos = Hex::new(4, 0);
+        let depth = world.depth(Hex::new(4, 0)).unwrap();
+        world.soak_through(0, 3);
+        let wet = |w: &World, k| w.settlers[0].wears(k).unwrap().wet;
+        assert_eq!([Wear::Boots, Wear::Shirt, Wear::Cloak, Wear::Hat].map(|k| wet(&world, k)), [1.0, 1.0, 0.0, 0.0]);
+        assert!(world.warmth(&world.settlers[0]) < dry && depth >= 1);
+        // Мех, намокнув, держит тепло лучше травы.
+        assert!(world.soak(Wear::Cloak) < world.soak(Wear::Shirt));
+        // Мокрое холодит и у огня: остывает медленнее, чем сухой.
+        let mut cold = river(1);
+        cold.settlers[0].garments =
+            world.settlers[0].garments.iter().map(|g| Garment { wet: 0.0, ..g.clone() }).collect();
+        for w in [&mut world, &mut cold] {
+            w.settlers[0].pos = Hex::new(1, 0);
+            w.settlers[0].chill = 50.0;
+        }
+        for _ in 0..50 {
+            world.live(0);
+            cold.live(0);
+        }
+        assert!(world.settlers[0].chill > cold.settlers[0].chill);
+        assert!(wet(&world, Wear::Shirt) < 1.0, "у огня сохнет");
+    }
+
+    #[test]
+    fn who_knows_crosses_barefoot_and_keeps_the_boots_dry() {
+        use crate::settler::{Garment, Wear};
+        let mut world = river(1);
+        world.settlers[0].garments = vec![Garment { kind: Wear::Boots, dye: 0, state: 1.0, memory: None, wet: 0.0 }];
+        world.settlers[0].realize(Truth::Barefoot, Source::Seen);
+        world.soak_through(0, 2);
+        assert_eq!(world.settlers[0].wears(Wear::Boots).unwrap().wet, 0.0);
+        assert_eq!(world.stats.barefoot, 1);
+        // С ношей лапти в руку не взять.
+        world.settlers[0].carry = Some((Item::Fiber, 1));
+        world.soak_through(0, 2);
+        assert_eq!(world.settlers[0].wears(Wear::Boots).unwrap().wet, 1.0);
+    }
+
+    #[test]
+    fn shivering_in_wet_teaches_and_the_wet_shirt_is_hung_by_the_fire() {
+        use crate::settler::{Garment, Wear};
+        let mut world = river(1);
+        world.settlers[0].garments = vec![Garment { kind: Wear::Shirt, dye: 0, state: 1.0, memory: None, wet: 1.0 }];
+        (world.settlers[0].chill, world.settlers[0].pos) = (40.0, Hex::new(1, 0));
+        world.shiver(0);
+        assert!(world.settlers[0].holds(Truth::WetChills));
+        until(&mut world, 2_000, "рубаха на палке", |w| !w.airing().is_empty());
+        assert!(world.settlers[0].wears(Wear::Shirt).is_none() && world.stats.aired == 1);
+        // Высохла — хозяин надевает её снова.
+        until(&mut world, 3_000, "сухая рубаха", |w| w.settlers[0].wears(Wear::Shirt).is_some());
+        assert!(world.airing().is_empty() && world.settlers[0].wears(Wear::Shirt).unwrap().wet == 0.0);
     }
 
     #[test]

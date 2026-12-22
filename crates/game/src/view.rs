@@ -535,6 +535,11 @@ impl View {
                         let y = if rack.slot < 2 { 0.02 } else { -0.50 };
                         produce::rack(&pen, vec2(x, y), -x.signum(), rack, self.look(Hex::ORIGIN));
                     }
+                    for a in world.airing() {
+                        let x = [-0.92, 0.92, -0.66, 0.66][a.slot as usize % 4];
+                        let y = if a.slot < 2 { 0.02 } else { -0.50 };
+                        produce::airing(&pen, vec2(x, y), -x.signum(), a, self.time, self.look(Hex::ORIGIN));
+                    }
                 }
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
                 Thing::Kiln(kiln) => self.draw_kiln(world, p, camera.zoom, kiln),

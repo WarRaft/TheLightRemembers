@@ -198,6 +198,8 @@ pub struct Garment {
     pub state: f32,
     /// Чьё имя хранит вещь погибшего. Такую берегут, и она не ветшает.
     pub memory: Option<&'static str>,
+    /// Насколько промокла: 0 — сухая, 1 — насквозь.
+    pub wet: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,6 +298,8 @@ pub enum Goal {
     Refit(Piece, Hex, Make),
     /// Перекинуть мост через исхоженный брод.
     Span(Hex, crate::bridge::Deck),
+    /// Снять мокрую вещь и развесить у огня.
+    Air(Wear),
     /// Поднять подъёмный мост перед сном.
     Hoist(Hex),
     /// Оттащить постель туда, где тише.
@@ -506,6 +510,7 @@ impl Goal {
             Goal::Warm => "согреться",
             Goal::Drink(_) => "напиться",
             Goal::Dress(_) => "приодеться",
+            Goal::Air(_) => "просушить одежду",
             Goal::Talk(..) => "побыть с кем-то",
             Goal::Pastime(_) => "развеяться",
             Goal::Gathering => "посидеть со всеми",
@@ -778,6 +783,7 @@ impl Settler {
             dye: (noise::hash(seed ^ 29, id as i64, salt, 0) % 251) as u8,
             state: 0.5 + 0.4 * roll(salt + 10),
             memory: None,
+            wet: 0.0,
         };
         let extra = [Wear::Scarf, Wear::Boots, Wear::Hat][(face / 64 % 3) as usize];
         Self {

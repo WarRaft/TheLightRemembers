@@ -335,6 +335,7 @@ impl World {
             self.weigh_home(i, &mut options);
             self.weigh_bridge(i, &mut options);
             self.weigh_hoist(i, &mut options);
+            self.weigh_air(i, &mut options);
             self.weigh_shift(i, &mut options);
             self.weigh_memory(i, &mut options);
             self.weigh_records(i, &mut options);
