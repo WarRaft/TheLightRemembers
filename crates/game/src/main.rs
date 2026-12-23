@@ -1,6 +1,7 @@
 mod figure;
 mod hint;
 mod hud;
+mod melt;
 mod pen;
 mod produce;
 mod soil;

@@ -1185,7 +1185,7 @@ fn wish(s: &Settler) -> String {
 fn portrait(s: &Settler, center: Vec2, size: f32) {
     draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
     let pen = Pen { at: center + vec2(-1.0, size * 0.03), scale: size * 1.25, flip: 1.0, turn: 0.0 };
-    figure::draw_head(pen, s, BRIGHT, get_time() as f32 + s.id as f32 * 1.7);
+    figure::draw_head(pen, s, BRIGHT, figure::clock(s, get_time() as f32));
 }
 
 /// Сердечко или крест.

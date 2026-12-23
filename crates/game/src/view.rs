@@ -20,6 +20,7 @@ use tlr_sim::{
 };
 
 use crate::figure::{self, Motion, Rest, darker};
+use crate::melt::{Melt, Tear};
 use crate::pen::Pen;
 use crate::produce;
 use crate::soil;
@@ -138,6 +139,7 @@ pub struct View {
     dread: f32,
     unrest: f32,
     glow: Texture2D,
+    tear: Tear,
     time: f32,
 }
 
@@ -153,6 +155,7 @@ impl View {
             dread: 0.0,
             unrest: 0.0,
             glow: glow_texture(),
+            tear: Tear::new(),
             time: 0.0,
         }
     }
@@ -1459,10 +1462,11 @@ impl View {
 
     fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
         let under = self.look(s.pos);
-        // Тьма стирает человека понемногу: сперва гаснут краски, потом и он сам.
+        // Тьма стирает человека понемногу: краски, тень, тело, глаза.
         let gone = (s.fear as f32 / FEAR_MAX as f32).clamp(0.0, 1.0);
-        let brightness = under.brightness.clamp(0.42, 0.96) * (1.0 - 0.65 * gone);
-        let look = Look { brightness, warmth: 1.0 - 0.8 * gone, ..under };
+        let melt = Melt::at(gone);
+        let lit = under.brightness.clamp(0.42, 0.96);
+        let look = Look { brightness: lit * (1.0 - 0.45 * gone), warmth: melt.color, ..under };
         let body = self.bodies.get(&s.id);
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
@@ -1470,7 +1474,7 @@ impl View {
         let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
         let sink = 0.09 * deep as f32;
         if motion.rest == Rest::Nowhere && deep == 0 {
-            shadow(p, z * 0.36);
+            fading_shadow(p, z * 0.36, melt.shadow);
         }
         if selected {
             draw_ellipse_lines(p.x, p.y, z * 0.50, z * 0.24, 0.0, 2.5, FLAME);
@@ -1486,7 +1490,14 @@ impl View {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
-        figure::draw(pen, s, look, motion, self.time);
+        self.tear.begin(&pen, figure::head(s), melt.torn, noise::hash01(s.face, 0, 0, 5));
+        let head = figure::draw(pen, s, look, motion, self.time);
+        self.tear.end();
+        if melt.torn > 0.0 {
+            // Глаза не тускнеют вместе с лицом: в черноте видны только они.
+            let look = Look { brightness: 0.9, ..look };
+            figure::draw_eyes(head, s, look, melt.eyes, figure::clock(s, self.time));
+        }
         if deep > 0 {
             self.lap(p, z, deep, sink, 0.30, under);
         }
@@ -1498,7 +1509,7 @@ impl View {
             produce::old_crock(&pen, vec2(0.30, 0.10), 0.21, ware, None, look);
         }
         // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
-        let flakes = (gone * 26.0) as usize;
+        let flakes = (melt.torn * melt.eyes * 26.0) as usize;
         for k in 0..flakes {
             let own = |salt: i64| noise::hash01(s.face, k as i64, salt, 3);
             let rise = (self.time * (0.35 + 0.3 * own(0)) + own(1)).fract();
@@ -1770,7 +1781,12 @@ struct Fire {
 }
 
 fn shadow(p: Vec2, radius: f32) {
-    draw_ellipse(p.x, p.y, radius, radius * 0.45, 0.0, BLACK.with_alpha(0.30));
+    fading_shadow(p, radius, 1.0);
+}
+
+/// `left` — сколько от тени осталось, 0..1.
+fn fading_shadow(p: Vec2, radius: f32, left: f32) {
+    draw_ellipse(p.x, p.y, radius, radius * 0.45, 0.0, BLACK.with_alpha(0.30 * left));
 }
 
 /// Чем глубже, тем темнее. Одинаковая глубина везде выглядит одинаково.

@@ -100,8 +100,17 @@ pub fn darker(c: Color, k: f32) -> Color {
     Color::new(c.r * k, c.g * k, c.b * k, c.a)
 }
 
-pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
-    let t = time + s.id as f32 * 1.7;
+/// Где у нарисованного голова: последней держится она.
+pub const HEAD: Vec2 = vec2(0.04, 1.24);
+const PILLOW: Vec2 = vec2(-0.42, 0.22);
+
+pub fn head(s: &Settler) -> Vec2 {
+    if s.asleep() { PILLOW } else { HEAD }
+}
+
+/// Рисует человека и отдаёт перо, которым нарисована голова.
+pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
+    let t = clock(s, time);
     if s.asleep() {
         return draw_sleeping(pen, s, look, motion.rest == Rest::Bed, t);
     }
@@ -216,9 +225,11 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) {
         || s.strain > strain::TROUBLED
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
     let (neck, bow) = if bowed { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
-    draw_head(Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen }, s, look, t);
+    let head = Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen };
+    draw_head(head, s, look, t);
     let soggy = tlr_sim::damp::soggy(s);
     drips(&pen, &[vec2(-0.16, 0.40), vec2(0.05, 0.40), vec2(0.18, 0.40)], soggy / 0.6, t, look);
+    head
 }
 
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
@@ -243,20 +254,9 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     // Еда не по вкусу кривит лицо, любимая его освещает.
     let sour = s.relish.map(|r| !r.likes);
 
-    // Глаза смотрят туда же, куда и лицо.
-    let blink = (t * 0.9).fract() > 0.96;
-    let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
-    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
-    let dreaming = matches!(s.spell, Some((Spell::Dream, _)));
-    for x in [-0.015, 0.125] {
+    draw_eyes(pen, s, look, 1.0, t);
+    for x in EYES {
         let eye = vec2(x, 0.015);
-        if blink || s.asleep() || dreaming || grieving {
-            pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, ink);
-        } else {
-            pen.oval(eye, vec2(0.033, 0.042) * wide, look.paint(Color::new(0.97, 0.96, 0.93, 1.0)));
-            pen.dot(eye + vec2(0.008, -0.002), 0.022, look.paint(face.eyes));
-            pen.dot(eye + vec2(0.011, -0.002), 0.011, ink);
-        }
         let frown = if sour == Some(true) || (sour.is_none() && mood < 40.0) { 0.026 } else { -0.006 };
         let inner = if x < 0.05 { 1.0 } else { -1.0 };
         pen.limb(eye + vec2(-0.035 * inner, 0.068), eye + vec2(0.035 * inner, 0.068 - frown), 0.018, darker(hair, 0.8));
@@ -348,6 +348,32 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             pen.dot(vec2(-0.21 + k as f32 * 0.06, 0.115), 0.048, darker(hat, 1.7));
         }
     }
+}
+
+const EYES: [f32; 2] = [-0.015, 0.125];
+
+/// Одни глаза: они смотрят туда же, куда и лицо, а во тьме переживают его.
+pub fn draw_eyes(pen: Pen, s: &Settler, look: Look, shown: f32, t: f32) {
+    let paint = |c| look.paint(c).with_alpha(shown);
+    let blink = (t * 0.9).fract() > 0.96;
+    let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
+    let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
+    let dreaming = matches!(s.spell, Some((Spell::Dream, _)));
+    for x in EYES {
+        let eye = vec2(x, 0.015);
+        if blink || s.asleep() || dreaming || grieving {
+            pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, paint(INK));
+        } else {
+            pen.oval(eye, vec2(0.033, 0.042) * wide, paint(Color::new(0.97, 0.96, 0.93, 1.0)));
+            pen.dot(eye + vec2(0.008, -0.002), 0.022, paint(face_of(s).eyes));
+            pen.dot(eye + vec2(0.011, -0.002), 0.011, paint(INK));
+        }
+    }
+}
+
+/// Свой ход времени у каждого, чтобы не дышали и не моргали хором.
+pub fn clock(s: &Settler, time: f32) -> f32 {
+    time + s.id as f32 * 1.7
 }
 
 fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build: f32) {
@@ -738,7 +764,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     }
 }
 
-fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) {
+fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) -> Pen {
     // В постели спят под своим одеялом, на земле — под плащом или дерюгой.
     let rough = || cloth(s, Wear::Cloak).unwrap_or(Color::new(0.50, 0.42, 0.33, 1.0));
     let blanket = look.paint(if in_bed { blanket(s.id) } else { rough() });
@@ -746,7 +772,7 @@ fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) {
     if !in_bed {
         pen.oval(vec2(0.0, 0.05), vec2(0.66, 0.12), look.paint(Color::new(0.45, 0.38, 0.22, 1.0)));
     }
-    let lying = Pen { at: pen.to_screen(vec2(-0.42, 0.22)), turn: -0.45 * pen.flip, ..pen };
+    let lying = Pen { at: pen.to_screen(PILLOW), turn: -0.45 * pen.flip, ..pen };
     draw_head(lying, s, look, t);
     let cover = [
         vec2(-0.26, 0.06),
@@ -758,4 +784,5 @@ fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) {
     ];
     pen.shape(&cover, blanket);
     pen.limb(vec2(-0.22, 0.26 + breath), vec2(-0.25, 0.08), 0.05, darker(blanket, 1.3));
+    lying
 }
