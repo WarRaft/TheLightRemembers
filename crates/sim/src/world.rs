@@ -2468,6 +2468,40 @@ mod tests {
     }
 
     #[test]
+    fn given_up_land_stays_given_until_there_is_oil_to_spare() {
+        let mut world = two_lamps(true);
+        let choose = |w: &mut World| {
+            w.tick += 50;
+            w.choose_land();
+            w.forsaken.len()
+        };
+        world.tick = 0;
+        assert_eq!(choose(&mut world), 1);
+        // Понявший уснул: решение остаётся в силе.
+        world.settlers[0].goal = Goal::Sleep;
+        (world.settlers[0].plan, world.settlers[0].work) = ([Action::Sleep].into(), 1);
+        assert!(world.settlers[0].asleep());
+        assert_eq!(choose(&mut world), 1, "сон не отменяет решённого");
+        (world.settlers[0].goal, world.settlers[0].work) = (Goal::Idle, 0);
+        world.settlers[0].plan.clear();
+        // Нашёлся плод на масло, но самого масла ещё нет.
+        let kind = Kind::all().find(|&k| world.savour(Food { kind: k, stewed: false }).oily).unwrap();
+        let (food, fruit) = (Food { kind, stewed: false }, Fruit { kind, size: Size::Plain, state: State::Fresh });
+        let savour = *world.savour(food);
+        world.settlers[0].lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
+        world.settlers[0].realize(Truth::Press, crate::lore::Source::Seen);
+        *world.stock_mut(Item::Fruit(fruit)) = 40;
+        assert!(world.fat_fruit(&world.settlers[0]).is_some());
+        assert_eq!(choose(&mut world), 1, "плод — ещё не масло");
+        // Обеим не хватает шестнадцати: семь долей масла — впритык, девять — с запасом на давку.
+        *world.stock_mut(Item::Oil) = 7;
+        assert_eq!(choose(&mut world), 1, "масла впритык — рано брать обратно");
+        *world.stock_mut(Item::Oil) = 9;
+        assert_eq!(choose(&mut world), 0);
+        assert_eq!(world.log.iter().filter(|l| l.1.contains("масла на все лампы не хватит")).count(), 1);
+    }
+
+    #[test]
     fn a_lamp_on_given_up_land_is_taken_home_before_the_dark_eats_it() {
         let outcome = |knows: bool| {
             let mut world = two_lamps(knows);

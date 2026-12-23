@@ -30,6 +30,8 @@ const FLAT: u8 = 1;
 const CHOOSE_TICKS: u64 = 50;
 /// Отданную лампу снимают, когда масла в ней почти не осталось.
 const UNMOUNT_LEFT: f32 = 0.1;
+/// Сколько масла сверх нужды должно набраться, чтобы отданную лампу взяли обратно: целая давка.
+const TAKE_BACK: f32 = YIELD as f32 * OIL_FIRE;
 
 impl Settler {
     /// Знает ли человек, что этот плод жирный.
@@ -270,27 +272,34 @@ impl World {
     }
 
     /// Кто понял, что брошенная земля кормит тьму, при нехватке масла не размазывает его по всем
-    /// лампам, а решает: свет держат там, где больше дела, остальное отдают.
+    /// лампам, а решает: свет держат там, где больше дела, остальное отдают. Решённое держится, пока
+    /// жив хоть один понявший: сон его не отменяет, плод на масло тоже — только само масло с запасом.
     pub(crate) fn choose_land(&mut self) {
         if !self.tick.is_multiple_of(CHOOSE_TICKS) {
             return;
         }
-        let Some(speaker) = self.settlers.iter().position(|s| s.holds(Truth::DarkFeeds) && !s.asleep()) else {
+        if !self.settlers.iter().any(|s| s.holds(Truth::DarkFeeds)) {
             return self.forsaken.clear();
+        }
+        let Some(speaker) = self.settlers.iter().position(|s| s.holds(Truth::DarkFeeds) && !s.asleep()) else {
+            return;
         };
         let carried: u32 = self.settlers.iter().map(|s| s.carried(Item::Oil)).sum();
         let mut budget = (self.stock(Item::Oil) + carried) as f32 * OIL_FIRE + self.dregs;
         let pressable = self.settlers.iter().any(|s| s.holds(Truth::Press) && self.fat_fruit(s).is_some());
+        let was_given = |l: &crate::Lamp| self.forsaken.contains(&l.pos);
         let mut lamps: Vec<_> = self.lamps.iter().filter(|l| l.oil && !l.is_fire()).collect();
-        let need: f32 = lamps.iter().map(|l| l.capacity() - l.fuel).sum();
-        if pressable || budget >= need {
-            return self.forsaken.clear();
-        }
-        lamps.sort_by_key(|l| (std::cmp::Reverse(self.worth(l.pos)), l.pos.distance(Hex::ORIGIN), l.pos.q, l.pos.r));
+        lamps.sort_by_key(|l| {
+            (was_given(l), std::cmp::Reverse(self.worth(l.pos)), l.pos.distance(Hex::ORIGIN), l.pos.q, l.pos.r)
+        });
         let mut given = Vec::new();
         for (k, lamp) in lamps.iter().enumerate() {
             let miss = lamp.capacity() - lamp.fuel;
-            if miss <= budget || (k == 0 && budget > 0.0) {
+            let keep = match was_given(lamp) {
+                true => budget >= TAKE_BACK + if k == 0 { 0.0 } else { miss },
+                false => pressable || miss <= budget || (k == 0 && budget > 0.0),
+            };
+            if keep {
                 budget = (budget - miss).max(0.0);
             } else {
                 given.push(lamp.pos);
