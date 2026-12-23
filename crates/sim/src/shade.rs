@@ -8,7 +8,7 @@
 //! Тьма одна на всех, и она крепнет от того, что ей отдали: от забытых мест и поглощённых людей.
 //! Чем она сильнее, тем больше теней и тем они крупнее, а со временем у них появляются повадки:
 //! ходить парами, выскакивать на свет. Повадку знает вся тьма разом: одинаковые на вид тени
-//! и умеют одно и то же.
+//! и умеют одно и то же. Учится она и на людях: где засаду раз за разом раскрывают, туда больше не ложится.
 
 use crate::lore::Truth;
 use crate::moat::Moat;
@@ -56,6 +56,14 @@ const LURK_DARE: f32 = 0.5;
 /// Как далеко она ищет дерево и как часто.
 const LURK_RANGE: i32 = 10;
 const LURK_TICKS: u64 = 20;
+/// Докуда от места, где засаду раскрыли, деревья кажутся тьме хуже.
+const LESSON_RANGE: u32 = 3;
+/// Дерево, которое кажется хуже на столько шагов, не годится совсем.
+const LESSON_BAN: f32 = 10.0;
+/// Раскрыли снова раньше этого срока — тот же случай, а не новый урок.
+const LESSON_REST: u64 = 300;
+/// Урок слабее этого забыт.
+const LESSON_GONE: f32 = 0.05;
 /// Как часто и издалека люди сравнивают теней с теми, что видели прежде, и насколько крупнее
 /// должна быть тень, чтобы это бросилось в глаза.
 const SIZE_TICKS: u64 = 10;
@@ -96,6 +104,17 @@ pub enum Knack {
     Trios,
     /// Тень распластывается у дерева, выдаёт себя за его тень и хватает подошедшего.
     Ambush,
+    /// Там, где засаду раскрывали, больше не прячется. Этому учит не сила, а люди.
+    Shift,
+}
+
+/// Место, где засаду раскрыли: осветили, срубили дерево или заметили.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lesson {
+    pub(crate) at: Hex,
+    /// Сколько раз раскрыли, с поправкой на забытое, и когда в последний раз.
+    times: f32,
+    last: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +148,8 @@ pub struct Shade {
     pub escort: Option<u32>,
     /// Дерево, в тени которого она притаилась или к которому крадётся.
     pub lurk: Option<Hex>,
+    /// Выбрала это дерево потому, что на лучшем месте её раскрывали.
+    pub(crate) shifted: bool,
     /// Схватила из засады: держит крепче.
     pub(crate) ambushed: bool,
     /// Кому она стережёт обратную дорогу к костру.
@@ -161,6 +182,7 @@ impl Shade {
             calls: None,
             escort: None,
             lurk: None,
+            shifted: false,
             ambushed: false,
             guards: None,
             seen: (false, false),
@@ -178,6 +200,13 @@ impl Shade {
         (self.nerve, self.windup, self.grip) = (0.0, 0, None);
         (self.lurk, self.ambushed, self.guards) = (None, false, None);
         (self.stun, self.scare) = (stun, self.scare.max(scare));
+    }
+}
+
+impl Lesson {
+    /// Сколько от урока осталось.
+    fn weight(&self, now: u64, fades: f32) -> f32 {
+        self.times * 0.5_f32.powf((now - self.last) as f32 / fades)
     }
 }
 
@@ -247,6 +276,7 @@ impl World {
     pub(crate) fn knows(&self, knack: Knack) -> bool {
         self.dark
             >= self.law(match knack {
+                Knack::Shift => return !self.lessons.is_empty(),
                 Knack::Pairs => Law::PairsAt,
                 Knack::Dash => Law::DashAt,
                 Knack::Trios => Law::TriosAt,
@@ -268,6 +298,7 @@ impl World {
             Knack::Dash => "Она выскочила прямо на свет!",
             Knack::Trios => "Гасят у обоих разом, а третья хватает!",
             Knack::Ambush => "Она пряталась в тени дерева!",
+            Knack::Shift => "Она теперь ждёт в другом месте!",
         };
         self.settlers[i].speech = Some((line, self.tick + 40));
         let name = self.settlers[i].name;
@@ -343,14 +374,40 @@ impl World {
         tree && hex != Hex::ORIGIN && self.light(hex) <= LURK_DARE && !self.bars_shades(hex)
     }
 
-    /// Дерево поближе к костру: туда люди и ходят за палками.
-    fn pick_tree(&self, k: usize) -> Option<Hex> {
+    /// Засаду здесь раскрыли, и вся тьма это запомнила.
+    pub(crate) fn learn_place(&mut self, at: Hex) {
+        let (now, fades) = (self.tick, self.law(Law::LessonFades));
+        self.lessons.retain(|l| l.weight(now, fades) > LESSON_GONE);
+        match self.lessons.iter_mut().find(|l| l.at == at) {
+            Some(l) if now - l.last < LESSON_REST => {}
+            Some(l) => (l.times, l.last) = (l.weight(now, fades) + 1.0, now),
+            None => self.lessons.push(Lesson { at, times: 1.0, last: now }),
+        }
+    }
+
+    /// На сколько шагов хуже кажется тьме это дерево из-за того, что рядом её раскрывали.
+    fn dread_of(&self, tree: Hex) -> f32 {
+        let fades = self.law(Law::LessonFades);
+        let near = self.lessons.iter().filter(|l| l.at.distance(tree) <= LESSON_RANGE);
+        let felt =
+            near.map(|l| l.weight(self.tick, fades) * (1.0 - l.at.distance(tree) as f32 / (LESSON_RANGE + 1) as f32));
+        felt.sum::<f32>() * self.law(Law::LessonCosts)
+    }
+
+    /// Дерево поближе к костру: туда люди и ходят за палками. Но не там, где засаду раскрывали.
+    /// И правда ли, что уроки увели тень с лучшего места.
+    pub(crate) fn pick_tree(&self, k: usize) -> Option<(Hex, bool)> {
         let pos = self.shades[k].pos;
         let taken = |h: Hex| self.shades.iter().any(|x| x.lurk == Some(h));
-        (-LURK_RANGE..=LURK_RANGE)
+        let trees: Vec<Hex> = (-LURK_RANGE..=LURK_RANGE)
             .flat_map(|q| (-LURK_RANGE..=LURK_RANGE).map(move |r| Hex::new(pos.q + q, pos.r + r)))
             .filter(|&h| h.distance(pos) <= LURK_RANGE as u32 && self.lurkable(h) && !taken(h))
-            .min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r))
+            .collect();
+        let plain = trees.iter().copied().min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r))?;
+        let judged = trees.into_iter().map(|h| (h, self.dread_of(h))).filter(|&(_, dread)| dread < LESSON_BAN);
+        let cost = |(h, dread): (Hex, f32)| h.distance(Hex::ORIGIN) as f32 + dread;
+        let best = judged.min_by(|&a, &b| cost(a).total_cmp(&cost(b)).then((a.0.q, a.0.r).cmp(&(b.0.q, b.0.r))));
+        best.map(|(h, _)| (h, h != plain))
     }
 
     /// Крадётся к своему дереву или ждёт под ним, не шелохнувшись. Подошедшего вплотную без огня хватает сразу.
@@ -361,6 +418,10 @@ impl World {
         };
         if burnt || scare > 0 || until < self.tick || self.is_high() || !self.lurkable(tree) {
             self.shades[k].lurk = None;
+            // Не сама ушла и не прилив согнал: осветили или срубили дерево.
+            if pos == tree && scare == 0 && !self.is_high() && !self.lurkable(tree) {
+                self.learn_place(tree);
+            }
             return false;
         }
         if pos != tree {
@@ -374,9 +435,17 @@ impl World {
             .filter(|&i| near(&self.settlers[i]) && self.gripped(self.settlers[i].id).is_none())
             .min_by_key(|&i| self.settlers[i].id);
         if let Some(i) = prey {
+            let (known, shifted) = (self.noticed.contains(&Knack::Ambush), self.shades[k].shifted);
             self.shades[k].ambushed = true;
             self.pounce(k, i);
             self.shades[k].lurk = None;
+            if self.shades[k].grip.is_some() {
+                // Сработало — значит, место хорошее.
+                self.lessons.retain(|l| l.at.distance(tree) > LESSON_RANGE);
+                if known && shifted {
+                    self.notice_knack(Knack::Shift, tree);
+                }
+            }
         }
         true
     }
@@ -469,6 +538,7 @@ impl World {
             };
             if seen {
                 self.shades[k].recoil(0, 120);
+                self.learn_place(tree);
                 let s = &mut self.settlers[i];
                 s.speech = Some(("У дерева не та тень — там она!", self.tick + 40));
                 let name = s.name;
@@ -551,11 +621,10 @@ impl World {
             && !self.is_high()
             && self.knows(Knack::Ambush)
             && (self.tick + k as u64).is_multiple_of(LURK_TICKS)
+            && let Some((tree, shifted)) = self.pick_tree(k)
         {
-            self.shades[k].lurk = self.pick_tree(k);
-            if self.shades[k].lurk.is_some() {
-                return;
-            }
+            (self.shades[k].lurk, self.shades[k].shifted) = (Some(tree), shifted);
+            return;
         }
         let goal = self.settlers[escort.unwrap_or(prey)].pos;
         let quick = self.knows(Knack::Dash) && self.glare(pos) > 0.0;

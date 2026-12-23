@@ -383,6 +383,8 @@ pub struct World {
     pub(crate) dark: f32,
     /// Какие новые повадки теней люди уже заметили.
     pub(crate) noticed: Vec<crate::shade::Knack>,
+    /// Где засаду раскрыли: тьма помнит это место и ищет другое.
+    pub(crate) lessons: Vec<crate::shade::Lesson>,
     pub(crate) watch: Option<Watch>,
     pub(crate) fallen: Vec<Fallen>,
     /// Тела на тёмной земле: пока она помнится, их можно вынести на свет.
@@ -458,6 +460,7 @@ impl World {
             sites: Vec::new(),
             spurned: Vec::new(),
             forsaken: Vec::new(),
+            lessons: Vec::new(),
             kiln: None,
             dregs: 0.0,
             settlers: Vec::new(),
@@ -797,6 +800,8 @@ impl World {
         self.sites.retain(|h| tiles.contains_key(h));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
         self.forsaken.retain(|h| tiles.contains_key(h));
+        // Съеденного места больше нет, и на его месте вырастет другое.
+        self.lessons.retain(|l| tiles.contains_key(&l.at));
         self.kiln = self.kiln.take().filter(|k| tiles.contains_key(&k.pos));
         self.mound = self.mound.take().filter(|m| tiles.contains_key(&m.pos));
         self.chores.retain(|c| tiles.contains_key(&c.0));
@@ -2397,6 +2402,62 @@ mod tests {
         assert!(shade.ambushed && !shade.hidden());
         assert!(world.settlers[1].holds(Truth::Lurker), "кто видел со стороны, понял");
         assert_eq!(world.noticed, [crate::shade::Knack::Ambush]);
+    }
+
+    /// Роща из двух деревьев, ближнее и дальнее: к ближнему раз за разом приходят с факелом.
+    #[test]
+    fn a_shade_found_out_again_and_again_looks_for_another_tree() {
+        let (mut world, near) = grove(true);
+        let far = Hex::new(9, 6);
+        let tile = world.tiles.get_mut(&far).unwrap();
+        (tile.terrain, tile.young) = (Terrain::Tree, false);
+        // Осветили засаду: человек с факелом подошёл к дереву и ушёл.
+        let foil = |world: &mut World| {
+            (world.shades[0].pos, world.shades[0].lurk) = (near, Some(near));
+            world.settlers[0].torch = 400;
+            world.settlers[0].pos = Hex::new(9, 0);
+            world.relight();
+            world.haunt();
+            assert!(!world.shades[0].hidden(), "на свету не улежишь");
+            world.settlers[0].pos = Hex::new(1, 0);
+            world.settlers[0].put_out();
+            world.relight();
+            world.shades[0].lurk = None;
+            world.tick += 400;
+        };
+        assert_eq!(world.pick_tree(0), Some((near, false)));
+        for _ in 0..3 {
+            foil(&mut world);
+        }
+        assert_eq!(world.pick_tree(0), Some((far, true)), "обожглась — ищет другое место");
+        // Одно и то же посещение — один урок.
+        assert_eq!(world.lessons.len(), 1);
+        // Перестали ходить с огнём — урок забывается.
+        world.tick += 200_000;
+        assert_eq!(world.pick_tree(0), Some((near, false)));
+    }
+
+    #[test]
+    fn the_dark_learns_only_from_what_happened_to_it() {
+        // Срубили дерево, под которым она лежала, — урок. Срубили пустое — нет.
+        for hidden in [true, false] {
+            let (mut world, tree) = grove(true);
+            if hidden {
+                (world.shades[0].pos, world.shades[0].lurk) = (tree, Some(tree));
+            }
+            world.tiles.get_mut(&tree).unwrap().terrain = Terrain::Grass;
+            world.haunt();
+            assert_eq!(!world.lessons.is_empty(), hidden);
+        }
+        // Удалась хватка — место снова хорошее.
+        let (mut world, tree) = grove(true);
+        world.learn_place(tree);
+        (world.shades[0].pos, world.shades[0].lurk, world.shades[0].might) = (tree, Some(tree), 9.0);
+        world.settlers[0].put_out();
+        world.settlers[0].pos = Hex::new(11, 0);
+        world.relight();
+        world.haunt();
+        assert!(world.shades[0].grip.is_some() && world.lessons.is_empty());
     }
 
     /// Человек раз за разом видит тени крупнее прежних; бросали ли за это время землю.
