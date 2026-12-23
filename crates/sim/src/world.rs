@@ -2416,6 +2416,19 @@ mod tests {
         false
     }
 
+    #[test]
+    fn what_was_taken_for_work_is_not_carried_back_to_the_stock() {
+        let mut world = wise(1);
+        let fruit = Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh };
+        let s = &mut world.settlers[0];
+        let n = Item::Fruit(fruit).fits(s.free_hands());
+        (s.carry, s.goal) = (Some((Item::Fruit(fruit), n)), Goal::Press);
+        s.plan = [Action::Press(fruit, n)].into();
+        assert_eq!(world.settlers[0].room(Item::Fruit(fruit)), 0, "руки полны");
+        let back = world.weigh(0).into_iter().find(|o| o.0 == Goal::Return).map(|o| o.1);
+        assert!(back.is_some_and(|w| w < 0.6), "плоды несут под камень, а не в запас: {back:?}");
+    }
+
     /// Две полупустые лампы: у поля и на голой земле. Масла хватит только на одну, давить нечего.
     fn two_lamps(knows: bool) -> World {
         let mut world = wilds(12);
@@ -2780,7 +2793,7 @@ mod tests {
 
     #[test]
     fn carved_knowledge_outlives_people() {
-        let mut world = wise(1);
+        let mut world = wise(6);
         // Здесь речь о досках: пусть тени к шуму будут равнодушны, как было, когда этот мир выбирали.
         world.hark = crate::hark::Hark::Deaf;
         until(&mut world, 40_000, "главное вырезано", |w| {

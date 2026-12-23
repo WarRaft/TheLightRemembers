@@ -386,6 +386,11 @@ impl Sketch<'_> {
 }
 
 impl Action {
+    /// Нужна ли для действия эта вещь в руках.
+    pub(crate) fn uses(self, item: Item) -> bool {
+        self.needs().iter().any(|f| matches!(f, Fact::Holding(it, _) if *it == item))
+    }
+
     /// Что должно быть правдой, чтобы взяться за действие. Порядок важен:
     /// сначала добыть вещь, потом нести её к месту.
     fn needs(self) -> Vec<Fact> {

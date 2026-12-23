@@ -156,7 +156,13 @@ impl World {
             && self.can_arm(s, Tool::Stone, rock)
             && self.fat_fruit(s).is_some()
         {
-            let eager = if pressed { Some(0.36) } else { s.leisure(self.tick) };
+            // Когда масла нет, а оно ждёт своего дела, давить — уже работа, а не забава.
+            let needed = self.stock(Item::Oil) == 0 && (self.wants_lamp() || hungry || dry);
+            let eager = match pressed {
+                true if needed => Some(0.55),
+                true => Some(0.36),
+                false => s.leisure(self.tick),
+            };
             options.extend(eager.map(|e| (Goal::Press, e)));
         }
         let wick = s.has_rope || (s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.can_haft(s, rock));
