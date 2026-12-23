@@ -100,6 +100,52 @@ pub fn darker(c: Color, k: f32) -> Color {
     Color::new(c.r * k, c.g * k, c.b * k, c.a)
 }
 
+/// Насколько разошлись ноги.
+fn step(motion: Motion) -> f32 {
+    (motion.stride * 4.2).sin() * 0.17 * motion.pace
+}
+
+/// Стучат, думают в одиночестве, поют у огня и уснувшему и ждут, пока остынет уголь, сидя.
+fn seated(s: &Settler, motion: Motion) -> bool {
+    let brooding = (s.work > 0 && matches!(s.plan.front(), Some(Action::Brood | Action::Lull(_) | Action::Recall(_))))
+        || s.watching();
+    motion.rest == Rest::Bench || s.drumming().is_some() || brooding
+}
+
+/// Тень человека, которую кладёт огонь: `along` — вся её длина от ног до макушки, `side` — единица ширины.
+/// Одна на всю фигуру: ноги шагают, плащ делает её шире, шапка длиннее.
+pub fn cast(p: Vec2, along: Vec2, side: Vec2, s: &Settler, motion: Motion, c: Color) {
+    let seated = seated(s, motion);
+    let sits = if seated { SIT / TALL } else { 0.0 };
+    let at = |h: f32, x: f32| p + along * (h / TALL - sits).max(0.0) + side * x;
+    let quad = |[a, b, c1, d]: [Vec2; 4]| {
+        draw_triangle(a, b, c1, c);
+        draw_triangle(a, c1, d, c);
+    };
+    let outline = outline(s.wears(Wear::Cloak).is_some(), s.wears(Wear::Hat).is_some());
+    let (hem, wide) = outline[0];
+    for sign in [-1.0, 1.0] {
+        let foot = sign * (0.09 + if seated { 0.0 } else { step(motion).abs() });
+        quad([at(0.0, foot - 0.06), at(0.0, foot + 0.06), at(hem, sign * wide.min(0.17)), at(hem, 0.0)]);
+    }
+    for pair in outline.windows(2) {
+        let [(low, a), (high, b)] = [pair[0], pair[1]];
+        quad([at(low, -a), at(low, a), at(high, b), at(high, -b)]);
+    }
+}
+
+/// Рост человека без шапки.
+pub const TALL: f32 = 1.48;
+
+/// Очертание выше ног: высота и половина ширины.
+fn outline(cloak: bool, hat: bool) -> Vec<(f32, f32)> {
+    let mut line =
+        if cloak { vec![(0.20, 0.33), (0.95, 0.24)] } else { vec![(0.42, 0.20), (0.60, 0.24), (0.95, 0.24)] };
+    line.extend([(1.03, 0.09), (1.10, 0.15), (1.22, 0.205), (1.34, 0.20)]);
+    line.extend(if hat { [(1.42, 0.21), (1.60, 0.08)] } else { [(1.42, 0.15), (TALL, 0.05)] });
+    line
+}
+
 /// Где у нарисованного голова: последней держится она.
 pub const HEAD: Vec2 = vec2(0.04, 1.24);
 const PILLOW: Vec2 = vec2(-0.42, 0.22);
@@ -119,7 +165,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen
     let skin = paint(face.skin);
     let shirt = paint(cloth(s, Wear::Shirt).unwrap_or(Color::new(0.74, 0.69, 0.60, 1.0)));
 
-    let step = (motion.stride * 4.2).sin() * 0.17 * motion.pace;
+    let step = step(motion);
     let breath = (t * 2.0).sin() * 0.008;
     let hop = (motion.stride * 4.2).cos().abs() * 0.04 * motion.pace;
     let dancing = matches!(s.doing(Slots::LEGS), Some(Action::Pastime(_) | Action::Talk(..)))
@@ -128,11 +174,7 @@ pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen
     // Навеселе покачиваются.
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
-    let drumming = s.drumming();
-    // Стучат, думают в одиночестве, поют у огня и уснувшему и ждут, пока остынет уголь, сидя.
-    let brooding = (s.work > 0 && matches!(s.plan.front(), Some(Action::Brood | Action::Lull(_) | Action::Recall(_))))
-        || s.watching();
-    let seated = motion.rest == Rest::Bench || drumming.is_some() || brooding;
+    let seated = seated(s, motion);
     let drop = if seated { SIT } else { 0.0 };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
 
@@ -785,4 +827,18 @@ fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) -> Pen
     pen.shape(&cover, blanket);
     pen.limb(vec2(-0.22, 0.26 + breath), vec2(-0.25, 0.08), 0.05, darker(blanket, 1.3));
     lying
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clothes_show_in_the_shadow() {
+        let widest = |line: &[(f32, f32)]| line.iter().map(|l| l.1).fold(0.0, f32::max);
+        let top = |line: &[(f32, f32)]| line.last().unwrap().0;
+        let (bare, cloak, hat) = (outline(false, false), outline(true, false), outline(false, true));
+        assert!(widest(&cloak) > widest(&bare) && top(&hat) > top(&bare));
+        assert!([bare, cloak, hat].iter().all(|l| l.is_sorted_by(|a, b| a.0 < b.0)), "части не ложатся внахлёст");
+    }
 }

@@ -3,12 +3,16 @@
 
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation};
 use macroquad::prelude::*;
+use tlr_sim::Settler;
+use tlr_sim::settler::FEAR_MAX;
 
 use crate::pen::Pen;
 
 /// Что ещё осталось от человека. Стадии перекрываются, но начинаются и кончаются строго по очереди.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Melt {
+    /// Сколько от человека уже взяла тьма.
+    pub gone: f32,
     /// 1 — живые краски, 0 — серый.
     pub color: f32,
     /// 1 — тень под ногами на месте.
@@ -20,10 +24,14 @@ pub struct Melt {
 }
 
 impl Melt {
-    /// `gone` — сколько от человека уже взяла тьма, 0..1.
+    pub fn of(s: &Settler) -> Self {
+        Self::at((s.fear as f32 / FEAR_MAX as f32).clamp(0.0, 1.0))
+    }
+
     pub fn at(gone: f32) -> Self {
         let past = |from: f32, to: f32| ((gone - from) / (to - from)).clamp(0.0, 1.0);
         Self {
+            gone,
             color: 1.0 - past(0.0, 0.40),
             shadow: 1.0 - past(0.25, 0.50),
             torn: past(0.40, 0.90),
@@ -136,7 +144,11 @@ mod tests {
 
     #[test]
     fn color_goes_first_then_the_shadow_then_the_body_and_the_eyes_last() {
-        assert_eq!(Melt::at(0.0), Melt { color: 1.0, shadow: 1.0, torn: 0.0, eyes: 1.0 }, "у огня человек цел");
+        assert_eq!(
+            Melt::at(0.0),
+            Melt { gone: 0.0, color: 1.0, shadow: 1.0, torn: 0.0, eyes: 1.0 },
+            "у огня человек цел"
+        );
         let steps: Vec<Melt> = (0..=100).map(|k| Melt::at(k as f32 / 100.0)).collect();
         let first = |done: fn(&Melt) -> bool| steps.iter().position(done).unwrap();
         let starts =

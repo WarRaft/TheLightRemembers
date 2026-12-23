@@ -10,7 +10,6 @@ use macroquad::rand::gen_range;
 use tlr_sim::bridge::{Bridge, Deck};
 use tlr_sim::fruit::{Crop, Place as Grows, State};
 use tlr_sim::moat::Moat;
-use tlr_sim::settler::FEAR_MAX;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::wood::{Crown, Cut};
@@ -456,7 +455,7 @@ impl View {
         let p = p + vec2(roll(1) - 0.5, roll(2) - 0.5) * z * 0.3;
         let size = z * (1.35 + 0.5 * roll(4));
         let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
-        let far = |fire: &Fire| (p - fire.at).length() / (fire.reach + z);
+        let far = |fire: &Fire| fire.far(p, z);
         let fake = lurker.then(|| {
             let still = fires.iter().filter(|f| !f.carried);
             let fire = still.min_by(|a, b| far(a).total_cmp(&far(b)))?;
@@ -464,16 +463,9 @@ impl View {
         });
         let fake: Vec<Fire> = fake.flatten().into_iter().collect();
         for fire in if lurker { &fake[..] } else { fires } {
-            let away = p - fire.at;
-            let far = far(fire);
-            if far >= 1.0 || away.length() < 1.0 {
-                continue;
-            }
-            // Пламя качается, и тень поворачивается за ним.
-            let turn = (fire.sway - 1.0) * 0.8;
-            let dir = Vec2::from_angle(turn).rotate(away / away.length());
-            let long = size * (0.5 + 1.6 * far) * fire.sway;
-            let color = BLACK.with_alpha(0.40 * (1.0 - far).sqrt());
+            let Some(Cast { dir, long, dark }) = fire.cast(p, z) else { continue };
+            let long = size * long;
+            let color = BLACK.with_alpha(dark);
             let side = dir.perp() * size * 0.07;
             let top = p + dir * long * 0.55;
             draw_triangle(p - side, p + side, top + side * 0.6, color);
@@ -484,6 +476,21 @@ impl View {
                 let angle = dir.y.atan2(dir.x).to_degrees();
                 draw_ellipse(crown.x, crown.y, long * 0.34 * k, size * 0.42 * k, angle, color);
             }
+        }
+    }
+
+    /// Тень человека от каждого огня, что до него достаёт, по тому же закону, что и у деревьев.
+    /// У лежащего длинной тени нет. Кого стирает тьма, у того и тень бледнеет.
+    fn person_shadows(&self, p: Vec2, z: f32, s: &Settler, fires: &[Fire]) {
+        let Some(body) = self.bodies.get(&s.id) else { return };
+        if s.asleep() || body.motion.rest == Rest::Bed {
+            return;
+        }
+        let left = Melt::of(s).shadow;
+        for Cast { dir, long, dark } in fires.iter().filter_map(|f| f.cast(p, z)) {
+            // Земля видна под углом, и поперёк взгляда тень сплющена.
+            let side = dir.perp() * vec2(1.0, 0.6) * z;
+            figure::cast(p, dir * long * figure::TALL * z, side, s, body.motion, BLACK.with_alpha(dark * left));
         }
     }
 
@@ -650,7 +657,7 @@ impl View {
         }
         things.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
 
-        // Тени деревьев лежат на земле, под всем остальным: от каждого огня своя.
+        // Тени деревьев и людей лежат на земле, под всем остальным: от каждого огня своя.
         let fires = self.fires(world, camera);
         for (at, thing) in &things {
             let p = camera.to_screen(*at);
@@ -661,6 +668,11 @@ impl View {
             {
                 let lurker = world.shades().iter().any(|s| s.hidden() && s.pos == *hex);
                 self.tree_shadows(p, camera.zoom, *hex, tile, &fires, lurker);
+            }
+            if let Thing::Person(s) = thing
+                && camera.sees(p)
+            {
+                self.person_shadows(p, camera.zoom, s, &fires);
             }
         }
 
@@ -1463,10 +1475,9 @@ impl View {
     fn draw_settler(&self, world: &World, p: Vec2, z: f32, s: &Settler, selected: bool) {
         let under = self.look(s.pos);
         // Тьма стирает человека понемногу: краски, тень, тело, глаза.
-        let gone = (s.fear as f32 / FEAR_MAX as f32).clamp(0.0, 1.0);
-        let melt = Melt::at(gone);
+        let melt = Melt::of(s);
         let lit = under.brightness.clamp(0.42, 0.96);
-        let look = Look { brightness: lit * (1.0 - 0.45 * gone), warmth: melt.color, ..under };
+        let look = Look { brightness: lit * (1.0 - 0.45 * melt.gone), warmth: melt.color, ..under };
         let body = self.bodies.get(&s.id);
         let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
@@ -1474,7 +1485,8 @@ impl View {
         let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
         let sink = 0.09 * deep as f32;
         if motion.rest == Rest::Nowhere && deep == 0 {
-            fading_shadow(p, z * 0.36, melt.shadow);
+            // Под ногами темно и без огня, но длинную тень кладёт только он.
+            fading_shadow(p, z * 0.26, 0.7 * melt.shadow);
         }
         if selected {
             draw_ellipse_lines(p.x, p.y, z * 0.50, z * 0.24, 0.0, 2.5, FLAME);
@@ -1770,7 +1782,7 @@ fn wading(world: &World, hex: Hex) -> u32 {
     if world.bridge(hex).is_some_and(|b| b.down()) { 0 } else { world.depth(hex).unwrap_or(0) }
 }
 
-/// Огонь глазами тени дерева.
+/// Огонь глазами того, кто отбрасывает тень.
 #[derive(Clone, Copy)]
 struct Fire {
     at: Vec2,
@@ -1778,6 +1790,31 @@ struct Fire {
     sway: f32,
     /// Факел в руках: тень за ним поворачивается.
     carried: bool,
+}
+
+/// Какую тень кладёт огонь: куда, во сколько ростов и насколько тёмную.
+struct Cast {
+    dir: Vec2,
+    long: f32,
+    dark: f32,
+}
+
+impl Fire {
+    /// 0 — у самого огня, 1 — там, докуда он уже не достаёт.
+    fn far(&self, p: Vec2, z: f32) -> f32 {
+        (p - self.at).length() / (self.reach + z)
+    }
+
+    /// Свой факел тени не кладёт: он прямо над ногами.
+    fn cast(&self, p: Vec2, z: f32) -> Option<Cast> {
+        let (away, far) = (p - self.at, self.far(p, z));
+        if far >= 1.0 || away.length() < 1.0 {
+            return None;
+        }
+        // Пламя качается, и тень поворачивается за ним.
+        let dir = Vec2::from_angle((self.sway - 1.0) * 0.8).rotate(away / away.length());
+        Some(Cast { dir, long: (0.5 + 1.6 * far) * self.sway, dark: 0.40 * (1.0 - far).sqrt() })
+    }
 }
 
 fn shadow(p: Vec2, radius: f32) {
@@ -1888,5 +1925,16 @@ mod tests {
         assert_eq!(eye_fire(0.6), 0.0, "слабая едва тлеет");
         assert!(eye_fire(1.0) < eye_fire(1.3) && eye_fire(1.3) < eye_fire(1.6));
         assert_eq!(eye_fire(2.0), 1.0);
+    }
+
+    #[test]
+    fn the_farther_the_fire_the_longer_and_paler_the_shadow() {
+        let fire = Fire { at: Vec2::ZERO, reach: 400.0, sway: 1.0, carried: false };
+        let at = |x: f32| fire.cast(vec2(x, 0.0), 100.0);
+        assert!(at(0.0).is_none(), "свой факел тени не кладёт");
+        assert!(at(500.0).is_none(), "куда свет не достаёт, там и тени нет");
+        let (near, far) = (at(100.0).unwrap(), at(400.0).unwrap());
+        assert!(near.long < far.long && near.dark > far.dark);
+        assert!(near.dir.x > 0.99, "тень ложится прочь от огня");
     }
 }
