@@ -3702,6 +3702,60 @@ mod tests {
         assert!(!world.settlers[0].has_rope && world.settlers[0].carry.is_none());
     }
 
+    /// Один человек со всем, что нужно на лампу, и с такими неудачами за плечами.
+    fn lampwright(flops: &[(Aspect, u8)]) -> World {
+        let mut world = wise(1);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        s.truths.retain(|t| t.0 != Truth::Lamp);
+        s.knacks.retain(|k| !Craft::Lampwork.aspects().contains(&k.aspect));
+        for &(aspect, choice) in flops {
+            s.retain(aspect, choice, Source::Seen, 0, true);
+        }
+        s.has_rope = true;
+        *world.stock_mut(Item::Oil) = 1;
+        world
+    }
+
+    #[test]
+    fn whoever_ruled_out_every_wrong_way_makes_the_lamp_as_work() {
+        let all = [(Aspect::Wick, 1), (Aspect::Wick, 2), (Aspect::Bowl, 1), (Aspect::Bowl, 2)];
+        let wish = |flops: &[(Aspect, u8)]| {
+            let mut world = lampwright(flops);
+            give_clay(&mut world, [1, 0, 0]);
+            world.settlers[0].carry = None;
+            world.cubes = std::mem::take(&mut world.settlers[0].cubes);
+            world.settlers[0].idea_at = u64::MAX;
+            world.weigh(0).into_iter().find(|o| o.0 == Goal::Lamp).map(|o| o.1)
+        };
+        assert!(wish(&all).is_some_and(|w| w >= 0.5), "угадывать нечего — это работа");
+        assert!(wish(&all[..3]).is_some_and(|w| w < 0.5), "ещё гадает — это затея");
+        assert_eq!(wish(&[]), None, "не до затей");
+        let mut world = lampwright(&all);
+        give_clay(&mut world, [1, 0, 0]);
+        assert!(world.make_lamp(0), "остался один способ, и он верный");
+    }
+
+    #[test]
+    fn oil_is_poured_back_from_a_failed_lamp_unless_it_spilled() {
+        let left = |flops: &[(Aspect, u8)]| {
+            let mut world = lampwright(flops);
+            give_clay(&mut world, [1, 0, 0]);
+            // Верный способ пока не приходит в голову.
+            world.tick = (0..)
+                .find(|&t| {
+                    world.tick = t;
+                    world.hunch_at(0, Aspect::Wick) + world.hunch_at(0, Aspect::Bowl) > 0
+                })
+                .unwrap();
+            assert!(!world.make_lamp(0) && world.stock(Item::Oil) == 0);
+            world.dregs
+        };
+        assert_eq!(left(&[(Aspect::Wick, 0), (Aspect::Bowl, 2)]), 0.0, "из плоской растеклось");
+        let deep = left(&[(Aspect::Wick, 0), (Aspect::Bowl, 1)]);
+        assert!((0.5..1.0).contains(&(deep / crate::oil::OIL_FIRE)), "из глубокой слили: {deep}");
+    }
+
     #[test]
     fn a_kiln_is_hotter_than_any_fire() {
         let mut world = wise(1);

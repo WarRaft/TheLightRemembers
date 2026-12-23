@@ -326,6 +326,12 @@ impl Settler {
         }
     }
 
+    /// Угадывать в ремесле больше нечего: у каждой тонкости верное либо известно, либо только оно и не опробовано.
+    pub fn worked_out(&self, craft: Craft) -> bool {
+        let wrong = |a: Aspect, c: u8| self.knacks.iter().any(|k| k.aspect == a && k.choice == c);
+        craft.aspects().iter().all(|&a| self.knows_how(a) || (wrong(a, 1) && wrong(a, 2)))
+    }
+
     /// Брался ли уже за это ремесло. Неудача раззадоривает.
     pub fn stung_by(&self, craft: Craft) -> bool {
         self.knacks.iter().any(|k| craft.aspects().contains(&k.aspect))

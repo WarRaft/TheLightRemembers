@@ -4,7 +4,7 @@
 //! его камнем, а потом научиться делать плошку и фитиль. Какие плоды жирные, решает мир.
 
 use crate::clay::CLAY;
-use crate::craft::Craft;
+use crate::craft::{Aspect, Craft};
 use crate::fruit::State;
 use crate::fruit::{Food, Kind};
 use crate::lore::{Thing, Tool, Truth};
@@ -24,6 +24,8 @@ const HAND_LAMPS: usize = 1;
 const OWN_LAMPS: usize = 2;
 /// Не ближе друг к другу и к костру: два огня рядом ни к чему.
 const APART: u32 = 5;
+/// Плоская плошка среди исходов `Aspect::Bowl`.
+const FLAT: u8 = 1;
 /// Как часто пересматривают, какой свет держать.
 const CHOOSE_TICKS: u64 = 50;
 /// Отданную лампу снимают, когда масла в ней почти не осталось.
@@ -168,7 +170,12 @@ impl World {
         let wick = s.has_rope || (s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.can_haft(s, rock));
         let parts = wick && self.stock(Item::Oil) > 0 && self.stock(CLAY) > 0;
         if pressed && parts && self.wants_lamp() && alone(Goal::Lamp) && self.makes(s, Craft::Lampwork) {
-            let eager = if s.holds(Truth::Lamp) { Some(0.42) } else { self.urge(s, Craft::Lampwork) };
+            // Кто знает, как надо, или перебрал всё негодное, тот уже не пробует, а работает.
+            let eager = match s.worked_out(Craft::Lampwork) {
+                true => Some(0.55),
+                false if s.holds(Truth::Lamp) => Some(0.42),
+                false => self.urge(s, Craft::Lampwork),
+            };
             options.extend(eager.map(|e| (Goal::Lamp, e)));
         }
     }
@@ -192,7 +199,12 @@ impl World {
         self.spend_cubes(i, crate::Matter::Clay, 1);
         self.settlers[i].has_rope = false;
         *self.stock_mut(Item::Oil) -= 1;
-        if !self.attempt(i, Craft::Lampwork) {
+        let choices = [Aspect::Wick, Aspect::Bowl].map(|a| self.hunch_at(i, a));
+        if !self.outcome(i, Craft::Lampwork, &choices) {
+            // Из плоской плошки масло растеклось, из прочих остаток сливают. До плошки доходит, если фитиль верный.
+            if choices != [0, FLAT] {
+                self.decant(OIL_FIRE * (1.0 - self.law(crate::odds::Law::FlopOil)));
+            }
             return false;
         }
         // Вышло: масло можно слить, пока лампа не понадобится.
