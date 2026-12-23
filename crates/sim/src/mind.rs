@@ -268,6 +268,7 @@ impl World {
         self.weigh_help(i, &mut options);
         self.weigh_rescue(i, &mut options);
         self.weigh_bodies(i, &mut options);
+        self.weigh_unmount(i, &mut options);
 
         if let Some((item, _)) = s.carry {
             // Ноша, которой уже нашли дело, в запас не просится.
@@ -905,7 +906,14 @@ impl World {
             // Кто понял, что брошенное кормит тьму, не ждёт, пока дальняя лампа догорит.
             let wary = lamp.pos != Hex::ORIGIN && s.holds(Truth::DarkFeeds);
             let low = if wary { 0.15 } else { 0.3 };
-            if able && empty > low && s.holds(Truth::Burns(Fuel::Wood)) && !self.claimed(i, lamp.pos) && near(lamp.pos)
+            // Отданную лампу понявший не заправляет: масло нужнее там, где больше дела.
+            let given = wary && self.forsaken.contains(&lamp.pos);
+            if able
+                && !given
+                && empty > low
+                && s.holds(Truth::Burns(Fuel::Wood))
+                && !self.claimed(i, lamp.pos)
+                && near(lamp.pos)
             {
                 // Погаснет костёр — погибнут все.
                 let weight = match lamp.pos {
@@ -918,7 +926,8 @@ impl World {
         }
         let light = s.holds(Truth::FireParts) && s.holds(Truth::Burns(Fuel::Wood));
         let lamp = self.lamp_to_place(s) && holds(|i| i == Item::Lamp);
-        if lamp && self.lamp_to_spare(s) && light && self.sites.is_empty() {
+        // Пока масла не хватает и на стоящие, новых не ставят.
+        if lamp && self.lamp_to_spare(s) && light && self.sites.is_empty() && self.forsaken.is_empty() {
             let spot = if let Goal::Build(hex) = s.goal { Some(hex) } else { self.lamp_spot(s) };
             options.extend(spot.filter(|&h| !self.claimed(i, h)).map(|h| (Goal::Build(h), 0.45)));
         }

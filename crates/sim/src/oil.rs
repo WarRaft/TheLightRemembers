@@ -24,6 +24,10 @@ const HAND_LAMPS: usize = 1;
 const OWN_LAMPS: usize = 2;
 /// Не ближе друг к другу и к костру: два огня рядом ни к чему.
 const APART: u32 = 5;
+/// Как часто пересматривают, какой свет держать.
+const CHOOSE_TICKS: u64 = 50;
+/// Отданную лампу снимают, когда масла в ней почти не осталось.
+const UNMOUNT_LEFT: f32 = 0.1;
 
 impl Settler {
     /// Знает ли человек, что этот плод жирный.
@@ -219,6 +223,13 @@ impl World {
             return None;
         }
         let dim = |h: Hex| self.lamps.iter().chain(&self.spurned).all(|l| l.pos.distance(h) >= APART);
+        let score = |h: Hex| self.worth(h);
+        let spots = self.reachable(s.pos, false).into_keys().filter(|&h| dim(h) && self.vacant(h));
+        spots.map(|h| (score(h), h.q, h.r)).filter(|x| x.0 >= 2).max().map(|(_, q, r)| Hex::new(q, r))
+    }
+
+    /// Сколько дела вокруг: поля, вещи, жилы, лес.
+    pub(crate) fn worth(&self, h: Hex) -> u32 {
         let use_of = |h: Hex| {
             let Some(tile) = self.tiles.get(&h) else { return 0 };
             let rich = tile.vein.is_some() || tile.logs > 0 || tile.terrain == crate::Terrain::Bamboo;
@@ -227,11 +238,61 @@ impl World {
                 + rich as u32
                 + (tile.crop.is_some() || tile.terrain == crate::Terrain::Tree) as u32
         };
-        let score = |h: Hex| {
-            let near = self.tiles.keys().filter(|t| t.distance(h) <= 3);
-            near.map(|&t| use_of(t)).sum::<u32>()
+        self.tiles.keys().filter(|t| t.distance(h) <= 3).map(|&t| use_of(t)).sum()
+    }
+
+    /// Кто понял, что брошенная земля кормит тьму, при нехватке масла не размазывает его по всем
+    /// лампам, а решает: свет держат там, где больше дела, остальное отдают.
+    pub(crate) fn choose_land(&mut self) {
+        if !self.tick.is_multiple_of(CHOOSE_TICKS) {
+            return;
+        }
+        let Some(speaker) = self.settlers.iter().position(|s| s.holds(Truth::DarkFeeds) && !s.asleep()) else {
+            return self.forsaken.clear();
         };
-        let spots = self.reachable(s.pos, false).into_keys().filter(|&h| dim(h) && self.vacant(h));
-        spots.map(|h| (score(h), h.q, h.r)).filter(|x| x.0 >= 2).max().map(|(_, q, r)| Hex::new(q, r))
+        let carried: u32 = self.settlers.iter().map(|s| s.carried(Item::Oil)).sum();
+        let mut budget = (self.stock(Item::Oil) + carried) as f32 * OIL_FIRE + self.dregs;
+        let pressable = self.settlers.iter().any(|s| s.holds(Truth::Press) && self.fat_fruit(s).is_some());
+        let mut lamps: Vec<_> = self.lamps.iter().filter(|l| l.oil && !l.is_fire()).collect();
+        let need: f32 = lamps.iter().map(|l| l.capacity() - l.fuel).sum();
+        if pressable || budget >= need {
+            return self.forsaken.clear();
+        }
+        lamps.sort_by_key(|l| (std::cmp::Reverse(self.worth(l.pos)), l.pos.distance(Hex::ORIGIN), l.pos.q, l.pos.r));
+        let mut given = Vec::new();
+        for (k, lamp) in lamps.iter().enumerate() {
+            let miss = lamp.capacity() - lamp.fuel;
+            if miss <= budget || (k == 0 && budget > 0.0) {
+                budget = (budget - miss).max(0.0);
+            } else {
+                given.push(lamp.pos);
+            }
+        }
+        let fresh = given.iter().any(|h| !self.forsaken.contains(h));
+        self.forsaken = given;
+        if fresh {
+            self.settlers[speaker].speech = Some(("Масла на всех не хватит", self.tick + 40));
+            let name = self.settlers[speaker].name;
+            self.log(format!(
+                "{name}: масла на все лампы не хватит — держим свет там, где больше дела, остальное отдаём"
+            ));
+        }
+    }
+
+    /// Отдают — значит не заправляют, а догорающую лампу забирают, пока земля под ней помнится:
+    /// тьме лучше не оставлять ничего, что на ней стояло.
+    pub(crate) fn weigh_unmount(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+        let s = &self.settlers[i];
+        if let Goal::Unmount(hex) = s.goal {
+            return options.push((Goal::Unmount(hex), 0.8));
+        }
+        let able = s.holds(Truth::DarkFeeds) && s.carry.is_none() && !s.heedless() && !self.is_high();
+        if !able || !s.holds(Truth::Burns(crate::lore::Fuel::Wood)) {
+            return;
+        }
+        let dying = |l: &&crate::Lamp| l.fuel <= UNMOUNT_LEFT * l.capacity();
+        let lamps = self.lamps.iter().filter(|l| self.forsaken.contains(&l.pos)).filter(dying);
+        let free = lamps.filter(|l| !self.claimed(i, l.pos)).min_by_key(|l| l.pos.distance(s.pos));
+        options.extend(free.map(|l| (Goal::Unmount(l.pos), 0.5)));
     }
 }

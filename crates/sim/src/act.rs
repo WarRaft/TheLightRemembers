@@ -1162,6 +1162,24 @@ impl World {
             }
             Action::Craft(piece, hex) => self.craft(i, piece, hex, work),
             Action::Stuff(hex) => self.stuff(i, hex, work),
+            Action::Unmount(hex) => {
+                let Some(k) = self.lamps.iter().position(|l| l.pos == hex && l.oil) else { return Failed };
+                if self.settlers[i].carry.is_some() {
+                    return Failed;
+                }
+                if !labour(work, STAKE_TICKS) {
+                    return Going;
+                }
+                let lamp = self.lamps.remove(k);
+                self.decant(lamp.fuel);
+                self.spurned.push(lamp);
+                self.forsaken.retain(|&h| h != hex);
+                self.settlers[i].carry = Some((Item::Lamp, 1));
+                self.settlers[i].speech = Some(("Тьме её не оставим", self.tick + 40));
+                let name = self.settlers[i].name;
+                self.log(format!("{name} снимает лампу с брошенной земли"));
+                Done
+            }
             Action::Build(item, hex) => {
                 let asked = self.sites.contains(&hex);
                 let free =

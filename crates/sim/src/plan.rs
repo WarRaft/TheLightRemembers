@@ -91,6 +91,8 @@ pub enum Action {
     Inquire(Craft),
     /// Снять с палки высохшее.
     TakeDown(u8),
+    /// Снять лампу и забрать с собой.
+    Unmount(Hex),
     /// Открыть перебродившее.
     Broach(u8),
     /// Выпить кружку пенного.
@@ -356,6 +358,7 @@ impl Sketch<'_> {
             Action::Mould => self.spend(POT_CLAY),
             Action::Press(_, n) => self.spend(n),
             Action::Build(..) => self.spend(1),
+            Action::Unmount(_) => self.carry = Some((Item::Lamp, 1)),
             Action::Lamp => {
                 self.spend(1);
                 self.rope = false;
@@ -437,7 +440,7 @@ impl Action {
             Action::TakeDown(_) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
                 vec![Fact::HandsFree, BY_FIRE]
             }
-            Action::Unearth(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Unearth(hex) | Action::Unmount(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Brood => vec![],
             Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 2)],
@@ -514,6 +517,7 @@ impl Action {
             | Action::Whittle
             | Action::Stretch
             | Action::Unearth(_)
+            | Action::Unmount(_)
             | Action::TakeDown(_)
             | Action::Broach(_)
             | Action::Quaff(_)
@@ -637,6 +641,7 @@ impl Action {
             Action::Seize(_) => "хватать",
             Action::Haul(_) => "тащить",
             Action::Bear(_) => "нести",
+            Action::Unmount(_) => "снимать",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
             Action::Shout => "кричать",
@@ -741,6 +746,7 @@ impl Action {
             Action::Linger => "со всеми".into(),
             Action::Haul(_) => "тень на свет".into(),
             Action::Bear(_) => "тело на свет".into(),
+            Action::Unmount(_) => "лампу".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -987,6 +993,12 @@ impl World {
             Goal::Struggle => vec![Fact::Done(Action::Struggle)],
             Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
             Goal::Retrieve(id) => vec![Fact::TorchLit, Fact::HandsFree, Fact::Done(Action::Bear(id))],
+            Goal::Unmount(hex) => {
+                // К погасшей лампе идут уже во тьму.
+                let dark = self.lamps.iter().find(|l| l.pos == hex)?.fuel == 0.0;
+                let torch = dark.then_some(Fact::TorchLit);
+                torch.into_iter().chain([Fact::HandsFree, Fact::Done(Action::Unmount(hex))]).collect()
+            }
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]

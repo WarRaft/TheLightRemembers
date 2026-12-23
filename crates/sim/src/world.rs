@@ -123,7 +123,7 @@ pub struct Lamp {
 }
 
 impl Lamp {
-    fn is_fire(&self) -> bool {
+    pub(crate) fn is_fire(&self) -> bool {
         self.pos == Hex::ORIGIN
     }
 
@@ -320,6 +320,8 @@ pub struct World {
     pub(crate) sites: Vec<Hex>,
     /// Откуда игрок лампу убрал: сами люди туда её больше не поставят.
     pub(crate) spurned: Vec<Lamp>,
+    /// Лампы, которые решили больше не заправлять: масла на все не хватит.
+    pub(crate) forsaken: Vec<Hex>,
     pub(crate) kiln: Option<Kiln>,
     /// Остатки масла, которых не хватает на целую меру.
     pub(crate) dregs: f32,
@@ -455,6 +457,7 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false }],
             sites: Vec::new(),
             spurned: Vec::new(),
+            forsaken: Vec::new(),
             kiln: None,
             dregs: 0.0,
             settlers: Vec::new(),
@@ -569,6 +572,7 @@ impl World {
         self.tick += 1;
         self.breathe();
         self.burn();
+        self.choose_land();
         self.spoil();
         self.ferment();
         self.carouse();
@@ -792,6 +796,7 @@ impl World {
         self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
+        self.forsaken.retain(|h| tiles.contains_key(h));
         self.kiln = self.kiln.take().filter(|k| tiles.contains_key(&k.pos));
         self.mound = self.mound.take().filter(|m| tiles.contains_key(&m.pos));
         self.chores.retain(|c| tiles.contains_key(&c.0));
@@ -972,6 +977,7 @@ impl World {
         self.sites.retain(|&h| h != hex);
         if let Some(k) = self.lamps.iter().position(|l| l.pos == hex) {
             let lamp = self.lamps.remove(k);
+            self.forsaken.retain(|&h| h != hex);
             if lamp.oil {
                 *self.stock_mut(Item::Lamp) += 1;
                 self.decant(lamp.fuel);
@@ -2408,6 +2414,64 @@ mod tests {
             }
         }
         false
+    }
+
+    /// Две полупустые лампы: у поля и на голой земле. Масла хватит только на одну, давить нечего.
+    fn two_lamps(knows: bool) -> World {
+        let mut world = wilds(12);
+        world.settlers[0].truths.retain(|t| t.0 != Truth::DarkFeeds && t.0 != Truth::Press);
+        if knows {
+            world.settlers[0].realize(Truth::DarkFeeds, crate::lore::Source::Seen);
+        }
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.tiles.get_mut(&Hex::new(-10, 0)).unwrap().sown = true;
+        for pos in [Hex::new(9, 0), Hex::new(-9, 0)] {
+            world.lamps.push(Lamp { pos, fuel: 2.0, oil: true });
+        }
+        *world.stock_mut(Item::Oil) = 4;
+        world.relight();
+        world
+    }
+
+    #[test]
+    fn whoever_knows_forgotten_land_feeds_the_dark_keeps_the_light_where_there_is_work() {
+        let refuels = |w: &World, hex| w.weigh(0).iter().any(|o| o.0 == Goal::Refuel(hex));
+        let mut world = two_lamps(true);
+        world.tick = 50;
+        world.choose_land();
+        assert_eq!(world.forsaken, [Hex::new(9, 0)], "голую землю отдают");
+        assert!(world.log.iter().any(|l| l.1.contains("масла на все лампы не хватит")));
+        assert!(refuels(&world, Hex::new(-9, 0)) && !refuels(&world, Hex::new(9, 0)));
+        // Масла снова вдоволь — держат всё.
+        *world.stock_mut(Item::Oil) = 20;
+        world.tick = 100;
+        world.choose_land();
+        assert!(world.forsaken.is_empty());
+        let mut plain = two_lamps(false);
+        plain.tick = 50;
+        plain.choose_land();
+        assert!(plain.forsaken.is_empty(), "не понявшие не выбирают");
+        assert!(refuels(&plain, Hex::new(-9, 0)) && refuels(&plain, Hex::new(9, 0)));
+    }
+
+    #[test]
+    fn a_lamp_on_given_up_land_is_taken_home_before_the_dark_eats_it() {
+        let outcome = |knows: bool| {
+            let mut world = two_lamps(knows);
+            *world.stock_mut(Item::Oil) = 0;
+            world.lamps[1].fuel = 10.0;
+            world.lamps[2].fuel = 0.5;
+            for _ in 0..400 {
+                world.tick();
+            }
+            let saved = world.stock(Item::Lamp) + world.settlers.iter().map(|s| s.carried(Item::Lamp)).sum::<u32>();
+            (saved, world.lamps.iter().any(|l| l.pos == Hex::new(-9, 0)), world)
+        };
+        let (saved, standing, world) = outcome(true);
+        assert!(world.log.iter().any(|l| l.1.contains("снимает лампу с брошенной земли")));
+        assert!(saved == 1 && !standing, "лампу унесли к костру, а не оставили тьме");
+        let (saved, standing, _) = outcome(false);
+        assert!(saved == 0 && standing, "не понявший оставил её догорать");
     }
 
     /// Тело лежит во тьме в шести шагах от света; один живой у костра, с факелом.
