@@ -383,6 +383,8 @@ pub struct World {
     pub(crate) dark: f32,
     /// Какие новые повадки теней люди уже заметили.
     pub(crate) noticed: Vec<crate::shade::Knack>,
+    /// При какой густоте черноты о ней в последний раз сказали вслух.
+    pub(crate) remarked: f32,
     /// Где засаду раскрыли: тьма помнит это место и ищет другое.
     pub(crate) lessons: Vec<crate::shade::Lesson>,
     pub(crate) watch: Option<Watch>,
@@ -497,6 +499,7 @@ impl World {
             crumbs: Vec::new(),
             dark: 0.0,
             noticed: Vec::new(),
+            remarked: 0.0,
             watch: None,
             fallen: Vec::new(),
             bodies: Vec::new(),
@@ -2665,6 +2668,34 @@ mod tests {
     fn people_guess_that_forgotten_land_feeds_the_dark() {
         assert!(sees_them_grow(true), "тени крепнут, пока бросают землю: догадаются");
         assert!(!sees_them_grow(false), "ничего не бросали — не с чем и связать");
+    }
+
+    #[test]
+    fn people_notice_the_blackness_thicken_and_may_guess_why() {
+        // Тьма крепнет, теней не видно. Стоит ли человек у кромки и бросали ли за это время землю.
+        let watch = |seed: u32, at: Hex, given: bool| {
+            let mut world = wilds(8);
+            world.shades.clear();
+            world.settlers[0].truths.retain(|t| t.0 != Truth::DarkFeeds);
+            (world.settlers[0].id, world.settlers[0].pos) = (seed, at);
+            let full = crate::odds::Law::ALL.iter().map(|&l| world.law(l)).fold(0.0, f32::max);
+            for n in 0..200 {
+                world.tick = 10 * n;
+                world.dark = full * n as f32 / 200.0;
+                world.stats.eaten_hexes += if given { 5 } else { 0 };
+                world.sense_thickening();
+            }
+            let said = world.log.iter().filter(|l| l.1.contains("чернота у кромки стала гуще")).count();
+            (said, world.settlers[0].holds(Truth::DarkFeeds))
+        };
+        let edge = {
+            let world = wilds(8);
+            let lit = |h: &Hex| world.tiles[h].dark_since.is_none();
+            world.tiles.keys().copied().filter(lit).max_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r)).unwrap()
+        };
+        assert!((3..=5).contains(&watch(1, edge, true).0), "говорят, только когда разница видна");
+        assert!((0..60).any(|k| watch(k, edge, true).1), "бросали землю — кто-нибудь догадается");
+        assert!((0..60).all(|k| !watch(k, edge, false).1), "не бросали — не с чем связать");
     }
 
     /// Дерево на тёмной опушке, в котором может притаиться тень; человек у костра без огня.

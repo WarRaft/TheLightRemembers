@@ -69,6 +69,9 @@ const LESSON_GONE: f32 = 0.05;
 const SIZE_TICKS: u64 = 10;
 const SIZE_SIGHT: u32 = 8;
 const LOOKS_BIGGER: f32 = 0.15;
+/// Насколько гуще должна стать чернота у кромки, чтобы это бросилось в глаза, и откуда кромку видно.
+const LOOKS_THICKER: f32 = 0.2;
+const EDGE_SIGHT: i32 = 4;
 /// Столько брошенного, чтобы связать его с окрепшими тенями было проще всего.
 const PLENTY_GIVEN: f32 = 40.0;
 /// Брошенная лампа или посадка тьме сытнее голой земли, и заметнее людям.
@@ -221,6 +224,7 @@ impl World {
             self.spot_lurker(k);
         }
         self.sense_growth();
+        self.sense_thickening();
         self.dissolve();
         let (people, now) = (&self.settlers, self.tick);
         self.shades.retain(|s| {
@@ -582,22 +586,68 @@ impl World {
             }
             // Потерю человека помнят, пока не поймут, к чему она была; брошенную землю — нет.
             self.settlers[i].dark_seen = Some((peak.max(might), most.max(count), given, were));
-            let fed = given - then;
-            if fed > 0.0 && !self.settlers[i].holds(Truth::DarkFeeds) {
-                let odds = self.odds(Chance::SenseFeeds) * (fed / PLENTY_GIVEN).min(1.0);
-                if self.dawns(i, crate::odds::Glimpse::Truth(Truth::DarkFeeds), odds) {
-                    self.discover(i, Truth::DarkFeeds, "догадка");
-                    self.settlers[i].speech = Some(("Бросили землю — вот тьма и окрепла", self.tick + 40));
-                }
+            self.link_growth(i, given - then, taken - were);
+        }
+    }
+
+    /// Чернота у кромки гуще, чем человек её помнит. Он говорит об этом вслух и вспоминает, что с тех пор
+    /// отдали тьме: догадаться можно и не видя теней.
+    pub(crate) fn sense_thickening(&mut self) {
+        if !self.tick.is_multiple_of(SIZE_TICKS) {
+            return;
+        }
+        let (thick, taken) = (self.darkness(), self.stats.swallowed);
+        let given = self.stats.eaten_hexes as f32 + LOST_WEIGHS * self.stats.lost as f32;
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            if s.asleep() {
+                continue;
             }
-            // Её и связывают с окрепшими тенями куда охотнее.
-            let lost = taken - were;
-            if lost > 0 && !self.settlers[i].holds(Truth::TakenFeeds) {
-                let odds = self.odds(Chance::SenseTaken) * lost as f32;
-                if self.dawns(i, crate::odds::Glimpse::Truth(Truth::TakenFeeds), odds) {
-                    self.discover(i, Truth::TakenFeeds, "догадка");
-                    self.settlers[i].speech = Some(("Тьма забрала нашего — и окрепла", self.tick + 40));
+            let Some((was, then, were)) = s.edge_seen else {
+                if self.sees_edge(s.pos) {
+                    self.settlers[i].edge_seen = Some((thick, given, taken));
                 }
+                continue;
+            };
+            if thick < was + LOOKS_THICKER || !self.sees_edge(s.pos) {
+                continue;
+            }
+            self.settlers[i].edge_seen = Some((thick, given, were));
+            // Вслух об этом говорит первый, кто заметил: остальные видят то же самое.
+            if thick >= self.remarked + LOOKS_THICKER {
+                self.remarked = thick;
+                let s = &mut self.settlers[i];
+                s.speech = Some(("Чернота стала гуще", self.tick + 40));
+                let name = s.name;
+                self.log(format!("{name}: чернота у кромки стала гуще"));
+            }
+            self.link_growth(i, given - then, taken - were);
+        }
+    }
+
+    /// Видна ли отсюда кромка света.
+    fn sees_edge(&self, pos: Hex) -> bool {
+        let r = EDGE_SIGHT;
+        let around = (-r..=r).flat_map(|q| (-r..=r).map(move |k| Hex::new(pos.q + q, pos.r + k)));
+        let lit = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.dark_since.is_none());
+        around.filter(|h| h.distance(pos) <= r as u32).any(|h| !lit(&h))
+    }
+
+    /// Тьма на глазах окрепла, а с тех пор ей отдали столько земли и людей: одно связывают с другим.
+    fn link_growth(&mut self, i: usize, fed: f32, lost: u32) {
+        if fed > 0.0 && !self.settlers[i].holds(Truth::DarkFeeds) {
+            let odds = self.odds(Chance::SenseFeeds) * (fed / PLENTY_GIVEN).min(1.0);
+            if self.dawns(i, crate::odds::Glimpse::Truth(Truth::DarkFeeds), odds) {
+                self.discover(i, Truth::DarkFeeds, "догадка");
+                self.settlers[i].speech = Some(("Бросили землю — вот тьма и окрепла", self.tick + 40));
+            }
+        }
+        // Её и связывают с окрепшими тенями куда охотнее.
+        if lost > 0 && !self.settlers[i].holds(Truth::TakenFeeds) {
+            let odds = self.odds(Chance::SenseTaken) * lost as f32;
+            if self.dawns(i, crate::odds::Glimpse::Truth(Truth::TakenFeeds), odds) {
+                self.discover(i, Truth::TakenFeeds, "догадка");
+                self.settlers[i].speech = Some(("Тьма забрала нашего — и окрепла", self.tick + 40));
             }
         }
     }
