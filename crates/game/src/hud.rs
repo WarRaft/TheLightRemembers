@@ -308,7 +308,7 @@ impl Hud {
         let mut x = MARGIN + 24.0;
         let slot = |x: f32, width: f32| Rect::new(x - 14.0, top, width, BAR);
         for (cut, n) in timber {
-            let pen = Pen { at: vec2(x + 5.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(vec2(x + 5.0, y - 5.0), 1.0);
             // В кучке видны все породы, какие в ней есть.
             let breeds = world.stocked_breeds(cut, 3);
             let mid = (breeds.len().max(1) - 1) as f32 / 2.0;
@@ -333,7 +333,7 @@ impl Hud {
             x += wide;
         }
         for (matter, n) in earth {
-            let pen = Pen { at: vec2(x + 4.0, y - 6.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(vec2(x + 4.0, y - 6.0), 1.0);
             for (k, c) in world.stocked_cubes(matter, 3).into_iter().enumerate() {
                 soil::cube(&pen, vec2(-5.0 + 8.0 * k as f32, 0.0), 6.0, c, BRIGHT);
             }
@@ -344,7 +344,7 @@ impl Hud {
             x += wide;
         }
         for (item, n) in soft {
-            let pen = Pen { at: vec2(x + 4.0, y - 5.0), scale: 1.0, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(vec2(x + 4.0, y - 5.0), 1.0);
             match item {
                 Item::Oil => produce::oil(&pen, vec2(0.0, -2.0), 10.0, BRIGHT),
                 Item::Brew(kind) => produce::cup(&pen, vec2(0.0, 0.0), 10.0, kind, BRIGHT),
@@ -999,7 +999,7 @@ impl Hud {
             self.text("Знает о рудах", x, y, 14.0, DIM);
             y += 22.0;
             for a in &s.assays {
-                let pen = Pen { at: vec2(x + 10.0, y + 5.0), scale: 100.0, flip: 1.0, turn: 0.0 };
+                let pen = Pen::new(vec2(x + 10.0, y + 5.0), 100.0);
                 produce::chunk(&pen, vec2(0.0, 0.06), 0.085, a.ore, BRIGHT);
                 let line = format!("= {}", a.label());
                 self.text(&line, x + 28.0, y + 4.0, 13.0, PALE);
@@ -1184,8 +1184,11 @@ fn wish(s: &Settler) -> String {
 
 fn portrait(s: &Settler, center: Vec2, size: f32) {
     draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
-    let pen = Pen { at: center + vec2(-1.0, size * 0.03), scale: size * 1.25, flip: 1.0, turn: 0.0 };
-    figure::draw_head(pen, s, BRIGHT, figure::clock(s, get_time() as f32));
+    let pen = Pen::new(center + vec2(-1.0, size * 0.03), size * 1.25);
+    let t = figure::clock(s, get_time() as f32);
+    for pen in [pen.inked(BRIGHT.paint(figure::INK)), pen] {
+        figure::draw_head(pen, s, BRIGHT, t);
+    }
 }
 
 /// Сердечко или крест.
@@ -1266,7 +1269,7 @@ fn palates(world: &World, s: &Settler) -> Vec<String> {
 }
 
 fn food_icon(food: Food, state: State, at: Vec2, size: f32) {
-    let pen = Pen { at, scale: 1.0, flip: 1.0, turn: 0.0 };
+    let pen = Pen::new(at, 1.0);
     if food.stewed {
         produce::bowl(&pen, Vec2::ZERO, size, food.kind, BRIGHT);
     } else {

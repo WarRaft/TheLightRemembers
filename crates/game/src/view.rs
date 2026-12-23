@@ -265,7 +265,7 @@ impl View {
             draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, c.with_alpha(pulse));
             // Стрелка вниз — выкопать, вверх — уложить.
             let up = if chore == Chore::Dig { -1.0 } else { 1.0 };
-            let pen = Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(at, camera.zoom);
             pen.limb(vec2(0.0, -0.20 * up), vec2(0.0, 0.10 * up), 0.08, c.with_alpha(pulse));
             let head = [vec2(-0.18, 0.06 * up), vec2(0.18, 0.06 * up), vec2(0.0, 0.32 * up)];
             pen.shape(&head, c.with_alpha(pulse));
@@ -689,7 +689,7 @@ impl View {
                     self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
                     // Палки стоят вокруг огня и склоняются к нему.
-                    let pen = Pen { at: p, scale: camera.zoom, flip: 1.0, turn: 0.0 };
+                    let pen = Pen::new(p, camera.zoom);
                     for vat in world.vats() {
                         // У тёплого бока, в самых углях или поодаль, в тени.
                         let far = [1.16, 0.40, 1.62][vat.ways[1] as usize % 3];
@@ -727,7 +727,7 @@ impl View {
         if !camera.sees(at) {
             return;
         }
-        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
         match tile.top() {
             Some(c) if c.matter == Matter::Turf => {
                 // Воспоминание неподвижно: ветер есть только на свету.
@@ -746,7 +746,7 @@ impl View {
         if !camera.sees(at) {
             return;
         }
-        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
         let roll = |salt: u64, k: u32| noise::hash01(salt, hex.q as i64, hex.r as i64, k as i64);
         let c = water(depth);
         let shade = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
@@ -778,7 +778,7 @@ impl View {
         if !camera.sees(at) {
             return;
         }
-        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
         let water = |h: &Hex| world.tile(*h).is_some_and(|t| t.terrain == Terrain::Water);
         for (k, n) in hex.neighbors().iter().enumerate() {
             if water(n) {
@@ -799,7 +799,7 @@ impl View {
         if !camera.sees(at) {
             return;
         }
-        let (look, pen) = (self.look(hex), Pen { at, scale: camera.zoom, flip: 1.0, turn: 0.0 });
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
         // `a`, `b` — сторона у ближнего к костру берега: там у подъёмного моста петли.
         let inner = |k: usize| hex.neighbors()[k % 6].distance(Hex::ORIGIN);
         let near = if inner(axis as usize + 3) < inner(axis as usize) { axis as usize + 3 } else { axis as usize };
@@ -865,7 +865,7 @@ impl View {
         match tile.terrain {
             _ if tile.young => {
                 let growth = tile.growth as f32 / world::GROWTH_MAX as f32;
-                let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+                let pen = Pen::new(p, z);
                 if let Some(crop) = tile.crop {
                     produce::sprout(&pen, Vec2::ZERO, growth, sway / z, (crop.place, crop.kind.hue), look);
                 }
@@ -919,7 +919,7 @@ impl View {
             }
             Terrain::Bamboo => {
                 let growth = tile.growth as f32 / world::GROWTH_MAX as f32;
-                let pen = Pen { at: self.camera.to_screen(hex.to_plane()), scale: z, flip: 1.0, turn: 0.0 };
+                let pen = Pen::new(self.camera.to_screen(hex.to_plane()), z);
                 // Как и дерево, заросль перед человеком просвечивает.
                 let hides = self.bodies.values().any(|b| {
                     let body = self.camera.to_screen(b.at);
@@ -955,18 +955,18 @@ impl View {
                     draw_triangle(center, top[k], top[(k + 1) % 7], color);
                 }
                 if let Some(lode) = tile.vein {
-                    let pen = Pen { at: center, scale: z, flip: 1.0, turn: 0.0 };
+                    let pen = Pen::new(center, z);
                     produce::druse(&pen, vec2(0.0, -0.14), 0.26, lode.ore, lode.left, look);
                 }
             }
             _ => {}
         }
         if !tile.heap.is_empty() {
-            let pen = Pen { at: self.camera.to_screen(hex.to_plane()), scale: z, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(self.camera.to_screen(hex.to_plane()), z);
             soil::stack(&pen, vec2(0.0, -0.10), 0.20, &tile.heap, look);
         }
         for k in 0..tile.logs {
-            let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+            let pen = Pen::new(p, z);
             let (x, y) = [(-0.05, -0.16), (0.06, 0.04), (0.0, 0.20)][k as usize % 3];
             let ends = (vec2(x - 0.48, y - 0.05), vec2(x + 0.46, y + 0.05));
             produce::timber(&pen, ends, 0.24, Cut::Log, produce::bark(tile.breed), look);
@@ -990,7 +990,7 @@ impl View {
 
     /// Плоды там, где им положено расти.
     fn draw_crop(&self, p: Vec2, z: f32, sway: f32, crop: Crop, look: Look) {
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         let sway = sway / z;
         let spots: &[(f32, f32)] = match crop.place {
             Grows::Under => return produce::flower(&pen, Vec2::ZERO, crop.kind.hue, sway, look),
@@ -1019,7 +1019,7 @@ impl View {
     }
 
     fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
             // Дальние первыми, чтобы ближние их закрывали.
@@ -1096,7 +1096,7 @@ impl View {
     /// Глина у костра: справа сохнет вылепленное, слева на камнях стоит готовый горшок.
     fn draw_crockery(&self, world: &World, p: Vec2, z: f32) {
         let look = self.look(Hex::ORIGIN);
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         let [raw, fired] = world.crock_grades();
         // Что обжигают в печи, того снаружи не видно.
         let inside = world.baking() && world.forge_place() != Hex::ORIGIN;
@@ -1144,7 +1144,7 @@ impl View {
     /// Лампа стоит на колышке, а факел — просто палка, воткнутая в землю, и видно, сколько её осталось.
     fn draw_lamp(&self, p: Vec2, z: f32, lamp: &Lamp, i: usize) {
         let look = self.look(lamp.pos);
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
         shadow(p, z * 0.20);
         if !lamp.oil {
@@ -1165,7 +1165,7 @@ impl View {
     }
 
     fn draw_kiln(&self, world: &World, p: Vec2, z: f32, kiln: &Kiln) {
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         shadow(p, z * 0.75);
         let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
         let glow = kiln.lit().then(|| match world.coaled() {
@@ -1187,7 +1187,7 @@ impl View {
     /// Куча дров под землёй. Пора ли раскапывать, видно по дыму, как и людям.
     fn draw_mound(&self, smoke: Smoke, p: Vec2, z: f32, mound: &Mound) {
         let look = self.look(mound.pos);
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         shadow(p, z * 0.70);
         let mut breeds: Vec<_> = Breed::all().into_iter().filter(|b| mound.wood[b.index()] > 0).collect();
         breeds.sort_by_key(|b| std::cmp::Reverse(mound.wood[b.index()]));
@@ -1236,7 +1236,7 @@ impl View {
         let look = self.look(f.pos);
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let (board, plank, leg) = (paint(0.60, 0.42, 0.25), paint(0.50, 0.34, 0.20), paint(0.33, 0.21, 0.13));
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         let slab = |x: f32, bottom: f32, top: f32, c: Color| {
             let lean = x * 0.94;
             pen.shape(&[vec2(-x, bottom), vec2(x, bottom), vec2(lean, top), vec2(-lean, top)], c);
@@ -1359,7 +1359,7 @@ impl View {
         let look = self.look(body.pos);
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let lift = if body.bearer.is_some() { vec2(0.22, 0.45) } else { vec2(0.0, 0.0) };
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         shadow(p, z * 0.34);
         pen.oval(lift + vec2(0.0, 0.08), vec2(0.34, 0.10), paint(0.36, 0.30, 0.26));
         pen.oval(lift + vec2(0.02, 0.12), vec2(0.26, 0.06), paint(0.46, 0.39, 0.33));
@@ -1371,7 +1371,7 @@ impl View {
         let look = Look { brightness: under.brightness.max(0.14), warmth: under.warmth.max(0.5), ..under };
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let (wood, lit, dark) = (paint(0.42, 0.32, 0.23), paint(0.56, 0.43, 0.30), paint(0.24, 0.18, 0.15));
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         shadow(p, z * 0.42);
         // Камни у подножия.
         for (x, y, r) in [(-0.27, 0.02, 0.10), (-0.10, -0.06, 0.12), (0.12, -0.05, 0.11), (0.28, 0.03, 0.09)] {
@@ -1404,7 +1404,7 @@ impl View {
         let look = Look { brightness: under.brightness.max(0.14), warmth: under.warmth.max(0.5), ..under };
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let (post, dark, board) = (paint(0.42, 0.32, 0.23), paint(0.24, 0.18, 0.15), paint(0.84, 0.69, 0.48));
-        let pen = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p, z);
         shadow(p, z * 0.55);
         const ROW: f32 = 0.235;
         let top = 0.34 + ROW * (record::SIGNS / 2) as f32;
@@ -1497,7 +1497,7 @@ impl View {
         {
             motion.facing = if x < p.x { -1.0 } else { 1.0 };
         }
-        let mut pen = Pen { at: p + vec2(0.0, sink * z), scale: z, flip: motion.facing, turn: 0.0 };
+        let mut pen = Pen { flip: motion.facing, ..Pen::new(p + vec2(0.0, sink * z), z) };
         if motion.rest == Rest::Bed {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
@@ -1606,7 +1606,7 @@ impl View {
         let c = water(depth);
         let paint = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
         let ring = wide + 0.02 + 0.03 * (self.time * 3.0).sin();
-        let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let top = Pen::new(p, z);
         top.oval(vec2(0.0, -0.5 * sink), vec2(wide, 0.5 * sink + 0.06), paint(1.0));
         draw_ellipse_lines(p.x, p.y, z * ring, z * ring * 0.36, 0.0, 1.5, paint(1.5));
     }
@@ -1615,7 +1615,7 @@ impl View {
     fn glide(&self, p: Vec2, z: f32, depth: u32, wide: f32, look: Look, t: f32) {
         let c = water(depth);
         let paint = |by: f32| look.paint(Color::new(c.r * by, c.g * by, c.b * by, 1.0));
-        let top = Pen { at: p, scale: z, flip: 1.0, turn: 0.0 };
+        let top = Pen::new(p, z);
         top.oval(vec2(0.0, 0.0), vec2(0.42 * wide, 0.15 * wide), paint(0.55));
         for k in 0..2 {
             let grown = (t * 0.5 + 0.5 * k as f32).fract();
@@ -1646,7 +1646,7 @@ impl View {
         if glides {
             self.glide(p, z, depth, size / z * wide, self.look(shade.pos), t);
         }
-        let pen = Pen { at: p + vec2(jerk * z, -lift * z), scale: size, flip: 1.0, turn: 0.0 };
+        let pen = Pen::new(p + vec2(jerk * z, -lift * z), size);
         let waterline = sink * z / size;
         let v = |x: f32, y: f32| vec2(x * wide, y * tall);
         for k in 0..7 {

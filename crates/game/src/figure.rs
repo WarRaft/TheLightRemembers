@@ -11,7 +11,7 @@ use crate::produce;
 use crate::soil;
 use crate::view::Look;
 
-const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
+pub const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
 
 /// Как тело двигалось с прошлого кадра.
 #[derive(Clone, Copy)]
@@ -154,8 +154,13 @@ pub fn head(s: &Settler) -> Vec2 {
     if s.asleep() { PILLOW } else { HEAD }
 }
 
-/// Рисует человека и отдаёт перо, которым нарисована голова.
+/// Рисует человека в тушевом контуре и отдаёт перо, которым нарисована голова.
 pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
+    fill(pen.inked(look.paint(INK)), s, look, motion, time);
+    fill(pen, s, look, motion, time)
+}
+
+fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let t = clock(s, time);
     if s.asleep() {
         return draw_sleeping(pen, s, look, motion.rest == Rest::Bed, t);
