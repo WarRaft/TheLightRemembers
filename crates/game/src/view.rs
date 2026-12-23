@@ -37,6 +37,9 @@ const EMBER: Color = Color::new(0.95, 0.36, 0.10, 1.0);
 const WALK_SPEED: f32 = 1.732 * 2.1;
 /// Гексов в одном вызове отрисовки: у macroquad предел 5000 индексов.
 const HEXES_PER_MESH: usize = 250;
+/// Сколько языков черноты на каждой стороне гекса у кромки и из скольких звеньев каждый.
+const TONGUES: usize = 3;
+const TONGUE_JOINTS: usize = 5;
 
 #[derive(Clone, Copy)]
 pub struct Camera {
@@ -131,6 +134,9 @@ pub struct View {
     sparks: Vec<Spark>,
     /// Насколько пламя прижато к земле: примета близкого прилива.
     hush: f32,
+    /// Насколько окрепла тьма, сглаженно, и как далеко ушло её шевеление у кромки.
+    dread: f32,
+    unrest: f32,
     glow: Texture2D,
     time: f32,
 }
@@ -144,6 +150,8 @@ impl View {
             bodies: HashMap::new(),
             sparks: Vec::new(),
             hush: 0.0,
+            dread: 0.0,
+            unrest: 0.0,
             glow: glow_texture(),
             time: 0.0,
         }
@@ -162,6 +170,9 @@ impl View {
         self.time += dt;
         let hush = if world.hush() { 1.0 } else { 0.0 };
         self.hush += (hush - self.hush) * (1.0 - (-1.2 * dt * pace.max(0.3)).exp());
+        self.dread += (world.darkness() - self.dread) * (1.0 - (-0.5 * dt * pace.max(0.3)).exp());
+        // Сильная тьма не только гуще, но и беспокойнее.
+        self.unrest += dt * (0.25 + 0.75 * self.dread);
         let ease = 1.0 - (-6.0 * dt).exp();
         self.looks.retain(|h, _| world.tile(*h).is_some());
         for (hex, tile) in world.tiles() {
@@ -238,6 +249,7 @@ impl View {
         self.camera = *camera;
         self.draw_ground(world, camera);
         self.draw_glow(world, camera);
+        self.draw_edge(world, camera);
 
         for &site in world.sites() {
             let at = camera.to_screen(site.to_plane());
@@ -319,6 +331,66 @@ impl View {
             }
         }
         flush(&mut vertices, &mut indices);
+    }
+
+    /// Чем сильнее тьма, тем гуще чернота у кромки света: наползает на неё языками и шевелится.
+    /// Голодную тьму ничто не выдаёт, а сколько в ней силы, людям и игроку видно только так.
+    fn draw_edge(&self, world: &World, camera: &Camera) {
+        if self.dread < 0.02 {
+            return;
+        }
+        let lit = |h: Hex| world.tile(h).is_some_and(|t| t.dark_since.is_none());
+        let ink = |p: Vec2, a: f32| Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, DARKNESS.with_alpha(a));
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        for (hex, _) in world.tiles().filter(|(h, _)| lit(*h)) {
+            let at = camera.to_screen(hex.to_plane());
+            if !camera.sees(at) {
+                continue;
+            }
+            // Яркий огонь держит её дальше.
+            let hold = 1.0 - 0.6 * world.light(hex).min(1.0);
+            for next in hex.neighbors().into_iter().filter(|&n| !lit(n)) {
+                let inward = (at - camera.to_screen(next.to_plane())) / STEP;
+                let (edge, side) = (at - inward * STEP / 2.0, inward.perp());
+                for k in 0..TONGUES {
+                    let salt = noise::hash(k as u64, hex.q as i64, hex.r as i64, next.q as i64 * 64 + next.r as i64);
+                    let wave = |n: f32| noise::value3(salt, self.unrest * n, 0.0, n);
+                    let root = edge + side * ((k as f32 + 0.5) / TONGUES as f32 - 0.5);
+                    let long = self.dread * hold * (0.6 + 3.2 * wave(1.3).powi(2));
+                    let sway = (wave(0.9) - 0.5) * 1.8 * self.dread;
+                    let base = vertices.len() as u16;
+                    for j in 0..=TONGUE_JOINTS {
+                        let t = j as f32 / TONGUE_JOINTS as f32;
+                        let spine = root + inward * long * t + side * sway * t * t;
+                        let half = side * 0.42 * (1.0 - t * t);
+                        let dense = (0.45 + 0.55 * self.dread) * (1.0 - t * t);
+                        vertices.extend([ink(spine - half, 0.0), ink(spine, dense), ink(spine + half, 0.0)]);
+                    }
+                    for j in 0..TONGUE_JOINTS as u16 {
+                        let b = base + 3 * j;
+                        indices.extend([
+                            b,
+                            b + 1,
+                            b + 3,
+                            b + 1,
+                            b + 4,
+                            b + 3,
+                            b + 1,
+                            b + 2,
+                            b + 4,
+                            b + 2,
+                            b + 5,
+                            b + 4,
+                        ]);
+                    }
+                }
+            }
+            if indices.len() > 3_000 {
+                let (vertices, indices) = (std::mem::take(&mut vertices), std::mem::take(&mut indices));
+                draw_mesh(&Mesh { vertices, indices, texture: None });
+            }
+        }
+        draw_mesh(&Mesh { vertices, indices, texture: None });
     }
 
     fn look(&self, hex: Hex) -> Look {
@@ -1593,12 +1665,17 @@ impl View {
             }
         }
         if (t * 0.7).fract() > 0.04 {
-            let glow = Color::new(0.85, 0.80 - 0.55 * rage, 1.0 - 0.75 * rage, 1.0);
+            // У сильной глаза горят, у слабой едва тлеют.
+            let fire = eye_fire(shade.might);
+            let dim = 0.55 + 0.45 * fire;
+            let glow = Color::new(0.85 + 0.15 * fire, 0.80 - 0.55 * rage, 1.0 - 0.75 * rage, 1.0);
+            let glow = Color::new(glow.r * dim, glow.g * dim, glow.b * dim, 1.0);
             for side in [-1.0, 1.0] {
                 let eye = v(side * 0.13, 0.90);
                 // У гасящей глаза круглые, у хватающей — щели.
                 let lid = if snuffer { vec2(0.075, 0.075) } else { vec2(0.065, 0.028 + 0.02 * rage) };
-                pen.oval(eye, lid * 1.8, glow.with_alpha(0.18));
+                pen.oval(eye, lid * (1.8 + 2.2 * fire), glow.with_alpha(0.06 + 0.10 * fire));
+                pen.oval(eye, lid * (1.4 + 0.8 * fire), glow.with_alpha(0.10 + 0.22 * fire));
                 pen.oval(eye, lid, glow);
             }
         }
@@ -1623,6 +1700,42 @@ impl View {
             pen.dot(at, 0.07 * (1.0 - rise), Color::new(0.16, 0.11, 0.24, 0.9 * (1.0 - rise)));
         }
     }
+}
+
+/// Полупрозрачные мазки портят и прозрачность самого кадра, и платформы показывают его по-разному.
+/// Последним мазком кадр снова делают непрозрачным, не трогая цветов.
+pub struct Seal(Material);
+
+impl Seal {
+    pub fn new() -> Self {
+        use miniquad::{BlendFactor, BlendState, Equation};
+        let vertex = "#version 100
+attribute vec3 position;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() { gl_Position = Projection * Model * vec4(position, 1); }";
+        let fragment = "#version 100
+void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }";
+        let pipeline_params = PipelineParams {
+            color_blend: Some(BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One)),
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::Zero)),
+            ..Default::default()
+        };
+        let params = MaterialParams { pipeline_params, ..Default::default() };
+        Self(load_material(ShaderSource::Glsl { vertex, fragment }, params).expect("шейдер из двух строк"))
+    }
+
+    /// Звать, когда всё остальное уже нарисовано.
+    pub fn draw(&self) {
+        gl_use_material(&self.0);
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), BLACK);
+        gl_use_default_material();
+    }
+}
+
+/// Насколько ярко горят глаза тени такой силы, 0..1. Одинаково сильные и смотрят одинаково.
+fn eye_fire(might: f32) -> f32 {
+    ((might - 0.8) / 0.9).clamp(0.0, 1.0)
 }
 
 /// Место человека на его гексе: чуть в стороне, чтобы двое не слились в
@@ -1748,4 +1861,16 @@ fn glow_texture() -> Texture2D {
     let texture = Texture2D::from_rgba8(SIZE, SIZE, &pixels);
     texture.set_filter(FilterMode::Linear);
     texture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stronger_the_shade_the_brighter_its_eyes() {
+        assert_eq!(eye_fire(0.6), 0.0, "слабая едва тлеет");
+        assert!(eye_fire(1.0) < eye_fire(1.3) && eye_fire(1.3) < eye_fire(1.6));
+        assert_eq!(eye_fire(2.0), 1.0);
+    }
 }

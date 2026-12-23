@@ -2404,6 +2404,26 @@ mod tests {
         assert_eq!(world.noticed, [crate::shade::Knack::Ambush]);
     }
 
+    #[test]
+    fn how_strong_the_dark_is_shows_and_says_nothing_it_does_not_know() {
+        for seed in 0..20 {
+            let mut world = World::uninhabited(seed);
+            assert_eq!(world.darkness(), 0.0, "голодная тьма ничем себя не выдаёт");
+            let mut last = 0.0;
+            for dark in [2_000.0, 6_000.0, 12_000.0, 40_000.0] {
+                world.dark = dark;
+                assert!(world.darkness() > last, "чем сильнее, тем заметнее");
+                last = world.darkness();
+                // Гуще некуда — значит, и повадки силы переняты все.
+                assert_eq!(
+                    last >= 1.0,
+                    world.knows(crate::shade::Knack::Ambush) && world.knows(crate::shade::Knack::Trios)
+                );
+            }
+            assert_eq!(last, 1.0);
+        }
+    }
+
     /// Роща из двух деревьев, ближнее и дальнее: к ближнему раз за разом приходят с факелом.
     #[test]
     fn a_shade_found_out_again_and_again_looks_for_another_tree() {

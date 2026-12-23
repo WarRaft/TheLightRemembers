@@ -272,6 +272,12 @@ impl World {
         ((self.bait / MORSELS * (1.0 + extra)) as usize).min(most)
     }
 
+    /// Насколько тьма окрепла, на глаз: 0 — ещё голодна, 1 — переняла все повадки, каким учит сила.
+    pub fn darkness(&self) -> f32 {
+        let last = [Law::PairsAt, Law::DashAt, Law::TriosAt, Law::AmbushAt].map(|l| self.law(l));
+        (self.dark / last.into_iter().fold(0.0, f32::max)).clamp(0.0, 1.0)
+    }
+
     /// Знает ли уже тьма эту повадку.
     pub(crate) fn knows(&self, knack: Knack) -> bool {
         self.dark

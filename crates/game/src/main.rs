@@ -10,7 +10,7 @@ mod view;
 use hud::{Command, Hud};
 use macroquad::prelude::*;
 use tlr_sim::{Chore, Hex, World, world};
-use view::{Camera, View};
+use view::{Camera, Seal, View};
 
 const TICK: f32 = 1.0 / world::TICKS_PER_SECOND as f32;
 
@@ -34,6 +34,7 @@ async fn main() {
     let mut world = new_world();
     let mut view = View::new();
     let mut hud = Hud::new();
+    let seal = Seal::new();
     let mut band = sound::Band::new();
     let mut camera = Camera { center: Vec2::ZERO, zoom: 62.0 };
     let mut selected: Option<u32> = None;
@@ -142,6 +143,7 @@ async fn main() {
             Some(Command::Speed(value)) => speed = value,
             None => {}
         }
+        seal.draw();
         // Стук слышен тем лучше, чем ближе к нему камера.
         let near = |s: &tlr_sim::Settler| {
             let away = (view.body(s) - camera.center).length();
