@@ -171,6 +171,8 @@ impl World {
         let have = self.stock(CLAY);
         match () {
             _ if have >= LAYER => 0.0,
+            // Масло уже есть, фитиль найдётся: за глиной идут не заодно, а по делу.
+            _ if self.lacks_only_bowl() => 0.55,
             _ if self.potless() => 0.45,
             _ if self.wants_bricks() => 0.30,
             _ if have == 0 && self.wants_bowl() => 0.30,

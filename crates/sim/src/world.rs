@@ -3737,6 +3737,17 @@ mod tests {
     }
 
     #[test]
+    fn clay_is_worth_a_trip_when_only_the_bowl_is_missing() {
+        let mut world = lampwright(&[]);
+        assert!(world.clay_need() >= 0.5, "масло и фитиль есть, дело за глиной");
+        *world.stock_mut(Item::Oil) = 0;
+        assert!(world.clay_need() < 0.5, "без масла глина подождёт");
+        *world.stock_mut(Item::Oil) = 1;
+        world.cubes[Cube { matter: Matter::Clay, grade: 0 }.index()] = 1;
+        assert!(world.clay_need() < 0.5, "на плошку уже хватает");
+    }
+
+    #[test]
     fn oil_is_poured_back_from_a_failed_lamp_unless_it_spilled() {
         let left = |flops: &[(Aspect, u8)]| {
             let mut world = lampwright(flops);

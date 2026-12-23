@@ -137,6 +137,17 @@ impl World {
         self.wants_lamp() && self.settlers.iter().any(|s| s.holds(Truth::Press))
     }
 
+    /// Есть ли из чего скрутить фитиль.
+    fn has_wick(&self, s: &Settler, rock: bool) -> bool {
+        s.has_rope || (s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.can_haft(s, rock))
+    }
+
+    /// Не хватает ли до лампы одной только глины.
+    pub(crate) fn lacks_only_bowl(&self) -> bool {
+        let ready = |s: &Settler| s.holds(Truth::Press) && self.has_wick(s, self.nearest_rock(s.pos).is_some());
+        self.stock(CLAY) == 0 && self.stock(Item::Oil) > 0 && self.wants_lamp() && self.settlers.iter().any(ready)
+    }
+
     /// Давить масло и делать лампу.
     pub(crate) fn weigh_oil(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
@@ -167,8 +178,7 @@ impl World {
             };
             options.extend(eager.map(|e| (Goal::Press, e)));
         }
-        let wick = s.has_rope || (s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.can_haft(s, rock));
-        let parts = wick && self.stock(Item::Oil) > 0 && self.stock(CLAY) > 0;
+        let parts = self.has_wick(s, rock) && self.stock(Item::Oil) > 0 && self.stock(CLAY) > 0;
         if pressed && parts && self.wants_lamp() && alone(Goal::Lamp) && self.makes(s, Craft::Lampwork) {
             // Кто знает, как надо, или перебрал всё негодное, тот уже не пробует, а работает.
             let eager = match s.worked_out(Craft::Lampwork) {
