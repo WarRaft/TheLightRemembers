@@ -264,6 +264,7 @@ impl World {
         self.chores.retain(|c| c.0 != hex);
         if !same && self.is_safe(hex) && self.allows(hex, chore) {
             self.chores.push((hex, chore));
+            self.make_wish(hex, crate::wish::Want::Soil(chore));
         }
     }
 
@@ -346,7 +347,8 @@ impl World {
         if s.room(item) < LAYER {
             return;
         }
-        let found = if tile.heap.is_empty() {
+        let dug = tile.heap.is_empty();
+        let found = if dug {
             tile.soils.pop();
             tile.surface();
             self.chores.retain(|c| *c != (hex, Chore::Dig));
@@ -362,6 +364,9 @@ impl World {
         s.carry = Some((item, s.carried(item) + found.len() as u32));
         for c in found {
             s.cubes[c.index()] += 1;
+        }
+        if dug && self.asked_of(hex, Chore::Dig) {
+            self.fulfil(i, hex);
         }
         self.seep(i, hex);
     }
@@ -386,6 +391,12 @@ impl World {
         tile.soils.extend(layer);
         tile.surface();
         self.chores.retain(|c| *c != (hex, Chore::Fill));
+        if self.asked_of(hex, Chore::Fill) {
+            self.fulfil(i, hex);
+            if drained {
+                self.dried_for_spirit(i);
+            }
+        }
         self.stats.paved += 1;
         self.settlers[i].feel(("ровная земля под ногами", 5.0), self.tick + FEELING_TICKS);
         if drained {
@@ -493,7 +504,7 @@ impl World {
         let have = self.cubes_in_stock(Matter::Turf) + self.spare(Matter::Clay);
         if have >= LAYER {
             0.0
-        } else if self.chores.iter().any(|c| c.1 == Chore::Fill) {
+        } else if self.chores.iter().any(|c| c.1 == Chore::Fill && self.agreed(c.0)) {
             0.5
         } else if self.wants_cover() {
             0.36
@@ -517,7 +528,7 @@ impl World {
         let steps = self.reachable(s.pos, false);
         let walk = |hex: Hex| hex.neighbors().iter().chain([&hex]).filter_map(|h| steps.get(h)).min().copied();
         for &(hex, chore) in &self.chores {
-            let Some(d) = walk(hex).filter(|_| self.allows(hex, chore)) else { continue };
+            let Some(d) = walk(hex).filter(|_| self.allows(hex, chore) && self.wills(s, hex)) else { continue };
             let goal = match (chore, self.tiles[&hex].soils.last()) {
                 (Chore::Fill, _) if self.cubes_for(s, hex).is_some() => Goal::Lay(hex),
                 (Chore::Dig, Some(c)) if s.room(Item::Cube(c.matter)) >= LAYER => {

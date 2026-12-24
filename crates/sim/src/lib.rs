@@ -56,6 +56,7 @@ pub mod tide;
 pub mod trust;
 pub mod vigil;
 pub mod voice;
+pub mod wish;
 mod wonder;
 pub mod wood;
 pub mod world;

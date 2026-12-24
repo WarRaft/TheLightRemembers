@@ -64,7 +64,8 @@ impl World {
         let standing = self.lamps.iter().filter(|l| l.oil).count();
         let borne = self.settlers.iter().filter(|s| s.lamp.is_some() || s.carried(Item::Lamp) > 0).count();
         let stored = self.stock(Item::Lamp) as usize;
-        (stored == 0 && !self.sites.is_empty()) || stored + borne + standing < HAND_LAMPS + OWN_LAMPS
+        (stored == 0 && self.sites.iter().any(|&h| self.agreed(h)))
+            || stored + borne + standing < HAND_LAMPS + OWN_LAMPS
     }
 
     /// Хватит ли масла, чтобы лампу стоило зажигать.

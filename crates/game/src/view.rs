@@ -334,12 +334,12 @@ impl View {
         for &site in world.sites() {
             let at = camera.to_screen(site.to_plane());
             let pulse = 0.5 + 0.3 * (self.time * 3.0).sin();
-            draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, FLAME.with_alpha(pulse));
+            draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, SPIRIT.with_alpha(pulse));
         }
         for &(hex, chore) in world.chores() {
             let at = camera.to_screen(hex.to_plane());
             let pulse = 0.6 + 0.3 * (self.time * 3.0).sin();
-            let c = if chore == Chore::Dig { Color::new(0.90, 0.62, 0.36, 1.0) } else { FLAME };
+            let c = SPIRIT;
             draw_poly_lines(at.x, at.y, 6, camera.zoom * 0.8, 30.0, 2.0, c.with_alpha(pulse));
             // Стрелка вниз — выкопать, вверх — уложить.
             let up = if chore == Chore::Dig { -1.0 } else { 1.0 };

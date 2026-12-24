@@ -1240,6 +1240,7 @@ impl World {
                 let fuel = if lamp { self.fill_lamp() } else { self.kindle(i, Cut::Stick, 1, f32::MAX).1 };
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 self.sites.retain(|&h| h != hex);
+                self.fulfil(i, hex);
                 self.lamps.push(Lamp { pos: hex, fuel, oil: lamp, fire: false });
                 let name = self.settlers[i].name;
                 self.log(format!("{name}: {}", if lamp { "лампа горит" } else { "факел воткнут в землю" }));

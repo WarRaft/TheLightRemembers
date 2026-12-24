@@ -688,6 +688,8 @@ pub struct Settler {
     pub(crate) dreamt: Option<Hex>,
     /// Насколько дух надоел: сколько раз звал за последнее время.
     pub(crate) pestered: f32,
+    /// Исполнил знак духа и ждёт, чем это обернётся.
+    pub(crate) watching: Option<crate::wish::Watching>,
     /// За что надо задобрить или поблагодарить духа.
     pub owes: Option<crate::summons::Debt>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
@@ -879,6 +881,7 @@ impl Settler {
             summons: None,
             dreamt: None,
             pestered: 0.0,
+            watching: None,
             owes: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),

@@ -313,6 +313,8 @@ pub struct Stats {
     pub blessed: u32,
     pub cursed: u32,
     pub offered: u32,
+    /// Исполненные знаки духа.
+    pub granted: u32,
     pub accepted: u32,
     pub reunions: u32,
     pub moves: u32,
@@ -404,6 +406,9 @@ pub struct World {
     /// О чём ссорятся снова и снова и насколько это накипело; и о чём уже договорились.
     pub(crate) sores: Vec<(crate::Deed, f32)>,
     pub(crate) rules: Vec<crate::Deed>,
+    /// Знаки духа и место, где по знаку только что зажгли свет, с тем, что было освещено до того.
+    pub(crate) wishes: Vec<crate::wish::Wish>,
+    pub(crate) unveiled: crate::wish::Unveiled,
     /// Еда, оставленная духу у кромки.
     pub(crate) offerings: Vec<crate::summons::Offering>,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
@@ -506,6 +511,8 @@ impl World {
             sea: Sea::new(seed),
             sores: Vec::new(),
             rules: Vec::new(),
+            wishes: Vec::new(),
+            unveiled: None,
             offerings: Vec::new(),
             moment: None,
             customs: Vec::new(),
@@ -601,6 +608,7 @@ impl World {
         self.observe();
         self.tend_pacts();
         self.tend_spirit();
+        self.tend_wishes();
         self.haunt();
         self.haul();
         self.part();
@@ -993,7 +1001,7 @@ impl World {
         }
     }
 
-    // --- просьбы игрока; зов духа — в `summons.rs` ---
+    // --- просьбы игрока; как их судят — в `wish.rs`, а зов — в `summons.rs` ---
 
     /// Просит поставить свет, отменяет просьбу или убирает то, что стоит. Пока не придумали лампу,
     /// людям остаётся воткнуть в землю факел, а он скоро прогорит.
@@ -1011,12 +1019,14 @@ impl World {
                 self.decant(lamp.fuel);
                 self.spurned.push(lamp);
             }
+            self.light_vanished(hex);
         }
         let removed = self.sites.len() + self.lamps.len() < before;
         let buildable = self.is_safe(hex) && self.tiles[&hex].terrain.passable() && !self.built_on(hex);
         if !removed && buildable {
             self.spurned.retain(|l| l.pos != hex);
             self.sites.push(hex);
+            self.make_wish(hex, crate::wish::Want::Light);
         }
     }
 

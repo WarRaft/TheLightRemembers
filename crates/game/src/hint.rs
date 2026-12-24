@@ -45,17 +45,25 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
         lines.push(format!("{why}. Правая кнопка — принять"));
     }
     if world.sites().contains(&hex) {
-        lines.push("Здесь просили поставить свет".into());
+        lines.push("Знак духа: нужен свет".into());
     }
     for (_, chore) in world.chores().iter().filter(|c| c.0 == hex) {
         lines.push(
             if *chore == Chore::Dig {
-                "Здесь просили выкопать"
+                "Знак духа: копать"
             } else {
-                "Здесь просили замостить"
+                "Знак духа: замостить"
             }
             .into(),
         );
+    }
+    if world.sites().contains(&hex) || world.chores().iter().any(|c| c.0 == hex) {
+        let (yes, no) = world.opinions(hex);
+        if yes.is_empty() && no.is_empty() {
+            lines.push("Пока никто не заметил".into());
+        }
+        lines.extend((!yes.is_empty()).then(|| format!("Согласны: {}", yes.join(", "))));
+        lines.extend((!no.is_empty()).then(|| format!("Не хотят: {}", no.join(", "))));
     }
     if tile.dark_since.is_some() {
         lines.push("Место во тьме: скоро она его забудет".into());

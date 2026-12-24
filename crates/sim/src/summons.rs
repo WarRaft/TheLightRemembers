@@ -17,7 +17,7 @@ use crate::{Goal, Hex, Item, Settler, Tide, World};
 const CALL_TICKS: u64 = 1_000;
 const AFTER_TICKS: u64 = 400;
 /// Сколько здоровья надо потерять, чтобы винить духа.
-const HARM: f32 = 8.0;
+pub(crate) const HARM: f32 = 8.0;
 /// С такого мнения духа считают добрым, а с обратного — злым.
 pub const SURE: f32 = 0.3;
 /// Столько опасности — и звать туда может только злой дух.
@@ -79,7 +79,7 @@ pub enum Reply {
 
 impl Settler {
     /// Насколько по характеру склонен слушать голоса.
-    fn openness(&self) -> f32 {
+    pub(crate) fn openness(&self) -> f32 {
         let nature = |t, by| if self.is(t) { by } else { 0.0 };
         0.2 * self.curiosity() + nature(Trait::Curious, 0.15) + nature(Trait::Brave, 0.12)
             - nature(Trait::Careful, 0.15)
@@ -95,7 +95,7 @@ impl Settler {
         })
     }
 
-    fn think_of_spirit(&mut self, by: f32) {
+    pub(crate) fn think_of_spirit(&mut self, by: f32) {
         self.esteem = Some((self.esteem.unwrap_or(0.0) + by).clamp(-1.0, 1.0));
     }
 }
@@ -249,15 +249,17 @@ impl World {
         reach.min_by_key(|&(h, d)| (d, h.q, h.r)).map(|x| x.0)
     }
 
+    /// Есть ли здесь то, ради чего стоило прийти.
+    pub(crate) fn bounteous(&self, hex: Hex) -> bool {
+        self.tiles.get(&hex).is_some_and(|t| {
+            t.crop.is_some_and(|c| c.left.iter().any(|&n| n > 0)) || t.logs > 0 || t.pelts > 0 || t.vein.is_some()
+        })
+    }
+
     /// Дошёл и осмотрелся.
     pub(crate) fn attend(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
-        let useful = |h: &Hex| {
-            let fine = |t: &crate::Tile| {
-                t.crop.is_some_and(|c| c.left.iter().any(|&n| n > 0)) || t.logs > 0 || t.pelts > 0 || t.vein.is_some()
-            };
-            !self.is_safe(*h) && self.tiles.get(h).is_some_and(fine)
-        };
+        let useful = |h: &Hex| !self.is_safe(*h) && self.bounteous(*h);
         let found = useful(&pos) || pos.neighbors().iter().any(useful);
         let line =
             if found { "Вот зачем ты звал!" } else { "Ну вот, пришли. И что здесь?" };

@@ -970,13 +970,18 @@ impl World {
         let light = s.holds(Truth::FireParts) && s.holds(Truth::Burns(Fuel::Wood));
         let lamp = self.lamp_to_place(s) && holds(|i| i == Item::Lamp);
         // Пока масла не хватает и на стоящие, новых не ставят.
-        if lamp && self.lamp_to_spare(s) && light && self.sites.is_empty() && self.forsaken.is_empty() {
+        if lamp
+            && self.lamp_to_spare(s)
+            && light
+            && !self.sites.iter().any(|&h| self.agreed(h))
+            && self.forsaken.is_empty()
+        {
             let spot = if let Goal::Build(hex) = s.goal { Some(hex) } else { self.lamp_spot(s) };
             options.extend(spot.filter(|&h| !self.claimed(i, h)).map(|h| (Goal::Build(h), 0.45)));
         }
         let stake = has(Item::Wood(Cut::Stick)) && holds(|i| i == Item::Wood(Cut::Stick));
         if (lamp || stake) && light {
-            for &site in self.sites.iter().filter(|&&h| !self.claimed(i, h)) {
+            for &site in self.sites.iter().filter(|&&h| !self.claimed(i, h) && self.wills(s, h)) {
                 if !near(site) {
                     continue;
                 }
@@ -1175,7 +1180,7 @@ impl World {
 
     /// Палки нужны на факелы.
     fn stick_need(&self) -> f32 {
-        let want = 8.0 + self.sites.len() as f32;
+        let want = 8.0 + self.sites.iter().filter(|&&h| self.agreed(h)).count() as f32;
         0.8 * (1.0 - self.stock(Item::Wood(Cut::Stick)) as f32 / want).max(0.0)
     }
 
