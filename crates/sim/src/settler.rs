@@ -362,6 +362,8 @@ pub enum Goal {
     /// Развести второй костёр и перебраться к другому огню.
     Kindle(Hex),
     Move(Hex),
+    /// Прийти к чужому костру мириться с тем, кто от тебя ушёл.
+    Visit(u32),
     Build(Hex),
     /// Обзавестись мебелью.
     Furnish(Piece, Hex),
@@ -610,6 +612,7 @@ impl Goal {
             Goal::Kindle(_) => "развести огонь здесь",
             Goal::Move(Hex::ORIGIN) => "вернуться к старому костру",
             Goal::Move(_) => "перебраться ко второму костру",
+            Goal::Visit(_) => "пойти мириться к другому костру",
             Goal::Tend(_) => "накормить костёр",
             Goal::Refuel(_) => "заправить лампу",
             Goal::Build(_) => "поставить свет",
@@ -667,6 +670,10 @@ pub struct Settler {
     /// У какого костра живёт.
     pub hearth: Hex,
     pub(crate) moved_at: u64,
+    /// От кого ушёл жить к другому костру.
+    pub left: Option<u32>,
+    /// Пришёл мириться и живёт здесь гостем: до какого тика ждёт разговора.
+    pub(crate) guest: Option<u64>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
     pub hunger: f32,
     pub fatigue: f32,
@@ -850,6 +857,8 @@ impl Settler {
             pos,
             hearth: Hex::ORIGIN,
             moved_at: 0,
+            left: None,
+            guest: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),
             loneliness: 30.0 + 30.0 * roll(2),

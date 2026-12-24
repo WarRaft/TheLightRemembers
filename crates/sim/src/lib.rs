@@ -37,6 +37,7 @@ pub mod recall;
 pub mod reckon;
 pub mod record;
 pub mod rhythm;
+mod rift;
 pub mod settler;
 pub mod shade;
 pub mod sleep;

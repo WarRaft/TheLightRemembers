@@ -420,7 +420,11 @@ impl World {
             .iter()
             // Сказанное уже не раз и без толку говорить всё меньше смысла: остаётся холодный мир.
             .filter(|g| {
-                g.hurt > patience + 9.0 * g.aired as f32 && g.cool_until < self.tick && self.within_call(s, g.by)
+                // Кто ушёл, тот своё сказал.
+                !self.keeps_away(s, g.by)
+                    && g.hurt > patience + 9.0 * g.aired as f32
+                    && g.cool_until < self.tick
+                    && self.within_call(s, g.by)
             })
             .max_by(|a, b| a.hurt.total_cmp(&b.hurt));
         if let Some(g) = sore {
@@ -430,7 +434,7 @@ impl World {
             let known = |g: &&Grudge| g.by == s.id && g.cool_until < self.tick;
             // Виноват ли, человек решает по себе — или слушает посредника.
             let sorry = |g: &Grudge| g.softened || ((g.aired > 0 || g.deed == Deed::Shout) && s.verdict(g.deed) < -4.0);
-            if o.grudges.iter().filter(known).any(sorry) {
+            if o.grudges.iter().filter(known).any(sorry) || self.regrets(s, o) {
                 options.push((Goal::Amend(o.id), 0.55));
             }
             for g in &o.grudges {
@@ -521,6 +525,9 @@ impl World {
         if answer != Answer::Explained {
             self.recur(i, deed);
         }
+        if answer == Answer::Stubborn {
+            self.muse_on_rift(i);
+        }
     }
 
     /// После ссоры обоим нужно время, о чём бы ещё ни хотелось сказать.
@@ -537,7 +544,8 @@ impl World {
         let softened = o.grudges.iter().any(|g| g.by == by && g.softened);
         let chance = self.odds(crate::odds::Chance::Accept) + (regard.liking + regard.trust) / 250.0
             - o.hurt_by(by) / 110.0
-            + if softened { 0.25 } else { 0.0 };
+            + if softened { 0.25 } else { 0.0 }
+            + if self.came_far(o, by) { self.odds(crate::odds::Chance::CameFar) } else { 0.0 };
         self.luck(by, o.id, start) < chance
     }
 
@@ -545,6 +553,10 @@ impl World {
         let (a, b) = (self.settlers[i].id, self.settlers[j].id);
         let until = self.tick + FEELING_TICKS;
         let cool = self.tick + COOL_TICKS;
+        // Поговорили — гостю пора домой.
+        if let Some(until) = &mut self.settlers[i].guest {
+            *until = self.tick;
+        }
         for g in self.settlers[j].grudges.iter_mut().filter(|g| g.by == a) {
             g.cool_until = cool;
             if accepted {

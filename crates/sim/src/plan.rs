@@ -1024,13 +1024,22 @@ impl World {
                 torch.into_iter().chain([Fact::HandsFree, Fact::Done(Action::Unmount(hex))]).collect()
             }
             Goal::Glean(hex) => vec![Fact::Done(Action::Glean(hex))],
-            Goal::Kindle(hex) => vec![Fact::Done(Action::Kindle(hex))],
+            // Уходя насовсем, дрова и огонь берут из дома.
+            Goal::Kindle(hex) => {
+                let (item, n) = self.armload(s)?;
+                vec![Fact::Holding(item, n), Fact::TorchLit, Fact::Done(Action::Kindle(hex))]
+            }
             Goal::Move(fire) => {
                 let load = self.move_load(s, fire).map(|(item, n)| Fact::Holding(item, n));
                 // Свет двух костров сошёлся — идут и без факела.
                 let lit = self.lit_around(fire, u32::MAX).contains(&s.pos);
                 let torch = (!lit).then_some(Fact::TorchLit);
                 load.into_iter().chain(torch).chain([Fact::Done(Action::Settle(fire))]).collect()
+            }
+            Goal::Visit(id) => {
+                let fire = self.person(id)?.hearth;
+                let torch = (!self.lit_around(fire, u32::MAX).contains(&s.pos)).then_some(Fact::TorchLit);
+                torch.into_iter().chain([Fact::Near(fire, 2), Fact::Done(Action::Apologize(id))]).collect()
             }
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {

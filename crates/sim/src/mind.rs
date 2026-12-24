@@ -260,7 +260,10 @@ impl World {
 
         // Огонь в руке, охапка дров и лес вокруг: домой можно и не идти.
         if !safe && !out {
-            let site = if let Goal::Kindle(hex) = s.goal { Some(hex) } else { self.camp_site(s) };
+            let site = match s.goal {
+                Goal::Kindle(hex) if self.yards.is_empty() => Some(hex),
+                _ => self.camp_site(s),
+            };
             if let Some(hex) = site {
                 options.push((Goal::Kindle(hex), 6.0));
                 return options;
@@ -274,8 +277,9 @@ impl World {
             return options;
         }
         // Переход короткий: с полдороги не сворачивают.
-        if !safe && matches!(s.goal, Goal::Move(_)) {
+        if !safe && matches!(s.goal, Goal::Move(_) | Goal::Visit(_)) {
             self.weigh_move(i, &mut options);
+            self.weigh_visit(i, &mut options);
             return options;
         }
         if !safe && s.hunger > 80.0 && self.meals_for(s) > 0.0 {
@@ -353,6 +357,8 @@ impl World {
                 }
             }
             self.weigh_move(i, &mut options);
+            self.weigh_rift(i, &mut options);
+            self.weigh_visit(i, &mut options);
             self.weigh_lights(i, &mut options);
             self.weigh_hunt(i, &mut options);
             self.weigh_cooking(i, &mut options);

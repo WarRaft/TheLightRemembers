@@ -14,17 +14,17 @@ use crate::yard::Yard;
 use crate::{Cut, Goal, Hex, Item, Lamp, Settler, Terrain, Tide, World};
 
 /// Ближе света старого костра хватает и так, а дальше к нему уже не добежать.
-const APART: std::ops::RangeInclusive<u32> = 13..=18;
+pub(crate) const APART: std::ops::RangeInclusive<u32> = 13..=18;
 /// С меньшей охапкой огонь погаснет раньше, чем принесут ещё.
-const ARMFUL: f32 = 3.0;
+pub(crate) const ARMFUL: f32 = 3.0;
 /// Сколько огня в дровах должно стоять и лежать вокруг.
-const WOODS: f32 = 12.0;
+pub(crate) const WOODS: f32 = 12.0;
 const WOODS_RANGE: u32 = 4;
 /// Сколько людей живёт у старого костра, прежде чем кто-то поселится отдельно, и сколько места у нового.
-const ENOUGH_HOME: usize = 4;
-const CAMP_ROOM: usize = 2;
+pub(crate) const ENOUGH_HOME: usize = 4;
+pub(crate) const CAMP_ROOM: usize = 2;
 /// Обжившись, какое-то время не думают о переезде.
-const SETTLED: u64 = 1_500;
+pub(crate) const SETTLED: u64 = 1_500;
 /// Насколько дорог должен быть живущий там.
 const DEAR: f32 = 15.0;
 /// Пора собираться: огонь слабеет, а кормить его нечем. Факел от него ещё зажечь можно.
@@ -36,7 +36,7 @@ pub(crate) const KINDLE_TICKS: u32 = 60;
 
 impl World {
     /// Насколько богато дровами вокруг: сколько огня в том, что видно.
-    fn woods(&self, hex: Hex) -> f32 {
+    pub(crate) fn woods(&self, hex: Hex) -> f32 {
         let r = WOODS_RANGE as i32;
         let near = (-r..=r).flat_map(|q| (-r..=r).map(move |r| Hex::new(hex.q + q, hex.r + r)));
         let tiles = near.filter(|h| h.distance(hex) <= WOODS_RANGE).filter_map(|h| self.tiles.get(&h));
@@ -49,7 +49,7 @@ impl World {
     }
 
     /// Сколько огня в дровах, что у человека в руках.
-    fn armful(s: &Settler) -> f32 {
+    pub(crate) fn armful(s: &Settler) -> f32 {
         s.carry.map_or(0.0, |(item, n)| if let Item::Wood(cut) = item { n as f32 * cut.fire() } else { 0.0 })
     }
 
@@ -79,19 +79,26 @@ impl World {
         if !fit || !spare || !APART.contains(&self.to_fire(s.pos)) || self.woods(s.pos) < WOODS {
             return None;
         }
-        let open = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.plain() && t.heap.is_empty()) && !self.built_on(*h);
-        let clear =
-            |h: &Hex| h.neighbors().iter().filter(|n| self.tiles.get(n).is_some_and(|t| t.terrain.open())).count();
-        let near = s.pos.neighbors().into_iter().filter(open).filter(|h| APART.contains(&self.to_fire(*h)));
-        // Вокруг огня нужно место, где сидеть и спать.
-        near.filter(|h| clear(h) >= 3).max_by_key(|h| (clear(h), h.q, h.r))
+        let near = s.pos.neighbors().into_iter().filter(|h| APART.contains(&self.to_fire(*h)));
+        near.filter(|h| self.campable(*h)).max_by_key(|h| (self.clear_around(*h), h.q, h.r))
+    }
+
+    fn clear_around(&self, hex: Hex) -> usize {
+        hex.neighbors().iter().filter(|n| self.tiles.get(n).is_some_and(|t| t.terrain.open())).count()
+    }
+
+    /// Ровное пустое место, а вокруг есть где сидеть и спать.
+    pub(crate) fn campable(&self, hex: Hex) -> bool {
+        let open = self.tiles.get(&hex).is_some_and(|t| t.plain() && t.heap.is_empty()) && !self.built_on(hex);
+        open && self.clear_around(hex) >= 3
     }
 
     /// Сложить дрова на новом месте и поднести факел.
     pub(crate) fn found(&mut self, i: usize, hex: Hex) -> bool {
         let s = &self.settlers[i];
         let Some((Item::Wood(cut), have)) = s.carry else { return false };
-        if s.torch == 0 || self.built_on(hex) || self.is_fire(hex) {
+        // Пока шли, другой мог успеть раньше: третьему костру не бывать.
+        if s.torch == 0 || self.built_on(hex) || !self.yards.is_empty() {
             return false;
         }
         let mut lamp = Lamp { pos: hex, fuel: 0.0, oil: false, fire: true };
@@ -108,7 +115,9 @@ impl World {
         self.log(format!("{name}: второй костёр горит"));
         self.settlers[i].speech = Some(("Гори! Здесь и заночую", now + 50));
         self.settlers[i].feel(("свой огонь", 9.0), now + FEELING_TICKS);
+        let foe = self.unbearable(&self.settlers[i]);
         self.settle(i, hex);
+        self.part_ways(i, foe);
         true
     }
 
@@ -116,14 +125,14 @@ impl World {
     pub(crate) fn settle(&mut self, i: usize, fire: Hex) {
         let now = self.tick;
         let s = &mut self.settlers[i];
-        (s.hearth, s.moved_at) = (fire, now);
+        (s.hearth, s.moved_at, s.guest) = (fire, now, None);
         // Кто видит, как другие живут у второго огня, тому объяснять уже не нужно.
         if !self.yards.is_empty() {
             s.realize(Truth::Camp, Source::Seen);
         }
     }
 
-    fn burning(&self, fire: Hex) -> bool {
+    pub(crate) fn burning(&self, fire: Hex) -> bool {
         self.lamps.iter().any(|l| l.fire && l.pos == fire && l.fuel > 0.0)
     }
 
@@ -146,7 +155,7 @@ impl World {
         let other = self.lamps.iter().filter(|l| l.fire && l.pos != own && l.fuel > 0.0);
         let nearest = other.map(|l| l.pos).min_by_key(|p| (p.distance(s.pos), p.q, p.r));
         let washed_up = || {
-            let idle = s.torch == 0 && self.is_safe(s.pos) && !matches!(s.goal, Goal::Move(_));
+            let idle = s.torch == 0 && self.is_safe(s.pos) && !matches!(s.goal, Goal::Move(_) | Goal::Visit(_));
             // Свет обоих сошёлся — живут, где жили.
             idle && !self.lit_around(own, u32::MAX).contains(&s.pos)
                 && nearest.is_some_and(|p| self.lit_around(p, u32::MAX).contains(&s.pos))
@@ -155,6 +164,8 @@ impl World {
         if lost || cold || (glance && washed_up()) {
             self.settlers[i].hearth = nearest.unwrap_or(Hex::ORIGIN);
             if self.settlers[i].hearth != own {
+                self.as_guest(i);
+                self.reunite(i);
                 self.rethink(i);
             }
         }
@@ -204,12 +215,17 @@ impl World {
         let hungry = s.hunger > STARVING - 10.0 && self.meals_for(s) <= 0.0 && self.plenty(s, home) > 0.0;
         // Перед приливом держатся вместе. Кому своё дороже, тот останется, но не один.
         let daring = s.cares(Value::Daring) > s.cares(Value::Safety);
-        let wary = self.sea.tide == Tide::Omen && (alone || !daring);
-        let lonely = if alone && s.loneliness > 70.0 { s.loneliness / 100.0 } else { 0.0 };
+        // Пока болит, гордость держит крепче осторожности и тоски, но не в одиночку перед приливом.
+        let sulks = self.sulks(s);
+        let wary = self.sea.tide == Tide::Omen && (alone || !daring && !sulks);
+        let lonely = if alone && !sulks && s.loneliness > 70.0 { s.loneliness / 100.0 } else { 0.0 };
+        let done = s.guest.is_some_and(|until| self.tick >= until);
         match () {
             _ if fading => 1.6,
             _ if hungry => 1.4,
             _ if wary => 1.2,
+            // Простил или погостил — пора домой.
+            _ if done || self.mended(s) => 0.9,
             _ => 0.8 * lonely,
         }
     }
@@ -220,7 +236,12 @@ impl World {
         let room = (1..CAMP_ROOM).contains(&there().count()) && self.folk() >= ENOUGH_HOME - 1;
         let fit = s.health > 60.0 && s.hunger < 55.0 && s.fatigue < 60.0 && s.carry.is_none();
         let calm = self.sea.tide == Tide::Calm && self.tick > s.moved_at + SETTLED;
-        if !room || !fit || !calm || self.on_watch(s.id) || there().any(|o| self.avoids(s, o.id)) {
+        if !room
+            || !fit
+            || !calm
+            || self.on_watch(s.id)
+            || there().any(|o| self.avoids(s, o.id) || o.left == Some(s.id))
+        {
             return 0.0;
         }
         let bond = there().map(|o| self.bond(s.id, o.id)).fold(0.0, f32::max);
@@ -251,6 +272,7 @@ impl World {
         if !self.burning(fire) {
             return false;
         }
+        let foe = self.unbearable(&self.settlers[i]);
         self.settle(i, fire);
         self.stats.moves += 1;
         let (name, now) = (self.settlers[i].name, self.tick);
@@ -260,12 +282,17 @@ impl World {
         };
         self.settlers[i].speech = Some((words, now + 40));
         self.log(format!("{name}: {news}"));
+        if foe.is_some() {
+            self.part_ways(i, foe);
+        } else {
+            self.reunite(i);
+        }
         true
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::act::Progress;
     use crate::settler::TORCH_TICKS;
@@ -274,7 +301,7 @@ mod tests {
     const WOOD: Item = Item::Wood(Cut::Stick);
 
     /// Ровная земля от костра до леса, что в пятнадцати шагах. Первый человек стоит в лесу с факелом и палками.
-    fn woodland() -> World {
+    pub(crate) fn woodland() -> World {
         let mut world = World::new(3);
         while world.settlers.len() < 5 {
             world.spawn(Hex::new(1, 1));
@@ -303,7 +330,7 @@ mod tests {
         world
     }
 
-    fn camped() -> (World, Hex) {
+    pub(crate) fn camped() -> (World, Hex) {
         let mut world = woodland();
         let hex = world.camp_site(&world.settlers[0]).expect("место есть");
         assert!(world.found(0, hex));
