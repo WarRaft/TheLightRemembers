@@ -370,13 +370,19 @@ pub enum Truth {
     DarkFeeds,
     /// Тьма поглотила человека — и тени крупнее и чаще: поглощённый кормит тьму.
     TakenFeeds,
+    /// Огонёк лампы тень задувает легче, чем факел.
+    LampFrail,
+    /// Лампа горит дольше палки.
+    LampLasts,
+    /// Трухлявое бревно, которое светится само.
+    Foxfire,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 55] = [
+    pub const VITAL: [Truth; 58] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -432,6 +438,9 @@ impl Truth {
         Truth::Lurker,
         Truth::DarkFeeds,
         Truth::TakenFeeds,
+        Truth::LampFrail,
+        Truth::LampLasts,
+        Truth::Foxfire,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -541,6 +550,9 @@ impl Truth {
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
             Truth::DarkFeeds => ("брошенная земля", "кормит тьму"),
             Truth::TakenFeeds => ("поглощённый тьмой", "кормит её"),
+            Truth::LampFrail => ("огонёк лампы", "тень задувает легко"),
+            Truth::LampLasts => ("лампа в дороге", "горит дольше палки"),
+            Truth::Foxfire => ("гнилушка", "светит без огня, руки свободны"),
         };
         (what.into(), how)
     }

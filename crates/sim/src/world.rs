@@ -73,6 +73,8 @@ pub struct Tile {
     pub bridge: Option<crate::bridge::Bridge>,
     /// Сколько раз здесь шли вброд.
     pub(crate) crossings: u32,
+    /// Лежащее бревно истлело и светится в темноте.
+    pub(crate) foxfire: bool,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -172,6 +174,9 @@ pub struct Stats {
     /// Погашенные тенями факелы; схваченные, вырвавшиеся; отогнанные и пойманные тени.
     pub doused: u32,
     pub rekindled: u32,
+    /// Сколько гнилушек взяли с собой и сколько больших находок вынесли при их свете.
+    pub gleaned: u32,
+    pub by_foxfire: u32,
     pub seized: u32,
     pub freed: u32,
     pub repelled: u32,
@@ -323,6 +328,8 @@ pub struct World {
     light: HexMap<f32>,
     /// Где светло и без факела.
     pub(crate) safe: HexSet,
+    /// Где светит одна гнилушка: видно, но теней не жжёт.
+    pub(crate) cold: HexSet,
     pub(crate) lamps: Vec<Lamp>,
     /// Где игрок хочет свет.
     pub(crate) sites: Vec<Hex>,
@@ -461,6 +468,7 @@ impl World {
                 dug: false,
                 bridge: None,
                 crossings: 0,
+                foxfire: false,
             };
             tile.surface();
             tiles.insert(h, tile);
@@ -472,6 +480,7 @@ impl World {
             tiles,
             light: HexMap::default(),
             safe: HexSet::default(),
+            cold: HexSet::default(),
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false }],
             sites: Vec::new(),
             spurned: Vec::new(),
@@ -671,7 +680,7 @@ impl World {
         }
     }
 
-    fn relight(&mut self) {
+    pub(crate) fn relight(&mut self) {
         self.light.clear();
         let gloom = self.gloom();
         let lamps: Vec<_> = self.lamps.iter().filter_map(|l| l.radius(gloom).map(|r| (l.pos, r))).collect();
@@ -687,6 +696,7 @@ impl World {
                 self.flood(pos, radius);
             }
         }
+        self.shed_cold();
 
         for (hex, tile) in &mut self.tiles {
             if self.light.contains_key(hex) {
@@ -698,7 +708,7 @@ impl World {
     }
 
     /// Свет растекается от источника, обтекая скалы. Где пусто — рождает мир.
-    fn flood(&mut self, source: Hex, radius: u32) {
+    pub(crate) fn flood(&mut self, source: Hex, radius: u32) {
         let mut seen = HexSet::from_iter([source]);
         let mut queue = VecDeque::from([(source, 0)]);
         while let Some((hex, dist)) = queue.pop_front() {
@@ -753,6 +763,8 @@ impl World {
                 let share = crate::odds::Law::Deadwood.of(seed, 0);
                 let fallen = open && hex.distance(Hex::ORIGIN) > 3 && noise::hash01(roll, 2, 0, 0) < share;
                 let (sticks, logs) = (branches(roll), fallen as u32);
+                let glowing = noise::hash01(roll, 3, 0, 0) < crate::odds::Law::Foxfire.of(seed, 0);
+                let foxfire = fallen && glowing;
                 let vein = ores.sprout(roll).filter(|_| terrain == Terrain::Rock);
                 let mut soils = if terrain.passable() { soil::strata(dark, hex, drift) } else { Vec::new() };
                 // Где что-то выросло, там есть и земля.
@@ -781,6 +793,7 @@ impl World {
                     dug: false,
                     bridge: None,
                     crossings: 0,
+                    foxfire,
                 };
                 if open {
                     tile.surface();
@@ -878,14 +891,16 @@ impl World {
 
     // --- люди ---
 
-    fn live(&mut self, i: usize) {
+    pub(crate) fn live(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
         let safe = self.is_safe(pos);
         let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
         let now = self.tick;
         let lit = self.lit_by_friend(&self.settlers[i]);
+        let gripped = self.gripped(self.settlers[i].id).is_some();
         self.toss(i);
         self.hum(i);
+        self.wane(i, by_fire);
         let recovery = self.repose(&self.settlers[i]);
         let (warmth, soggy) = (self.warmth(&self.settlers[i]), crate::damp::soggy(&self.settlers[i]));
         let drying = World::drying_rate(safe, by_fire);
@@ -927,7 +942,8 @@ impl World {
             // Из тьмы к огню — и она отстала.
             s.realize(Truth::FireParts, Source::Seen);
         }
-        if safe || s.torch > 0 || lit {
+        // Схвативший закрывает гнилушку собой.
+        if safe || s.torch > 0 || (s.foxfire > 0 && !gripped) || lit {
             s.fear = s.fear.saturating_sub(2);
         } else {
             s.fear += 1;

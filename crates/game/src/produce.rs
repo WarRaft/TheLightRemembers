@@ -400,6 +400,23 @@ pub fn lamp(pen: &Pen, at: Vec2, r: f32, look: Look) {
     pen.limb(at + vec2(0.5, 0.30) * r, at + wick() * r, 0.16 * r, look.paint(CORD));
 }
 
+/// Холодный свет гнилушки.
+pub const COLD: Color = Color::new(0.45, 0.95, 0.80, 1.0);
+
+/// Кусок трухлявого дерева на шнурке. Чем свежее, тем ярче; `glow` от 0 до 1.
+pub fn foxfire(pen: &Pen, at: Vec2, r: f32, glow: f32, look: Look) {
+    pen.limb(
+        at - vec2(0.9 * r, 0.2 * r),
+        at + vec2(0.9 * r, 0.2 * r),
+        1.3 * r,
+        look.paint(Color::new(0.35, 0.26, 0.20, 1.0)),
+    );
+    // Светится само, поэтому во тьме не темнеет.
+    for (x, y, size) in [(-0.45, 0.05, 0.36), (0.25, 0.20, 0.44), (0.60, -0.15, 0.24)] {
+        pen.dot(at + vec2(x, y) * r, size * r, COLD.with_alpha(0.35 + 0.65 * glow));
+    }
+}
+
 /// Где у лампы единичного размера кончик фитиля.
 pub fn wick() -> Vec2 {
     vec2(1.55, 0.62)
@@ -1111,6 +1128,35 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             let e = at + vec2(right, 0.0);
             pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
             pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
+        }
+        // Лампа, а над ней — глаза тени.
+        Note::Truth(Truth::LampFrail) => {
+            lamp(pen, at + vec2(left - 0.02, -0.03), 0.05, look);
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.06, paint(0.10, 0.08, 0.14));
+            for x in [-0.02, 0.02] {
+                pen.dot(e + vec2(x, 0.01), 0.009, paint(0.95, 0.85, 0.40));
+            }
+        }
+        // Лампа и длинная дорога.
+        Note::Truth(Truth::LampLasts) => {
+            lamp(pen, at + vec2(left - 0.02, -0.03), 0.05, look);
+            for k in 0..4 {
+                pen.dot(
+                    at + vec2(right - 0.06 + 0.04 * k as f32, -0.04 + 0.025 * k as f32),
+                    0.012,
+                    paint(0.80, 0.70, 0.50),
+                );
+            }
+        }
+        // Бревно со светящимся пятном — и две пустые ладони.
+        Note::Truth(Truth::Foxfire) => {
+            let c = at + vec2(left, 0.0);
+            pen.limb(c - vec2(0.07, 0.0), c + vec2(0.07, 0.0), 0.05, paint(0.35, 0.26, 0.20));
+            pen.dot(c + vec2(0.02, 0.0), 0.03, look.paint(COLD));
+            for x in [-0.03, 0.04] {
+                pen.dot(at + vec2(right + x, 0.0), 0.028, paint(0.93, 0.76, 0.62));
+            }
         }
         // Тень с глазами, а в ней гаснет человечек.
         Note::Truth(Truth::TakenFeeds) => {

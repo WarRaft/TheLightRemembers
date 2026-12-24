@@ -386,6 +386,8 @@ pub enum Goal {
     Retrieve(u32),
     /// Снять догорающую лампу с отданной земли, пока тьма не забрала её вместе с землёй.
     Unmount(Hex),
+    /// Отломить кусок светящегося бревна.
+    Glean(Hex),
     /// Прийти к столбику и вспомнить.
     Mourn(u32),
     /// Вырезать на доске то, что знаешь.
@@ -409,6 +411,14 @@ pub enum Goal {
 }
 
 impl Goal {
+    /// Куда ведёт дорога.
+    pub(crate) fn destination(self) -> Option<Hex> {
+        match self {
+            Goal::Explore(_, h) => Some(h),
+            _ => self.target(),
+        }
+    }
+
     /// Место, которое незачем занимать двоим.
     pub fn target(self) -> Option<Hex> {
         match self {
@@ -417,6 +427,7 @@ impl Goal {
             | Goal::Fell(h)
             | Goal::Refuel(h)
             | Goal::Unmount(h)
+            | Goal::Glean(h)
             | Goal::Build(h)
             | Goal::Furnish(_, h)
             | Goal::Shift(h)
@@ -602,6 +613,7 @@ impl Goal {
             Goal::Fan => "раздуть огонь",
             Goal::Help(_) => "прийти на помощь",
             Goal::Retrieve(_) => "вынести тело на свет",
+            Goal::Glean(_) => "взять светящийся кусок",
             Goal::Unmount(_) => "снять лампу с брошенной земли",
             Goal::Shout => "позвать на помощь",
             Goal::Watch(_) => "стеречь кромку",
@@ -682,6 +694,10 @@ pub struct Settler {
     pub lamp: Option<u32>,
     /// Сколько ещё прогорит погашенный тенью факел, если его раздуть, и до какого тика он тлеет.
     pub smoulder: Option<(u32, u64)>,
+    /// Когда зажёг лампу, которую несёт.
+    pub(crate) lamp_since: u64,
+    /// Сколько ещё светит гнилушка на груди; 0 — нет её.
+    pub foxfire: u32,
     pub carry: Option<(Item, u32)>,
     /// Что человек знает сам и что ему рассказали.
     pub lore: Vec<Belief>,
@@ -842,6 +858,8 @@ impl Settler {
             moodlets: Vec::new(),
             garments: vec![garment(Wear::Shirt, 1), garment(extra, 2)],
             torch: 0,
+            lamp_since: 0,
+            foxfire: 0,
             lamp: None,
             smoulder: None,
             carry: None,

@@ -36,7 +36,7 @@ const CLEAR_RANGE: u32 = 9;
 const CLEAR_WEIGHT: f32 = 0.55;
 
 /// Сколько огня нужно, чтобы дойти отсюда до костра с запасом на обходы.
-fn way_back(from: Hex) -> u32 {
+pub(crate) fn way_back(from: Hex) -> u32 {
     from.distance(Hex::ORIGIN) * STEP_TICKS as u32 * 8 / 5 + 80
 }
 
@@ -202,6 +202,8 @@ impl World {
             let goal = match () {
                 _ if self.lit_by_friend(s) => Goal::Return,
                 _ if s.smoulder.is_some_and(|m| m.1 > self.tick) && (s.goal == Goal::Fan || far()) => Goal::Fan,
+                // С гнилушкой не тают: домой идут, а не бегут.
+                _ if s.foxfire > way_back(s.pos) => Goal::Return,
                 _ => Goal::Flee,
             };
             options.push((goal, 10.0));
@@ -272,6 +274,7 @@ impl World {
         self.weigh_rescue(i, &mut options);
         self.weigh_bodies(i, &mut options);
         self.weigh_unmount(i, &mut options);
+        self.weigh_foxfire(i, safe, &mut options);
 
         if let Some((item, _)) = s.carry {
             // Ноша, которой уже нашли дело, в запас не просится.
@@ -754,7 +757,7 @@ impl World {
     }
 
     /// Хватит ли огня в руке дойти, сорвать и вернуться. Иначе развернёшься над самой находкой.
-    fn light_lasts(&self, s: &Settler, hex: Hex, steps: u32) -> bool {
+    pub(crate) fn light_lasts(&self, s: &Settler, hex: Hex, steps: u32) -> bool {
         let there = steps * STEP_TICKS as u32 + PICK_TICKS;
         s.heedless() || self.is_safe(hex) || s.torch >= there + way_back(hex)
     }
@@ -823,7 +826,12 @@ impl World {
                     // Из разных размеров берут тот, которым полнее займёшь руки.
                     let load = n.min(s.room(item)) as f32 * self.power(item);
                     (Goal::Gather(item, hex), walk + 0.02 * load)
-                } else if big && s.carry.is_none() && !self.is_safe(hex) && friend && steps <= 3 {
+                } else if big
+                    && s.carry.is_none()
+                    && !self.is_safe(hex)
+                    && steps <= 3
+                    && (friend || self.glows_home(s, hex))
+                {
                     (Goal::Gather(item, hex), 1.6)
                 } else if big && s.carry.is_none() && !self.is_safe(hex) && crop.place != Grows::Under {
                     let calm = self.sea.tide == Tide::Calm && s.torch > 350;

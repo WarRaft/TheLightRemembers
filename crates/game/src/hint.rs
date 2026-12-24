@@ -305,6 +305,10 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     }
     if tile.logs > 0 {
         lines.push(format!("Лежат брёвна: {}", tile.logs));
+        if tile.glows() {
+            lines.push("Трухлявое бревно светится".into());
+            lines.extend(facts(world, &[Truth::Foxfire]));
+        }
     }
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());

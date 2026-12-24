@@ -430,12 +430,21 @@ impl View {
 
     fn draw_glow(&self, world: &World, camera: &Camera) {
         let gloom = world.gloom();
-        let halo = |at: Vec2, radius: f32, alpha: f32| {
+        let tinted = |at: Vec2, radius: f32, tint: Color| {
             let size = radius * camera.zoom * 2.0;
             let p = camera.to_screen(at) - size / 2.0;
             let params = DrawTextureParams { dest_size: Some(Vec2::splat(size)), ..Default::default() };
-            draw_texture_ex(&self.glow, p.x, p.y, FLAME.with_alpha(alpha), params);
+            draw_texture_ex(&self.glow, p.x, p.y, tint, params);
         };
+        let halo = |at: Vec2, radius: f32, alpha: f32| tinted(at, radius, FLAME.with_alpha(alpha));
+        // Холодный свет не дрожит, а медленно дышит. Гнилушка на груди заметна, только когда рядом нет огня.
+        let breath = 0.9 + 0.1 * (self.time * 0.8).sin();
+        for (hex, _) in world.tiles().filter(|(h, t)| t.glows() && world.light(*h) > 0.0) {
+            tinted(hex.to_plane().into(), 0.9, produce::COLD.with_alpha(0.30 * breath));
+        }
+        for s in world.settlers().iter().filter(|s| s.foxfire > 0 && s.torch == 0 && !world.is_safe(s.pos)) {
+            tinted(self.body(s), 1.9, produce::COLD.with_alpha(0.75 * breath));
+        }
         for (i, lamp) in world.lamps().iter().enumerate() {
             if let Some(r) = lamp.radius(gloom) {
                 halo(lamp.pos.to_plane().into(), r as f32 * self.flicker(i as f32), 0.20 + 0.20 * gloom);
@@ -997,6 +1006,12 @@ impl View {
             let (x, y) = [(-0.05, -0.16), (0.06, 0.04), (0.0, 0.20)][k as usize % 3];
             let ends = (vec2(x - 0.48, y - 0.05), vec2(x + 0.46, y + 0.05));
             pen.trace(look.ink(), |pen| produce::timber(pen, ends, 0.24, Cut::Log, produce::bark(tile.breed), look));
+        }
+        if tile.glows() {
+            let pen = Pen::new(p, z);
+            for (x, y, r) in [(-0.28, -0.13, 0.06), (-0.10, -0.20, 0.045), (0.12, -0.10, 0.07), (0.26, -0.17, 0.04)] {
+                pen.dot(vec2(x, y), r, produce::COLD.with_alpha(0.9));
+            }
         }
         if let Some(crop) = tile.harvest() {
             self.draw_crop(p, z, sway, crop, look);

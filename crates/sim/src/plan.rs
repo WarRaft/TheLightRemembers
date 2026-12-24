@@ -93,6 +93,8 @@ pub enum Action {
     TakeDown(u8),
     /// Снять лампу и забрать с собой.
     Unmount(Hex),
+    /// Отломить светящийся кусок трухлявого бревна.
+    Glean(Hex),
     /// Открыть перебродившее.
     Broach(u8),
     /// Выпить кружку пенного.
@@ -472,6 +474,7 @@ impl Action {
             Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), BY_FIRE],
             Action::Shift(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
+            Action::Glean(hex) => vec![Fact::Near(hex, 1)],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
             Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), BY_FIRE],
@@ -523,6 +526,7 @@ impl Action {
             | Action::Stretch
             | Action::Unearth(_)
             | Action::Unmount(_)
+            | Action::Glean(_)
             | Action::TakeDown(_)
             | Action::Broach(_)
             | Action::Quaff(_)
@@ -647,6 +651,7 @@ impl Action {
             Action::Haul(_) => "тащить",
             Action::Bear(_) => "нести",
             Action::Unmount(_) => "снимать",
+            Action::Glean(_) => "отламывать",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
             Action::Shout => "кричать",
@@ -752,6 +757,7 @@ impl Action {
             Action::Haul(_) => "тень на свет".into(),
             Action::Bear(_) => "тело на свет".into(),
             Action::Unmount(_) => "лампу".into(),
+            Action::Glean(_) => "гнилушку".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -1004,6 +1010,7 @@ impl World {
                 let torch = dark.then_some(Fact::TorchLit);
                 torch.into_iter().chain([Fact::HandsFree, Fact::Done(Action::Unmount(hex))]).collect()
             }
+            Goal::Glean(hex) => vec![Fact::Done(Action::Glean(hex))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]

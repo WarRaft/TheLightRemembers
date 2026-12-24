@@ -1123,6 +1123,7 @@ impl Hud {
             Some((item, n)) => format!("В руках: {} ×{n}", item.label()),
             None => "Руки свободны".into(),
         };
+        let carry = if s.foxfire > 0 { format!("{carry}, на груди гнилушка") } else { carry };
         let things = [
             (s.has_axe, "топор"),
             (s.has_wedge, "клин"),

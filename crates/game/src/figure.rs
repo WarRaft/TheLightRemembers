@@ -784,6 +784,9 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     // То, что в самой кисти, не вытягивается вместе с телом.
     let grip = &pen.firm(hand);
     let fanning = matches!(s.plan.front(), Some(Action::Fan));
+    if s.foxfire > 0 && !s.asleep() {
+        produce::foxfire(pen, vec2(0.02, 0.72), 0.10, (s.foxfire as f32 / 600.0).min(1.0), look);
+    }
     match s.lamp {
         Some(_) if s.torch > 0 => produce::lamp(grip, HAND_LAMP, 0.11, look),
         Some(_) if fanning => {

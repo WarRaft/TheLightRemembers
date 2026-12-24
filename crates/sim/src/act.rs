@@ -714,7 +714,7 @@ impl World {
                     return Failed;
                 }
                 self.stow_lamp(i);
-                if self.lamp_ready() {
+                if self.lamp_ready() && !self.prefers_torch(&self.settlers[i]) {
                     self.take_lamp(i);
                     return Done;
                 }
@@ -1164,6 +1164,12 @@ impl World {
             }
             Action::Craft(piece, hex) => self.craft(i, piece, hex, work),
             Action::Stuff(hex) => self.stuff(i, hex, work),
+            Action::Glean(hex) => {
+                if !labour(work, PICK_TICKS) {
+                    return Going;
+                }
+                if self.glean(i, hex) { Done } else { Failed }
+            }
             Action::Unmount(hex) => {
                 let Some(k) = self.lamps.iter().position(|l| l.pos == hex && l.oil) else { return Failed };
                 if self.settlers[i].carry.is_some() {
@@ -1678,9 +1684,11 @@ impl World {
     fn gather(&mut self, i: usize, hex: Hex, fruit: Fruit) -> Progress {
         let item = Item::Fruit(fruit);
         let friend = !self.is_safe(hex) && self.lit_by_friend(&self.settlers[i]);
+        let alone = !friend && !self.is_safe(hex) && self.glows_home(&self.settlers[i], hex);
+        let dropped = alone && self.settlers[i].room(item) == 0;
         let s = &mut self.settlers[i];
         // Когда рядом светят, свой факел можно бросить, а лампу повесить на пояс, и взяться обеими руками.
-        if friend && s.room(item) == 0 {
+        if (friend || alone) && s.room(item) == 0 {
             match s.lamp {
                 Some(_) => s.put_out(),
                 None => s.torch = 0,
@@ -1702,6 +1710,10 @@ impl World {
             }
         }
         s.carry = Some((item, s.carried(item) + n));
+        if dropped {
+            self.stats.by_foxfire += 1;
+            self.log(format!("{}: огонь бросить, гнилушка доведёт, а руки нужны обе", self.settlers[i].name));
+        }
         if friend && fruit.size == Size::Big {
             self.stats.together += 1;
             self.log(format!("{}: находка, которую не унести одной рукой", self.settlers[i].name));
@@ -1727,7 +1739,7 @@ impl World {
             return Going;
         }
         let s = &self.settlers[i];
-        let bold = s.torch > 0
+        let bold = s.lit()
             || s.heedless()
             || !self.is_safe(pos)
             || matches!(s.goal, Goal::Flee | Goal::Stray(_) | Goal::Haul(_) | Goal::Catch(_));

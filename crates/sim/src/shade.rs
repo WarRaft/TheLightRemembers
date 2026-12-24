@@ -318,6 +318,7 @@ impl World {
     /// Как быстро тень тает в этом месте, за тик. Костёр жжёт сильнее факела.
     pub(crate) fn glare(&self, hex: Hex) -> f32 {
         match self.light(hex) {
+            _ if self.cold.contains(&hex) => 0.0,
             // Земля, которую человек помнит под собой, — ещё не свет.
             l if l <= 0.06 => 0.0,
             l if self.is_safe(hex) => 2.0 + 4.0 * l,
@@ -773,7 +774,8 @@ impl World {
 
     fn snuff(&mut self, k: usize, i: usize) {
         let focused = self.shades[k].escort == Some(self.settlers[i].id);
-        let odds = self.odds(crate::odds::Chance::Snuff) * self.shades[k].might / self.settlers[i].might();
+        let odds = self.odds(crate::odds::Chance::Snuff) * self.shades[k].might / self.settlers[i].might()
+            * self.frailty(&self.settlers[i]);
         // Тлеет дольше, чем живут во тьме.
         let until = self.tick + 1_000;
         if self.fate(self.shades[k].id, 0) >= odds {
@@ -792,6 +794,9 @@ impl World {
         let line = format!("{}: тень погасила {}", s.name, if lamp { "лампу" } else { "факел" });
         self.stats.doused += 1;
         self.log(line);
+        if lamp {
+            self.discover(i, Truth::LampFrail, "открытие");
+        }
         self.rethink(i);
         // Хватающая, что шла следом, бросается сразу, пока факел не раздули.
         let (victim, at) = (self.settlers[i].id, self.settlers[i].pos);

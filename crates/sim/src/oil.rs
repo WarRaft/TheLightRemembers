@@ -112,6 +112,7 @@ impl World {
         *self.stock_mut(Item::Lamp) -= 1;
         let burn = self.fill_lamp() / OIL_BURN;
         (self.settlers[i].torch, self.settlers[i].lamp) = (burn.round() as u32, Some(0));
+        self.settlers[i].lamp_since = self.tick;
     }
 
     /// Вернуть лампу к запасам вместе с маслом.

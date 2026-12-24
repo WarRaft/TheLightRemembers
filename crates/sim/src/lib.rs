@@ -17,6 +17,7 @@ pub mod hark;
 pub mod hex;
 pub mod house;
 pub mod kiln;
+mod light;
 pub mod lore;
 pub mod memory;
 mod mind;
