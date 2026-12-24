@@ -131,7 +131,7 @@ impl World {
         self.around_fire(HOME_RADIUS)
             .into_iter()
             .filter(|&h| self.vacant(h) && table.is_none_or(|t| t.distance(h) > 1))
-            .min_by_key(|&h| (near(h), h.distance(Hex::ORIGIN), h.q, h.r))
+            .min_by_key(|&h| (near(h), h.distance(self.yard.pos), h.q, h.r))
     }
 
     pub(crate) fn weigh_records(&self, i: usize, options: &mut Vec<(Goal, f32)>) {

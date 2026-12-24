@@ -96,8 +96,8 @@ fn shade(world: &World, s: &Shade) -> Lines {
 
 /// То, что стоит на гексе.
 fn standing(world: &World, hex: Hex) -> Option<Lines> {
-    if hex == Hex::ORIGIN {
-        return Some(fire(world));
+    if world.is_fire(hex) {
+        return Some(fire(world, hex));
     }
     if let Some(lamp) = world.lamps().iter().find(|l| l.pos == hex) {
         let left = lamp.fuel / lamp.capacity();
@@ -168,8 +168,9 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
 }
 
 /// О костре говорят словами то же, что видно по пламени.
-fn fire(world: &World) -> Lines {
+fn fire(world: &World, hex: Hex) -> Lines {
     let (name, state) = match world.blaze() {
+        Blaze::Out if hex != Hex::ORIGIN => ("Костёр погас", "Скоро тьма заберёт это место"),
         Blaze::Out => ("Костёр погас", "Тьма вот-вот заберёт всё"),
         Blaze::Embers => ("Головешки", "Костёр вот-вот потухнет"),
         Blaze::Low => ("Маленький огонь", "Света хватает, а жара мало"),
@@ -179,6 +180,14 @@ fn fire(world: &World) -> Lines {
         Blaze::High => ("Большой огонь", "Дров лишку: они сгорают вдвое быстрее"),
     };
     let mut lines: Lines = vec![name.into(), state.into()];
+    if world.yards().count() > 1 {
+        let folk: Vec<_> = world.settlers().iter().filter(|s| s.hearth == hex).map(|s| s.name).collect();
+        lines.push(if folk.is_empty() {
+            "Здесь никто не живёт".into()
+        } else {
+            format!("Здесь живут: {}", folk.join(", "))
+        });
+    }
     match world.racks().iter().filter(|r| r.done >= 1.0).count() {
         _ if world.racks().is_empty() => {}
         0 => lines.push("На палках сохнут плоды".into()),

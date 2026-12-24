@@ -9,7 +9,7 @@
 //! Простуда не убивает: она только отнимает силы.
 
 use crate::lore::Truth;
-use crate::{Goal, Hex, Settler, World, noise};
+use crate::{Goal, Settler, World, noise};
 
 /// Как часто бросают кубик: не простыл ли.
 const CHECK: u64 = 50;
@@ -43,7 +43,7 @@ impl World {
     /// Простуда за тик: становится хуже в холоде, проходит в тепле и во сне. Больной покашливает.
     pub(crate) fn ail(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
-        let warm = self.is_safe(pos) && pos.distance(Hex::ORIGIN) <= 3;
+        let warm = self.is_safe(pos) && self.to_fire(pos) <= 3;
         let now = self.tick;
         let s = &mut self.settlers[i];
         if s.cold <= 0.0 {
@@ -162,7 +162,7 @@ impl World {
                 _ => {}
             }
         }
-        if s.pos.distance(Hex::ORIGIN) > 2 && self.is_safe(s.pos) {
+        if s.pos.distance(self.yard.pos) > 2 && self.is_safe(s.pos) {
             options.push((Goal::Return, pull));
         }
     }

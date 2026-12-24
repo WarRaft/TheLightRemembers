@@ -213,8 +213,8 @@ impl World {
         let crowded = |h: Hex| self.furniture.iter().any(|f| f.pos.distance(h) <= 1);
         self.around_fire(HOME_RADIUS + 1)
             .into_iter()
-            .filter(|&h| h.distance(Hex::ORIGIN) >= HOME_RADIUS && self.vacant(h))
-            .min_by_key(|&h| (crowded(h), lonely(h), HOME_RADIUS + 1 - h.distance(Hex::ORIGIN), h.q, h.r))
+            .filter(|&h| h.distance(self.yard.pos) >= HOME_RADIUS && self.vacant(h))
+            .min_by_key(|&h| (crowded(h), lonely(h), HOME_RADIUS + 1 - h.distance(self.yard.pos), h.q, h.r))
     }
 
     pub(crate) fn weigh_memory(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
@@ -312,14 +312,14 @@ impl World {
 
     /// Своё место у столбика: каждому другое, чтобы встать вокруг, а не толпой.
     pub(crate) fn place_by(&self, s: &Settler, grave: Hex) -> Option<Hex> {
-        let home = self.around_fire(u32::MAX);
+        let home = self.around_fires();
         let mut places: Vec<Hex> = grave
             .neighbors()
             .into_iter()
             .filter(|&h| home.contains(&h) && self.furniture_at(h).is_none() && !self.hallowed(h))
             .collect();
         // Сперва те, откуда лицо освещено огнём.
-        places.sort_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));
+        places.sort_by_key(|h| (h.distance(self.yard.pos), h.q, h.r));
         let rank = self.settlers.iter().position(|o| o.id == s.id)?;
         places.get(rank % places.len().max(1)).copied()
     }

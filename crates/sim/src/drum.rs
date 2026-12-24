@@ -22,7 +22,7 @@ pub(crate) struct Drum {
 impl World {
     /// Износ кожи от 0 до 1, из какой глины горшок и блестит ли он.
     pub fn drum(&self) -> Option<(f32, u8, bool)> {
-        self.drum.map(|d| (d.played as f32 / self.skin_lasts() as f32, d.body.grade, d.body.glazed))
+        self.yard.drum.map(|d| (d.played as f32 / self.skin_lasts() as f32, d.body.grade, d.body.glazed))
     }
 
     /// Сколько раз можно постучать, пока кожа не лопнет.
@@ -37,7 +37,7 @@ impl World {
 
     /// Горшок уже ждёт, а натянуть на него нечего.
     pub(crate) fn wants_hide(&self) -> bool {
-        let ready = self.drum.is_none() && self.second_crock().is_some() && self.stock(Item::Pelt) == 0;
+        let ready = self.yard.drum.is_none() && self.second_crock().is_some() && self.stock(Item::Pelt) == 0;
         ready && self.settlers.iter().any(|s| self.fancies_drum(s))
     }
 
@@ -48,7 +48,7 @@ impl World {
 
     /// Нужен ли кому-нибудь второй горшок.
     pub(crate) fn wants_shell(&self) -> bool {
-        let idle = self.drum.is_none() && self.second_crock().is_none() && self.crock().is_some();
+        let idle = self.yard.drum.is_none() && self.second_crock().is_none() && self.crock().is_some();
         idle && self.settlers.iter().any(|s| self.fancies_drum(s))
     }
 
@@ -75,7 +75,7 @@ impl World {
     pub(crate) fn stretch(&mut self, i: usize) -> bool {
         let s = &self.settlers[i];
         let held = s.carried(Item::Pelt);
-        if !s.has_rope || held == 0 || self.second_crock().is_none() || self.drum.is_some() {
+        if !s.has_rope || held == 0 || self.second_crock().is_none() || self.yard.drum.is_some() {
             return false;
         }
         let ways = [self.hunch_at(i, Aspect::Hide), self.hunch_at(i, Aspect::Tension)];
@@ -89,7 +89,7 @@ impl World {
         if !made {
             return false;
         }
-        self.drum = self.take_spare().map(|body| Drum { body, played: 0 });
+        self.yard.drum = self.take_spare().map(|body| Drum { body, played: 0 });
         self.stats.drums += 1;
         let (name, first) = (self.settlers[i].name, !self.settlers[i].holds(Truth::Drum));
         self.settlers[i].speech = Some(("Слышите, как гудит?", self.tick + 50));
@@ -103,11 +103,11 @@ impl World {
     /// Каждый раз кожа слабеет.
     pub(crate) fn wear_drum(&mut self) {
         let lasts = self.skin_lasts();
-        let Some(drum) = &mut self.drum else { return };
+        let Some(drum) = &mut self.yard.drum else { return };
         drum.played += 1;
         if drum.played >= lasts {
             let body = drum.body;
-            self.drum = None;
+            self.yard.drum = None;
             self.put_spare(body);
             self.log("Кожа на барабане лопнула, горшок цел".into());
         }

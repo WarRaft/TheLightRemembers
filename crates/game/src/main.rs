@@ -7,6 +7,7 @@ mod hud;
 mod melt;
 mod pen;
 mod produce;
+mod side;
 mod soil;
 mod sound;
 mod view;
@@ -135,13 +136,13 @@ async fn main() {
         }
 
         // --- картинка ---
-        view.update(&world, dt, speed as f32);
+        view.update(&mut world, dt, speed as f32);
         let person = world.settlers().iter().find(|s| Some(s.id) == selected);
         if let Some(s) = person.filter(|_| follow) {
             camera.center = camera.center.lerp(view.body(s), 1.0 - (-4.0 * dt).exp());
         }
         view.draw(&world, &camera, hovered, selected);
-        match hud.draw(&world, &view, &camera, person, speed) {
+        match hud.draw(&mut world, &view, &camera, selected, speed) {
             Some(Command::Select(id)) => {
                 selected = Some(id);
                 follow = true;

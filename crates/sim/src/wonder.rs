@@ -61,7 +61,7 @@ impl World {
         // Дров мало, а где их взять, неизвестно: тут уж пробуют всё подряд.
         let want = if burns { self.fuel_need() } else { 0.0 };
         // Бежать искать лес незачем, пока не знаешь, что взять с первого же дерева.
-        let helpless = self.lamps[0].fuel < 20.0
+        let helpless = self.fire().fuel < 20.0
             && ![Thing::Tree, Thing::Log].iter().any(|&t| s.holds(Truth::Yields(Tool::Hand, t)));
         let mut best: Option<(Goal, f32)> = None;
         let mut ideas = Vec::new();
@@ -105,10 +105,10 @@ impl World {
         // Суют в огонь всё подряд, но не последнее.
         let spare = |item: Item| match item {
             Item::Char | Item::Oil | Item::Cube(Matter::Brick) => self.stock(item) > 2,
-            _ => item.food().is_none() || item.state() == State::Rotten || self.meals() > self.settlers.len() as f32,
+            _ => item.food().is_none() || item.state() == State::Rotten || self.meals() > self.folk() as f32,
         };
         // Огонь слабеет, а чем его кормить, не знает никто: годится всё, что под рукой.
-        let fading = if burns { 0.0 } else { 1.0 - self.lamps[0].fuel / self.lamps[0].capacity() };
+        let fading = if burns { 0.0 } else { 1.0 - self.fire().fuel / self.fire().capacity() };
         let stuff = [
             Item::Wood(Cut::Stick),
             Item::Fiber,
@@ -150,7 +150,7 @@ impl World {
             && s.has_stone
             && self.makes(s, Craft::Smithing)
             && s.blade.is_none()
-            && (self.lamps[0].fuel > 12.0 || self.furnace().is_some());
+            && (self.fire().fuel > 12.0 || self.furnace().is_some());
         let haft = s.blade.is_some() && !s.holds(Truth::Adze) && s.holds(Truth::Axe) && self.can_haft(s, rock);
 
         // Незнакомую руду тянет испытать огнём.
@@ -228,7 +228,7 @@ impl World {
         for (tool, thing, item, n) in crafts {
             let free = s.carry.is_none_or(|c| c.0 == item) && (thing != Thing::Cane || s.has_rope);
             if safe && free && at_hand(tool) && self.stock(item) + s.carried(item) >= n && news(tool, thing) {
-                found.push((Goal::Probe(tool, thing, Hex::ORIGIN), 0));
+                found.push((Goal::Probe(tool, thing, self.yard.pos), 0));
             }
         }
         found

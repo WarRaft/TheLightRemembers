@@ -14,7 +14,8 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Item, Make, Matter, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World, world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World,
+    world,
 };
 
 use crate::figure;
@@ -123,10 +124,10 @@ impl Hud {
 
     pub fn draw(
         &mut self,
-        world: &World,
+        world: &mut World,
         view: &View,
         camera: &Camera,
-        selected: Option<&Settler>,
+        selected: Option<u32>,
         speed: u32,
     ) -> Option<Command> {
         // До нового кадра помнится, что было занято: под карточкой мир ни о чём не подсказывает.
@@ -137,8 +138,20 @@ impl Hud {
 
         self.bubbles(world, view, camera);
         if !covered {
+            // О том, что под курсором, спрашивают у ближайшего костра.
+            let at = camera.to_plane(mouse_position().into());
+            world.visit(nearest_fire(world, Hex::from_plane(at.x, at.y)));
             self.point(world, view, camera);
         }
+        // А запасы показывают те, при которых живёт выбранный человек.
+        let hearth = selected.and_then(|id| world.person(id)).map_or(Hex::ORIGIN, |s| s.hearth);
+        world.visit(hearth);
+        let command = self.panels(world, selected.and_then(|id| world.person(id)), speed);
+        world.visit(Hex::ORIGIN);
+        command
+    }
+
+    fn panels(&mut self, world: &World, selected: Option<&Settler>, speed: u32) -> Option<Command> {
         self.chronicle(world);
         self.stock(world);
         let mut command = self.buttons(speed);
@@ -1397,4 +1410,9 @@ fn rounded(r: Rect, radius: f32, color: Color) {
     let n = vertices.len() as u16 - 1;
     let indices = (0..n).flat_map(|k| [0, k + 1, (k + 1) % n + 1]).collect();
     draw_mesh(&Mesh { vertices, indices, texture: None });
+}
+
+fn nearest_fire(world: &World, hex: Hex) -> Hex {
+    let fires = world.yards().map(|y| y.pos);
+    fires.min_by_key(|p| (p.distance(hex), p.q, p.r)).unwrap_or(Hex::ORIGIN)
 }

@@ -1149,6 +1149,19 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 );
             }
         }
+        // Охапка дров с огоньком — и второй костёр под деревом.
+        Note::Truth(Truth::Camp) => {
+            let c = at + vec2(left, 0.0);
+            for k in [-1.0, 0.0, 1.0] {
+                pen.limb(c + vec2(-0.06, 0.03 * k), c + vec2(0.05, 0.03 * k), 0.022, paint(0.42, 0.28, 0.17));
+            }
+            pen.dot(c + vec2(0.07, -0.05), 0.022, paint(1.0, 0.62, 0.20));
+            let c = at + vec2(right, 0.0);
+            pen.limb(c + vec2(0.05, 0.05), c + vec2(0.05, -0.02), 0.018, paint(0.35, 0.26, 0.20));
+            pen.dot(c + vec2(0.05, -0.05), 0.045, paint(0.24, 0.42, 0.26));
+            pen.dot(c + vec2(-0.04, 0.02), 0.032, paint(1.0, 0.50, 0.14));
+            pen.dot(c + vec2(-0.04, 0.03), 0.017, paint(1.0, 0.88, 0.45));
+        }
         // Бревно со светящимся пятном — и две пустые ладони.
         Note::Truth(Truth::Foxfire) => {
             let c = at + vec2(left, 0.0);

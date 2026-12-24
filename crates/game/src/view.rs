@@ -14,14 +14,15 @@ use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
-    Action, Blaze, Breed, Chore, Cube, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece,
-    Settler, Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
+    Action, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece, Settler,
+    Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
 };
 
 use crate::figure::{self, Motion, Rest, darker};
 use crate::melt::{Melt, Tear};
 use crate::pen::Pen;
 use crate::produce;
+use crate::side::Side;
 use crate::soil;
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
@@ -155,6 +156,8 @@ pub struct View {
     bodies: HashMap<u32, Body>,
     shades: HashMap<u32, Vec2>,
     sparks: Vec<Spark>,
+    /// Дворы у костров, какими они были в этот кадр.
+    sides: Vec<Side>,
     /// Насколько пламя прижато к земле: примета близкого прилива.
     hush: f32,
     /// Насколько окрепла тьма, сглаженно, и как далеко ушло её шевеление у кромки.
@@ -173,6 +176,7 @@ impl View {
             shades: HashMap::new(),
             bodies: HashMap::new(),
             sparks: Vec::new(),
+            sides: Vec::new(),
             hush: 0.0,
             dread: 0.0,
             unrest: 0.0,
@@ -191,7 +195,7 @@ impl View {
     }
 
     /// `pace` — во сколько раз время мира быстрее обычного.
-    pub fn update(&mut self, world: &World, dt: f32, pace: f32) {
+    pub fn update(&mut self, world: &mut World, dt: f32, pace: f32) {
         self.time += dt;
         let hush = if world.hush() { 1.0 } else { 0.0 };
         self.hush += (hush - self.hush) * (1.0 - (-1.2 * dt * pace.max(0.3)).exp());
@@ -252,20 +256,23 @@ impl View {
             spark.speed.x += (self.time * 5.0 + spark.life * 40.0).sin() * dt * 1.5;
         }
         self.sparks.retain(|s| s.age < s.life);
-        let sparks = match world.blaze() {
-            Blaze::Out => 0.0,
-            Blaze::Embers => 1.5,
-            Blaze::Low => 5.0,
-            Blaze::Steady => 14.0,
-            Blaze::High => 60.0,
-        };
-        if gen_range(0.0, 1.0) < dt * sparks {
-            self.sparks.push(Spark {
-                at: vec2(gen_range(-0.25, 0.25), -0.3),
-                speed: vec2(gen_range(-0.4, 0.4), gen_range(-2.4, -1.2)),
-                age: 0.0,
-                life: gen_range(0.6, 1.8),
-            });
+        self.sides = Side::all(world);
+        for side in &self.sides {
+            let sparks = match side.blaze {
+                Blaze::Out => 0.0,
+                Blaze::Embers => 1.5,
+                Blaze::Low => 5.0,
+                Blaze::Steady => 14.0,
+                Blaze::High => 60.0,
+            };
+            if gen_range(0.0, 1.0) < dt * sparks {
+                self.sparks.push(Spark {
+                    at: Vec2::from(side.pos.to_plane()) + vec2(gen_range(-0.25, 0.25), -0.3),
+                    speed: vec2(gen_range(-0.4, 0.4), gen_range(-2.4, -1.2)),
+                    age: 0.0,
+                    life: gen_range(0.6, 1.8),
+                });
+            }
         }
     }
 
@@ -625,8 +632,9 @@ impl View {
         enum Thing<'a> {
             Plant(Hex, &'a Tile),
             Light(usize),
-            Kiln(&'a Kiln),
-            Mound(&'a Mound),
+            Fire(&'a Side, f32),
+            Kiln(&'a Kiln, bool),
+            Mound(&'a Mound, Smoke),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
             Body(&'a tlr_sim::Body),
@@ -658,13 +666,14 @@ impl View {
             }
         }
         for (i, lamp) in world.lamps().iter().enumerate() {
-            things.push((lamp.pos.to_plane().into(), Thing::Light(i)));
+            let side = self.sides.iter().find(|s| lamp.fire && s.pos == lamp.pos);
+            let thing = side.map_or(Thing::Light(i), |s| Thing::Fire(s, lamp.fuel / lamp.capacity()));
+            things.push((lamp.pos.to_plane().into(), thing));
         }
-        if let Some(kiln) = world.kiln() {
-            things.push((kiln.pos.to_plane().into(), Thing::Kiln(kiln)));
-        }
-        if let Some(mound) = world.mound() {
-            things.push((mound.pos.to_plane().into(), Thing::Mound(mound)));
+        for yard in world.yards() {
+            let Some(side) = self.sides.iter().find(|s| s.pos == yard.pos) else { continue };
+            things.extend(yard.kiln.iter().map(|k| (k.pos.to_plane().into(), Thing::Kiln(k, side.coaled))));
+            things.extend(yard.mound.iter().map(|m| (m.pos.to_plane().into(), Thing::Mound(m, side.smoke))));
         }
         for f in world.furniture() {
             things.push((place(world, f.pos), Thing::Furniture(f)));
@@ -715,34 +724,32 @@ impl View {
             }
             match thing {
                 Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
-                Thing::Light(0) => {
-                    let lamp = &world.lamps()[0];
-                    let level = lamp.fuel / lamp.capacity();
-                    self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
-                    self.draw_crockery(world, p, camera.zoom);
+                Thing::Fire(side, level) => {
+                    self.draw_fire(p, camera.zoom, level, side);
+                    self.draw_crockery(world, p, camera.zoom, side);
                     // Палки стоят вокруг огня и склоняются к нему.
-                    let (pen, look) = (Pen::new(p, camera.zoom), self.look(Hex::ORIGIN));
-                    for vat in world.vats() {
+                    let (pen, look) = (Pen::new(p, camera.zoom), self.look(side.pos));
+                    for vat in &side.vats {
                         // У тёплого бока, в самых углях или поодаль, в тени.
                         let far = [1.16, 0.40, 1.62][vat.ways[1] as usize % 3];
                         let x = if vat.slot == 0 { far } else { -far };
                         let y = if vat.ways[1] == 1 { -0.34 } else { -0.30 };
                         pen.trace(look.ink(), |pen| produce::vat(pen, vec2(x, y), vat, self.time, look));
                     }
-                    for rack in world.racks() {
+                    for rack in &side.racks {
                         let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];
                         let y = if rack.slot < 2 { 0.02 } else { -0.50 };
                         pen.trace(look.ink(), |pen| produce::rack(pen, vec2(x, y), -x.signum(), rack, look));
                     }
-                    for a in world.airing() {
+                    for a in &side.airing {
                         let x = [-0.92, 0.92, -0.66, 0.66][a.slot as usize % 4];
                         let y = if a.slot < 2 { 0.02 } else { -0.50 };
                         pen.trace(look.ink(), |pen| produce::airing(pen, vec2(x, y), -x.signum(), a, self.time, look));
                     }
                 }
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
-                Thing::Kiln(kiln) => self.draw_kiln(world, p, camera.zoom, kiln),
-                Thing::Mound(mound) => self.draw_mound(world.smoke(), p, camera.zoom, mound),
+                Thing::Kiln(kiln, coaled) => self.draw_kiln(coaled, p, camera.zoom, kiln),
+                Thing::Mound(mound, smoke) => self.draw_mound(smoke, p, camera.zoom, mound),
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Body(b) => self.draw_body(p, camera.zoom, b),
@@ -1061,7 +1068,8 @@ impl View {
     }
 
     /// Камни вокруг костра и дрова в нём.
-    fn lay_hearth(&self, pen: &Pen, blaze: Blaze, hearth: &[Cube]) {
+    fn lay_hearth(&self, pen: &Pen, side: &Side) {
+        let blaze = side.blaze;
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
             // Дальние первыми, чтобы ближние их закрывали.
@@ -1070,8 +1078,8 @@ impl View {
             let a = (0.25 + turn / around as f32) * std::f32::consts::TAU;
             let at = vec2(a.cos() * 0.62, a.sin() * 0.44);
             // Камни по одному уступают место кирпичам, начиная с ближних.
-            match hearth.get(around - 1 - k) {
-                Some(&brick) => soil::cube(pen, at, 0.17, brick, self.look(Hex::ORIGIN)),
+            match side.hearth.get(around - 1 - k) {
+                Some(&brick) => soil::cube(pen, at, 0.17, brick, self.look(side.pos)),
                 None => pen.dot(at, 0.13, Color::new(0.42, 0.34, 0.30, 1.0)),
             }
         }
@@ -1094,9 +1102,10 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
+    fn draw_fire(&self, p: Vec2, z: f32, level: f32, side: &Side) {
+        let (blaze, sweltering) = (side.blaze, side.sweltering);
         let pen = Pen::new(p, z);
-        pen.trace(figure::INK, |pen| self.lay_hearth(pen, blaze, hearth));
+        pen.trace(figure::INK, |pen| self.lay_hearth(pen, side));
         if blaze == Blaze::Embers {
             // Головешки: пламени нет, угли то разгораются, то темнеют.
             for k in 0..9 {
@@ -1141,33 +1150,33 @@ impl View {
     }
 
     /// Глина у костра: справа сохнет вылепленное, слева на камнях стоит готовый горшок.
-    fn draw_crockery(&self, world: &World, p: Vec2, z: f32) {
-        let look = self.look(Hex::ORIGIN);
+    fn draw_crockery(&self, world: &World, p: Vec2, z: f32, side: &Side) {
+        let look = self.look(side.pos);
         let pen = Pen::new(p, z);
-        let [raw, fired] = world.crock_grades();
+        let [raw, fired] = side.grades;
         // Что обжигают в печи, того снаружи не видно.
-        let inside = world.baking() && world.forge_place() != Hex::ORIGIN;
-        if let Some(dryness) = world.drying().filter(|_| !inside) {
-            let at = if world.baking() { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
+        if let Some(dryness) = side.drying.filter(|_| !side.inside) {
+            let at = if side.baking { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
             pen.trace(look.ink(), |pen| produce::crock(pen, at, 0.24, produce::raw_clay(dryness, raw), look));
         }
-        if world.shards() {
+        if side.shards {
             pen.trace(look.ink(), |pen| produce::shards(pen, vec2(0.42, -0.50), 0.13, look));
         }
         // Горшок, по которому стучат, на коленях у стучащего.
-        let taken = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Pot, ..))));
-        if let Some(wear) = world.crock().filter(|_| !taken) {
+        let mut here = world.settlers().iter().filter(|s| s.hearth == side.pos);
+        let taken = here.clone().any(|s| matches!(s.drumming(), Some((Surface::Pot, ..))));
+        if let Some(wear) = side.crock.filter(|_| !taken) {
             pen.trace(look.ink(), |pen| {
-                produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look)
+                produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, side.glazed), side.pot, look)
             });
         }
         // Второй горшок и барабан стоят поодаль от огня.
         let aside = vec2(0.10, -0.86);
-        if let Some((grade, glazed)) = world.second_crock() {
+        if let Some((grade, glazed)) = side.second {
             pen.trace(look.ink(), |pen| produce::old_crock(pen, aside, 0.22, (0.0, grade, glazed), None, look));
         }
-        let played = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Drum, ..))));
-        if let Some(drum) = world.drum().filter(|_| !played) {
+        let played = here.any(|s| matches!(s.drumming(), Some((Surface::Drum, ..))));
+        if let Some(drum) = side.drum.filter(|_| !played) {
             pen.trace(look.ink(), |pen| produce::drum(pen, aside, 0.26, drum, look));
         }
     }
@@ -1215,11 +1224,11 @@ impl View {
         }
     }
 
-    fn draw_kiln(&self, world: &World, p: Vec2, z: f32, kiln: &Kiln) {
+    fn draw_kiln(&self, coaled: bool, p: Vec2, z: f32, kiln: &Kiln) {
         let pen = Pen::new(p, z);
         shadow(p, z * 0.75);
         let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
-        let glow = kiln.lit().then(|| match world.coaled() {
+        let glow = kiln.lit().then(|| match coaled {
             true => Color::new(1.0, 0.84 + 0.12 * beat, 0.50, 1.0),
             false => Color::new(1.0, 0.42 + 0.14 * beat, 0.10, 1.0),
         });
@@ -1580,11 +1589,12 @@ impl View {
         if deep > 0 {
             self.lap(p, z, deep, sink, 0.30, under);
         }
-        if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), world.drum()) {
+        let side = self.sides.iter().find(|y| y.pos == s.hearth);
+        if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), side.and_then(|y| y.drum)) {
             pen.trace(look.ink(), |pen| produce::drum(pen, vec2(0.30, 0.08), 0.24, drum, look));
         }
-        if let (Some((Surface::Pot, ..)), Some(wear)) = (s.drumming(), world.crock()) {
-            let ware = (wear, world.crock_grades()[1], world.glazed());
+        if let (Some((Surface::Pot, ..)), Some((side, wear))) = (s.drumming(), side.and_then(|y| Some((y, y.crock?)))) {
+            let ware = (wear, side.grades[1], side.glazed);
             pen.trace(look.ink(), |pen| produce::old_crock(pen, vec2(0.30, 0.10), 0.21, ware, None, look));
         }
         // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
@@ -1634,7 +1644,7 @@ impl View {
             return Some(camera.to_screen(self.body(o)).x);
         }
         if world.sitting(s) {
-            return world.table().map(|t| camera.to_screen(t.to_plane()).x);
+            return world.table_by(s.pos).map(|t| camera.to_screen(t.to_plane()).x);
         }
         match *s.plan.front()? {
             Action::Extract(_, _, h)
@@ -1836,7 +1846,7 @@ fn stand(id: u32, pos: Hex) -> Vec2 {
 /// Где на плоскости стоит мебель: лавки придвинуты к столу.
 fn place(world: &World, pos: Hex) -> Vec2 {
     let at = Vec2::from(pos.to_plane());
-    match (world.furniture_at(pos).map(|f| f.piece), world.table()) {
+    match (world.furniture_at(pos).map(|f| f.piece), world.table_by(pos)) {
         (Some(Piece::Bench), Some(table)) => at.lerp(table.to_plane().into(), 0.22),
         _ => at,
     }
@@ -2007,7 +2017,7 @@ mod tests {
         apart("листва", Breed::all().into_iter().step_by(2).map(produce::foliage).collect());
         apart("вода", (1..=DEEPEST).map(water).collect());
         for matter in tlr_sim::Matter::ALL {
-            apart("почва", (0..3).map(|grade| soil::color(Cube { matter, grade })).collect());
+            apart("почва", (0..3).map(|grade| soil::color(tlr_sim::Cube { matter, grade })).collect());
         }
         let red = Color::new(0.9, 0.2, 0.2, 1.0);
         assert!(far(look.pure().paint(red), look.paint(red)) > 0.1, "чистый цвет ярче");

@@ -1,18 +1,17 @@
 use std::collections::{HashMap, VecDeque};
 
-use crate::clay::Ware;
-use crate::drum::Drum;
 use crate::fruit::State;
 use crate::fruit::{self, Crop, Law};
 use crate::lore::{Source, Truth};
 use crate::oil::OIL_BURN;
 use crate::ore::Ores;
-use crate::settler::{Garment, NAMES, TORCH_TICKS, Trait};
-use crate::soil::{self, Earth, Pile};
+use crate::settler::{NAMES, TORCH_TICKS, Trait};
+use crate::soil::{self, Earth};
 use crate::tide::Sea;
 use crate::vigil::Watch;
-use crate::wood::{Breed, Cut, Heat, Logs};
-use crate::{Aspect, Chore, Cube, Kiln, Lode, Matter, Mound, Pursuit, Rack, Vat, sleep};
+use crate::wood::{Breed, Cut, Heat};
+use crate::yard::Yard;
+use crate::{Aspect, Chore, Cube, Lode, Matter, Pursuit, sleep};
 use crate::{
     Fallen, Fruit, Furniture, Hex, HexMap, HexSet, Item, Kind, Regard, Settler, Shade, Tablet, Terrain, Wear, noise,
     terrain,
@@ -122,11 +121,13 @@ pub struct Lamp {
     pub fuel: f32,
     /// Масляная лампа. Факел в земле прогорает так же быстро, как и в руке.
     pub oil: bool,
+    /// Костёр: сложен из дров, вокруг него живут.
+    pub fire: bool,
 }
 
 impl Lamp {
     pub(crate) fn is_fire(&self) -> bool {
-        self.pos == Hex::ORIGIN
+        self.fire
     }
 
     pub fn capacity(&self) -> f32 {
@@ -303,6 +304,9 @@ pub struct Stats {
     pub kilns: u32,
     pub pressed: u32,
     pub lamps: u32,
+    /// Сколько раз разводили второй костёр и перебирались от огня к огню.
+    pub camps: u32,
+    pub moves: u32,
     pub stews: u32,
     /// Сожжено дров: одна из немногих мер прожитого.
     pub burnt: u32,
@@ -337,48 +341,23 @@ pub struct World {
     pub(crate) spurned: Vec<Lamp>,
     /// Лампы, которые решили больше не заправлять: масла на все не хватит.
     pub(crate) forsaken: Vec<Hex>,
-    pub(crate) kiln: Option<Kiln>,
-    /// Остатки масла, которых не хватает на целую меру.
-    pub(crate) dregs: f32,
     pub(crate) settlers: Vec<Settler>,
-    /// Запас у костра, по `Item as usize`.
-    stock: [u32; Item::COUNT],
-    /// Запас почвы у костра, по `Cube::index`.
-    pub(crate) cubes: Pile,
-    /// Кирпичи, которыми обложен костёр.
-    pub(crate) hearth: Vec<Cube>,
+    /// Двор, от которого сейчас смотрят на мир, и все остальные.
+    pub(crate) yard: Yard,
+    pub(crate) yards: Vec<Yard>,
     /// Где игрок просит копать и мостить.
     pub(crate) chores: Vec<(Hex, Chore)>,
-    /// Законы почвы и всё, что вылепили из глины.
+    /// Законы почвы.
     pub(crate) earth: Earth,
-    pub(crate) ware: Ware,
     /// Какие секреты ремёсел помнит хоть кто-то, по `Aspect`.
     pub(crate) secrets: [bool; Aspect::COUNT],
     /// Сколько раз кто-либо занимался каждым занятием.
     pub(crate) deeds: [u32; Pursuit::COUNT],
-    /// Что засыпано в горшок.
-    pub(crate) pot: Option<Kind>,
     /// Законы о плодах, по `Kind::index`.
     pub(crate) laws: [Law; Kind::COUNT],
     /// Законы о породах, по `Breed::index`.
     pub(crate) heats: [Heat; Breed::COUNT],
     pub(crate) ores: Ores,
-    /// До какого тика костёр раскалён горючей рудой.
-    pub(crate) swelter_until: u64,
-    /// До какого тика горн раскалён древесным углём.
-    pub(crate) coal_until: u64,
-    pub(crate) mound: Option<Mound>,
-    /// Палки с плодами у костра.
-    pub(crate) racks: Vec<Rack>,
-    pub(crate) airing: Vec<crate::damp::Airing>,
-    pub(crate) vats: Vec<Vat>,
-    pub(crate) drum: Option<Drum>,
-    /// До какого тика длится посиделка.
-    pub(crate) feast_until: u64,
-    /// Запас дров по породам.
-    pub(crate) woodpile: [Logs; Cut::ALL.len()],
-    /// Сшитое, но ещё никем не надетое.
-    pub(crate) wardrobe: Vec<Garment>,
     pub(crate) furniture: Vec<Furniture>,
     /// Насколько шумно бывает у костра, по местам.
     pub(crate) hubbub: HexMap<f32>,
@@ -416,8 +395,6 @@ pub struct World {
     /// О чём ссорятся снова и снова и насколько это накипело; и о чём уже договорились.
     pub(crate) sores: Vec<(crate::Deed, f32)>,
     pub(crate) rules: Vec<crate::Deed>,
-    /// До какого тика все званы к столу.
-    pub(crate) table_until: u64,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
     pub(crate) moment: Option<crate::custom::Moment>,
     pub(crate) customs: Vec<(crate::custom::Occasion, crate::custom::Way)>,
@@ -481,36 +458,21 @@ impl World {
             light: HexMap::default(),
             safe: HexSet::default(),
             cold: HexSet::default(),
-            lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false }],
+            lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false, fire: true }],
             sites: Vec::new(),
             spurned: Vec::new(),
             forsaken: Vec::new(),
             lessons: Vec::new(),
-            kiln: None,
-            dregs: 0.0,
             settlers: Vec::new(),
-            stock: [0; Item::COUNT],
-            cubes: Pile::default(),
-            hearth: Vec::new(),
+            yard: Yard::new(Hex::ORIGIN),
+            yards: Vec::new(),
             chores: Vec::new(),
             earth: Earth::new(seed),
-            ware: Ware::default(),
             secrets: [false; Aspect::COUNT],
             deeds: [0; Pursuit::COUNT],
-            pot: None,
             laws: Law::all(seed),
             heats: Heat::all(seed),
             ores: Ores::new(seed),
-            swelter_until: 0,
-            coal_until: 0,
-            mound: None,
-            racks: Vec::new(),
-            airing: Vec::new(),
-            vats: Vec::new(),
-            drum: None,
-            feast_until: 0,
-            woodpile: Default::default(),
-            wardrobe: Vec::new(),
             furniture: Vec::new(),
             hubbub: HexMap::default(),
             shades: Vec::new(),
@@ -533,7 +495,6 @@ impl World {
             sea: Sea::new(seed),
             sores: Vec::new(),
             rules: Vec::new(),
-            table_until: 0,
             moment: None,
             customs: Vec::new(),
             stats: Stats::default(),
@@ -541,7 +502,8 @@ impl World {
             log: VecDeque::new(),
         };
         for k in 0..START_STICKS {
-            world.woodpile[Cut::Stick as usize][Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
+            world.yard.woodpile[Cut::Stick as usize]
+                [Breed::sprout(seed, noise::hash01(seed ^ 233, k, 0, 0)).index()] += 1;
         }
         // С собой принесли то, чего вокруг больше всего. Что это, никто не помнит.
         let staple = fruit::staple(seed, |_| true).expect("виды есть всегда");
@@ -562,7 +524,7 @@ impl World {
         near.keys().any(|h| h.distance(Hex::ORIGIN) >= 8) && near.keys().any(clay)
     }
 
-    fn spawn(&mut self, pos: Hex) {
+    pub(crate) fn spawn(&mut self, pos: Hex) {
         let id = self.fresh_id();
         let mut s = Settler::new(self.seed, id, pos);
         s.name = self.fresh_name(s.name);
@@ -606,18 +568,22 @@ impl World {
         self.breathe();
         self.burn();
         self.choose_land();
-        self.spoil();
-        self.ferment();
+        self.at_every_fire(World::spoil);
+        self.at_every_fire(World::ferment);
         self.carouse();
-        self.dry();
+        self.at_every_fire(World::dry);
         self.fade();
         self.besiege();
         for i in 0..self.settlers.len() {
+            self.rehome(i);
+            // Каждый судит и работает у своего костра.
+            let before = self.visit(self.settlers[i].hearth);
             self.live(i);
             self.shiver(i);
             self.ail(i);
+            self.visit(before);
         }
-        self.air_out();
+        self.at_every_fire(World::air_out);
         self.spread();
         self.listen();
         self.observe();
@@ -637,7 +603,7 @@ impl World {
 
     /// Каков сейчас костёр.
     pub fn blaze(&self) -> Blaze {
-        let fire = &self.lamps[0];
+        let fire = self.fire();
         match fire.fuel {
             f if f <= 0.0 => Blaze::Out,
             f if f < EMBERS => Blaze::Embers,
@@ -656,21 +622,23 @@ impl World {
     fn burn(&mut self) {
         let before = self.blaze();
         let mut died = None;
-        let appetite = self.appetite();
+        let appetites: Vec<_> = self.yards().map(|y| (y.pos, self.hunger_of(&y.hearth))).collect();
+        let appetite = |at: Hex| appetites.iter().find(|a| a.0 == at).map_or(1.0, |a| a.1);
         for lamp in &mut self.lamps {
             let was_lit = lamp.fuel > 0.0;
-            let rate = if lamp.is_fire() { appetite } else { 1.0 };
+            let rate = if lamp.is_fire() { appetite(lamp.pos) } else { 1.0 };
             lamp.fuel = (lamp.fuel - rate * lamp.burn_per_tick()).max(0.0);
             if was_lit && lamp.fuel == 0.0 {
-                died = Some((lamp.is_fire(), lamp.oil));
+                died = Some((lamp.is_fire().then_some(lamp.pos), lamp.oil));
             }
         }
         // От факела ничего не остаётся, а погасшую лампу можно заправить.
         self.lamps.retain(|l| l.is_fire() || l.oil || l.fuel > 0.0);
-        self.burn_kiln();
-        self.shelve_lamps();
+        self.at_every_fire(World::burn_kiln);
+        self.at_every_fire(World::shelve_lamps);
         match died {
-            Some((true, _)) => self.log("Костёр погас".into()),
+            Some((Some(Hex::ORIGIN), _)) => self.log("Костёр погас".into()),
+            Some((Some(_), _)) => self.log("Второй костёр погас".into()),
             Some((_, true)) => self.log("В лампе кончилось масло".into()),
             Some(_) => self.log("Догорел факел в земле".into()),
             None => {}
@@ -804,16 +772,15 @@ impl World {
             .terrain
     }
 
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         let now = self.tick;
         // Гекс с именем тьма стереть не может.
         let named: HexSet =
             self.fallen.iter().filter_map(|f| f.grave).chain(self.tablets.iter().map(|t| t.pos)).collect();
         // Где что-то было, там тьме сытнее.
-        let built: HexSet = (self.lamps.iter().filter(|l| !l.is_fire()).map(|l| l.pos))
+        let built: HexSet = (self.lamps.iter().filter(|l| l.pos != Hex::ORIGIN).map(|l| l.pos))
             .chain(self.sites.iter().copied())
-            .chain(self.kiln.iter().map(|k| k.pos))
-            .chain(self.mound.iter().map(|m| m.pos))
+            .chain(self.yards().flat_map(|y| y.kiln.iter().map(|k| k.pos).chain(y.mound.iter().map(|m| m.pos))))
             .collect();
         let (mut eaten, mut rich) = (Vec::new(), 0);
         self.tiles.retain(|&h, t| {
@@ -832,16 +799,19 @@ impl World {
         self.swallow_bodies();
         // Вместе с местом забывается и то, что на нём стояло.
         let tiles = &self.tiles;
-        self.lamps.retain(|l| l.is_fire() || tiles.contains_key(&l.pos));
+        self.lamps.retain(|l| l.pos == Hex::ORIGIN || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
         self.forsaken.retain(|h| tiles.contains_key(h));
         // Съеденного места больше нет, и на его месте вырастет другое.
         self.lessons.retain(|l| tiles.contains_key(&l.at));
-        self.kiln = self.kiln.take().filter(|k| tiles.contains_key(&k.pos));
-        self.mound = self.mound.take().filter(|m| tiles.contains_key(&m.pos));
+        for y in std::iter::once(&mut self.yard).chain(&mut self.yards) {
+            y.kiln = y.kiln.take().filter(|k| tiles.contains_key(&k.pos));
+            y.mound = y.mound.take().filter(|m| tiles.contains_key(&m.pos));
+        }
         self.chores.retain(|c| tiles.contains_key(&c.0));
         self.furniture.retain(|f| tiles.contains_key(&f.pos));
+        self.forget_fires();
     }
 
     /// Растительность живёт только на свету.
@@ -894,7 +864,7 @@ impl World {
     pub(crate) fn live(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
         let safe = self.is_safe(pos);
-        let by_fire = safe && pos.distance(Hex::ORIGIN) <= 3;
+        let by_fire = safe && self.to_fire(pos) <= 3;
         let now = self.tick;
         let lit = self.lit_by_friend(&self.settlers[i]);
         let gripped = self.gripped(self.settlers[i].id).is_some();
@@ -1015,7 +985,7 @@ impl World {
     /// Просит поставить свет, отменяет просьбу или убирает то, что стоит. Пока не придумали лампу,
     /// людям остаётся воткнуть в землю факел, а он скоро прогорит.
     pub fn toggle_site(&mut self, hex: Hex) {
-        if hex == Hex::ORIGIN {
+        if self.is_fire(hex) {
             return;
         }
         let before = self.sites.len() + self.lamps.len();
@@ -1086,19 +1056,19 @@ impl World {
 
     pub fn stock(&self, item: Item) -> u32 {
         match item {
-            Item::Wood(cut) => self.woodpile[cut as usize].iter().sum(),
+            Item::Wood(cut) => self.yard.woodpile[cut as usize].iter().sum(),
             Item::Cube(matter) => self.cubes_in_stock(matter),
-            _ => self.stock[item.index()],
+            _ => self.yard.stock[item.index()],
         }
     }
 
     /// Дрова и почва лежат отдельно, по сортам: см. `woodpile` и `cubes`.
     pub(crate) fn stock_mut(&mut self, item: Item) -> &mut u32 {
-        &mut self.stock[item.index()]
+        &mut self.yard.stock[item.index()]
     }
 
     pub(crate) fn has_sewn(&self, wear: Wear) -> bool {
-        self.wardrobe.iter().any(|g| g.kind == wear)
+        self.yard.wardrobe.iter().any(|g| g.kind == wear)
     }
 
     /// Светит ли кто-то рядом во тьме тому, у кого факела нет.
@@ -1129,7 +1099,7 @@ impl World {
 
     /// Что варится в горшке.
     pub fn pot(&self) -> Option<Kind> {
-        self.pot
+        self.yard.pot
     }
 
     pub fn events(&self) -> impl DoubleEndedIterator<Item = &(u64, String)> {
@@ -1143,10 +1113,12 @@ mod tests {
     use crate::Smoke;
     use crate::act::ROPE_FIBER;
     use crate::clay::POT_CLAY;
+    use crate::clay::Ware;
     use crate::craft::Craft;
     use crate::fruit::{Gift, Hue, Nature, Place, Savour, Shape, Size};
     use crate::settler::Side;
     use crate::settler::{FEAR_MAX, Trait};
+    use crate::soil::Pile;
     use crate::{Action, Belief, Deed, Food, Fuel, Goal, Note, Outburst, Piece, Slots, Thing, Tide, Tool, Value};
     use crate::{Fate, Ore};
     use crate::{Ilk, Make};
@@ -1181,7 +1153,7 @@ mod tests {
     }
 
     fn light_post(world: &mut World, post: Hex) {
-        world.lamps.push(Lamp { pos: post, fuel: ENDLESS, oil: true });
+        world.lamps.push(Lamp { pos: post, fuel: ENDLESS, oil: true, fire: false });
         world.tick();
     }
 
@@ -1232,7 +1204,7 @@ mod tests {
 
     #[test]
     fn light_shrinks_with_fuel_and_dies() {
-        let lamp = |fuel| Lamp { pos: Hex::ORIGIN, fuel, oil: false }.radius(0.0);
+        let lamp = |fuel| Lamp { pos: Hex::ORIGIN, fuel, oil: false, fire: true }.radius(0.0);
         assert!(lamp(40.0) > lamp(5.0));
         assert_eq!(lamp(0.0), None);
     }
@@ -1287,7 +1259,7 @@ mod tests {
     fn darkness_takes_those_without_light() {
         let mut world = wise(1);
         world.lamps[0].fuel = 0.0;
-        world.woodpile = Default::default();
+        world.yard.woodpile = Default::default();
         // И разжечь костёр нечем: ни палки вокруг.
         for tile in world.tiles.values_mut() {
             tile.sticks = 0;
@@ -1471,8 +1443,8 @@ mod tests {
         }
         world.tiles.get_mut(&hex).unwrap().terrain = Terrain::Water;
         // Два кубика тёмной глины и один земли: в воде вырастает глина.
-        world.cubes[turf(0).index()] = 1;
-        world.cubes[clay(2).index()] = 2;
+        world.yard.cubes[turf(0).index()] = 1;
+        world.yard.cubes[clay(2).index()] = 2;
         for (matter, n) in [(Matter::Clay, 2), (Matter::Turf, 1)] {
             assert_eq!(world.tiles[&hex].terrain, Terrain::Water);
             world.take_cubes(0, matter, n);
@@ -1492,7 +1464,7 @@ mod tests {
     fn a_pot_is_as_strong_as_most_of_its_clay() {
         let mut world = wise(1);
         let mut lasts = |clay| {
-            world.ware = Ware::default();
+            world.yard.ware = Ware::default();
             give_clay(&mut world, clay);
             assert!(world.mould(0));
             let grade = world.crock_grades()[0];
@@ -1514,7 +1486,7 @@ mod tests {
         world.toggle_chore(from, Chore::Dig);
         until(&mut world, 3_000, "выкопано", |w| w.tiles[&from].top() == Some(clay(1)));
         assert!(world.chores.is_empty());
-        world.cubes[turf(2).index()] = 6;
+        world.yard.cubes[turf(2).index()] = 6;
         world.toggle_chore(to, Chore::Fill);
         until(&mut world, 3_000, "уложено", |w| w.chores.is_empty());
         assert_eq!(world.tiles[&to].top(), Some(turf(2)));
@@ -1528,7 +1500,7 @@ mod tests {
     #[test]
     fn bricks_make_the_fire_thrifty() {
         let mut world = wise(1);
-        world.cubes[clay(2).index()] = 3;
+        world.yard.cubes[clay(2).index()] = 3;
         assert_eq!(
             chain(&world, Goal::Line),
             ["идти костёр", "взять глина ×3", "обжигать глину", "положить кирпич в кладку у костра"]
@@ -1540,7 +1512,7 @@ mod tests {
         for n in 1..=3 {
             give_clay(&mut world, [0, 0, 3]);
             assert!(world.bake(0) && world.line_hearth(0, 3));
-            assert_eq!(world.hearth.len(), 3 * n);
+            assert_eq!(world.yard.hearth.len(), 3 * n);
         }
         assert!(world.settlers[0].carry.is_none() && (0.6..0.85).contains(&world.appetite()));
     }
@@ -1672,7 +1644,7 @@ mod tests {
     #[test]
     fn a_pot_is_moulded_dried_and_fired() {
         let mut world = wise(1);
-        (world.ware, world.settlers[0].carry) = (Ware::default(), None);
+        (world.yard.ware, world.settlers[0].carry) = (Ware::default(), None);
         assert!(world.plan(&world.settlers[0], Goal::Cook).is_none(), "без горшка не варят");
         // Сырой горшок огонь разрывает.
         give_clay(&mut world, [0, 0, POT_CLAY]);
@@ -2042,7 +2014,7 @@ mod tests {
         assert_eq!(world.lamps[0].fuel, 60.0);
         // На слабом огне не варят: сперва подбрасывают.
         world.lamps[0].fuel = 8.0;
-        world.woodpile[Cut::Billet as usize][0] += 20;
+        world.yard.woodpile[Cut::Billet as usize][0] += 20;
         assert!(!world.hot());
         let plan = world.plan(&world.settlers[0], Goal::Harden).unwrap();
         assert!(matches!(
@@ -2154,7 +2126,7 @@ mod tests {
                 .filter(|h| h.distance(Hex::ORIGIN) == 6)
                 .min_by_key(|h| (h.q, h.r))
                 .unwrap();
-            world.lamps.push(Lamp { pos: post, fuel: 10.0, oil: true });
+            world.lamps.push(Lamp { pos: post, fuel: 10.0, oil: true, fire: false });
             let (x, y) = post.to_plane();
             world.shades.push(Shade::new(100, Hex::from_plane(x * 2.0, y * 2.0)));
             run(&mut world, 550);
@@ -2560,7 +2532,7 @@ mod tests {
         world.settlers[0].pos = Hex::new(1, 0);
         world.tiles.get_mut(&Hex::new(-10, 0)).unwrap().sown = true;
         for pos in [Hex::new(9, 0), Hex::new(-9, 0)] {
-            world.lamps.push(Lamp { pos, fuel: 2.0, oil: true });
+            world.lamps.push(Lamp { pos, fuel: 2.0, oil: true, fire: false });
         }
         *world.stock_mut(Item::Oil) = 4;
         world.relight();
@@ -3037,9 +3009,9 @@ mod tests {
     fn simple_truths_drive_deeds() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         world.lamps[0].fuel = 6.0;
-        world.woodpile = Default::default();
-        world.woodpile[Cut::Stick as usize][0] = 9;
-        let refuels = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Refuel(_)));
+        world.yard.woodpile = Default::default();
+        world.yard.woodpile[Cut::Stick as usize][0] = 9;
+        let refuels = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Tend(_)));
         assert!(refuels(&world));
         world.settlers[0].truths.clear();
         assert!(!refuels(&world));
@@ -3153,10 +3125,10 @@ mod tests {
         assert!(!world.forge(0) && world.settlers[0].ore == Some(ore), "костру металл не поддаётся, но руда цела");
         assert!(!world.settlers[0].assay(ore).unwrap().worked && !world.hot_enough(&world.settlers[0], ore));
         // Ни уголь без печи, ни костёр, раскалённый горючей рудой, не помогут.
-        (world.coal_until, world.swelter_until) = (world.tick + 100, world.tick + 100);
+        (world.yard.coal_until, world.yard.swelter_until) = (world.tick + 100, world.tick + 100);
         assert!(!world.hot_enough(&world.settlers[0], ore) && !world.forge(0));
         // И печь на одних дровах тоже.
-        world.coal_until = 0;
+        world.yard.coal_until = 0;
         world.give_kiln(Hex::new(2, 0));
         assert!(!world.forge(0) && !world.hot_enough(&world.settlers[0], ore));
         assert!(!world.feed_char(Hex::ORIGIN, 1) && world.feed_char(Hex::new(2, 0), 1));
@@ -3277,7 +3249,7 @@ mod tests {
             (tile.terrain, tile.crop, tile.logs, tile.vein) = (Terrain::Rock, None, 0, vein);
         }
         *world.stock_mut(Item::Fiber) = ROPE_FIBER;
-        world.woodpile[Cut::Billet as usize][0] = 4;
+        world.yard.woodpile[Cut::Billet as usize][0] = 4;
         let table = Hex::new(3, 0);
         furnish(&mut world, Piece::Table, table, None);
         let plan = world.plan(&world.settlers[0], Goal::Refit(Piece::Table, table, Make::Plank)).unwrap();
@@ -3813,7 +3785,7 @@ mod tests {
         assert_eq!(s.hunger, 95.0, "не насытило");
         assert!(!world.would_eat(s, plain(RED_ROUND)), "второй раз жевать не станет даже голодный");
         assert!(world.worth_carrying(s, RED_ROUND) > 0.0 && world.potfuls(s) > 0.0, "но в горшок годится");
-        world.ware = Ware::default();
+        world.yard.ware = Ware::default();
         assert!(world.worth_carrying(&world.settlers[0], RED_ROUND) <= 0.0, "без горшка незачем и нести");
     }
 
@@ -3849,10 +3821,10 @@ mod tests {
         let stick = Item::Wood(Cut::Stick);
         assert_eq!(plan.back(), Some(&Action::Build(stick, site)));
         world.settlers.clear();
-        world.lamps.push(Lamp { pos: site, fuel: Cut::Stick.fire(), oil: false });
+        world.lamps.push(Lamp { pos: site, fuel: Cut::Stick.fire(), oil: false, fire: false });
         run(&mut world, TORCH_TICKS as u64 + 5);
         assert_eq!(world.lamps.len(), 1, "от факела ничего не остаётся");
-        world.lamps.push(Lamp { pos: site, fuel: 10.0, oil: true });
+        world.lamps.push(Lamp { pos: site, fuel: 10.0, oil: true, fire: false });
         run(&mut world, 10 * TORCH_TICKS as u64);
         assert!(world.lamps[1].fuel > 0.0);
         // Лампу убирают целиком и могут поставить снова.
@@ -3907,7 +3879,7 @@ mod tests {
             let mut world = lampwright(flops);
             give_clay(&mut world, [1, 0, 0]);
             world.settlers[0].carry = None;
-            world.cubes = std::mem::take(&mut world.settlers[0].cubes);
+            world.yard.cubes = std::mem::take(&mut world.settlers[0].cubes);
             world.settlers[0].idea_at = u64::MAX;
             world.weigh(0).into_iter().find(|o| o.0 == Goal::Lamp).map(|o| o.1)
         };
@@ -3926,7 +3898,7 @@ mod tests {
         *world.stock_mut(Item::Oil) = 0;
         assert!(world.clay_need() < 0.5, "без масла глина подождёт");
         *world.stock_mut(Item::Oil) = 1;
-        world.cubes[Cube { matter: Matter::Clay, grade: 0 }.index()] = 1;
+        world.yard.cubes[Cube { matter: Matter::Clay, grade: 0 }.index()] = 1;
         assert!(world.clay_need() < 0.5, "на плошку уже хватает");
     }
 
@@ -3943,7 +3915,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(!world.make_lamp(0) && world.stock(Item::Oil) == 0);
-            world.dregs
+            world.yard.dregs
         };
         assert_eq!(left(&[(Aspect::Wick, 0), (Aspect::Bowl, 2)]), 0.0, "из плоской растеклось");
         let deep = left(&[(Aspect::Wick, 0), (Aspect::Bowl, 1)]);
@@ -3958,10 +3930,10 @@ mod tests {
         world.lamps[0].fuel = 40.0;
         (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
         assert!(!world.forge(0), "костру не хватает жара");
-        world.hearth = vec![Cube { matter: Matter::Brick, grade: 0 }; soil::HEARTH];
+        world.yard.hearth = vec![Cube { matter: Matter::Brick, grade: 0 }; soil::HEARTH];
         assert!(world.wants_kiln());
         let mut options = Vec::new();
-        world.cubes[Cube { matter: Matter::Brick, grade: 0 }.index()] = 9;
+        world.yard.cubes[Cube { matter: Matter::Brick, grade: 0 }.index()] = 9;
         world.settlers[0].carry = None;
         world.weigh_kiln(0, &mut options);
         let Some(&(Goal::Raise(hex), _)) = options.first() else { panic!("печь не нужна: {options:?}") };
@@ -3974,13 +3946,13 @@ mod tests {
         assert!(world.furnace().is_some() && world.blocked(hex));
         // Холодную печь сперва топят, и план это знает.
         assert!(!world.forge(0) && world.settlers[0].ore == Some(ore));
-        world.woodpile[Cut::Billet as usize][0] = 10;
+        world.yard.woodpile[Cut::Billet as usize][0] = 10;
         assert!(world.plan(&world.settlers[0], Goal::Forge).is_none(), "без угля ковать незачем");
         *world.stock_mut(Item::Char) = 1;
         let plan = world.plan(&world.settlers[0], Goal::Forge).unwrap();
         let puts = plan.iter().filter(|a| matches!(a, Action::Put(_, _, crate::plan::Into::Kiln(_))));
         assert_eq!(puts.count(), 2, "и дрова, и уголь: {plan:?}");
-        world.kiln.as_mut().unwrap().fuel = 5.0;
+        world.yard.kiln.as_mut().unwrap().fuel = 5.0;
         assert!(!world.forge(0) && world.feed_char(hex, 1));
         assert!(world.forge(0) && world.settlers[0].blade == Some(ore));
     }
@@ -4012,7 +3984,7 @@ mod tests {
         light(&mut world, Action::DouseTorch);
         let s = &world.settlers[0];
         assert_eq!((s.torch, s.lamp, world.stock(Item::Lamp), world.stock(Item::Oil)), (0, None, 1, 0));
-        assert!(world.dregs > 2.0 && world.dregs < 2.5);
+        assert!(world.yard.dregs > 2.0 && world.yard.dregs < 2.5);
         // Тень гасит и лампу, но масло остаётся, и её можно раздуть.
         light(&mut world, Action::LightTorch);
         let left = world.settlers[0].torch;
@@ -4079,8 +4051,8 @@ mod tests {
             let tree = world.tiles.get_mut(&site).unwrap();
             tree.sticks = 8;
             tile_tree(tree);
-            world.woodpile = Default::default();
-            world.woodpile[Cut::Billet as usize][0] = logs;
+            world.yard.woodpile = Default::default();
+            world.yard.woodpile[Cut::Billet as usize][0] = logs;
             world.lamps[0].fuel = 0.0;
             for (s, at) in world.settlers.iter_mut().zip(Hex::ORIGIN.neighbors()) {
                 (s.pos, s.carry, s.fatigue, s.hunger) = (at, None, 20.0, 20.0);
@@ -4098,7 +4070,7 @@ mod tests {
         let mut world = wise(1);
         world.settlers.truncate(1);
         world.settlers[0].truths.retain(|t| !matches!(t.0, Truth::Yields(_, Thing::Tree | Thing::Log | Thing::Trunk)));
-        world.woodpile = Default::default();
+        world.yard.woodpile = Default::default();
         world.lamps[0].fuel = 14.0;
         let s = &mut world.settlers[0];
         (s.pos, s.hunger, s.fatigue, s.carry) = (Hex::new(1, 0), 10.0, 20.0, None);
@@ -4222,7 +4194,7 @@ mod tests {
         world.settlers.truncate(1);
         world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
         world.lamps[0].fuel = 40.0;
-        world.woodpile[Cut::Billet as usize] = [12, 0, 0, 0, 0, 0];
+        world.yard.woodpile[Cut::Billet as usize] = [12, 0, 0, 0, 0, 0];
         for grade in 0..3 {
             world.store_cubes(&[Cube { matter: Matter::Turf, grade }; 2]);
         }
@@ -4244,7 +4216,7 @@ mod tests {
         assert!(world.settlers[0].carry.is_none());
         let step = |w: &mut World| {
             let goal = Goal::Char(hex);
-            let plan = w.plan(&w.settlers[0], goal).unwrap_or_else(|| panic!("{:?}", w.mound));
+            let plan = w.plan(&w.settlers[0], goal).unwrap_or_else(|| panic!("{:?}", w.yard.mound));
             (w.settlers[0].goal, w.settlers[0].plan, w.settlers[0].work) = (goal, plan, 0);
             for _ in 0..600 {
                 if w.settlers[0].plan.is_empty() || w.settlers[0].goal != goal {
@@ -4265,14 +4237,14 @@ mod tests {
         world.settlers[0].goal = Goal::Idle;
         world.weigh_char(0, &mut options);
         assert!(options.is_empty() && !world.unearth(0, hex));
-        let (since, until) = world.mound.as_ref().map(|m| (m.since, m.until)).unwrap();
+        let (since, until) = world.yard.mound.as_ref().map(|m| (m.since, m.until)).unwrap();
         world.tick = (2 * until + since) / 3;
         assert_eq!(world.smoke(), Smoke::Blue);
         world.tick = until;
         assert_eq!(world.smoke(), Smoke::Gone);
         step(&mut world);
         let n = world.settlers[0].carried(Item::Char);
-        assert!(n > 0 && world.mound.is_none() && world.settlers[0].holds(Truth::Char));
+        assert!(n > 0 && world.yard.mound.is_none() && world.settlers[0].holds(Truth::Char));
 
         // С углём и печью металл наконец поддаётся, и план об этом знает.
         let kiln = world.nook(2..=3).unwrap();
@@ -4426,7 +4398,7 @@ mod tests {
             world.settlers[0].carry = Some((fresh, 2));
             assert!(world.hang(0, fruit, 2));
             world.settlers[0].carry = None;
-            let slot = world.racks[0].slot;
+            let slot = world.yard.racks[0].slot;
             assert!(!world.take_down(0, slot), "сырое не снимают");
             for _ in 0..2_000 {
                 world.tick += 1;
@@ -4434,7 +4406,7 @@ mod tests {
                 world.spoil();
             }
             world.take_down(0, slot);
-            assert!(world.racks.is_empty());
+            assert!(world.yard.racks.is_empty());
         }
         assert_eq!(world.settlers[0].carried(Item::Fruit(Fruit { state: State::Dried, ..fruit })), 2);
         assert!(world.settlers[0].holds(Truth::Dries) && world.settlers[0].master_of(Craft::Drying));
@@ -4693,7 +4665,7 @@ mod tests {
         use crate::moat::Moat;
         let mut world = river(1);
         let ford = Hex::new(4, 0);
-        world.woodpile[Cut::Plank as usize][0] = 4;
+        world.yard.woodpile[Cut::Plank as usize][0] = 4;
         world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
         // Пока бродили мало, о мосте не думают.
         world.tiles.get_mut(&ford).unwrap().crossings = 2;
@@ -4731,7 +4703,7 @@ mod tests {
         // Научились тесать доски — перекладывают, но мост остаётся тем же и лежит так же.
         world.settlers[0].realize(Truth::Yields(Tool::Adze, Thing::Billet), Source::Seen);
         // Досок хватит и на мебель: её перебирают первой.
-        world.woodpile[Cut::Plank as usize][0] = 40;
+        world.yard.woodpile[Cut::Plank as usize][0] = 40;
         until(&mut world, 8_000, "мост из досок", |w| w.bridge(ford).is_some_and(|b| b.deck == Deck::Plank));
         assert_eq!(world.bridge(ford), Some(Bridge { axis: 0, deck: Deck::Plank, lift: None }));
         assert_eq!(world.stats.bridges, 1);
@@ -5043,7 +5015,7 @@ mod tests {
         // У берега реки шириной в три гекса мокрых соседей четверо.
         assert_eq!((world.depth(hex), world.missing(hex)), (Some(4), 19));
         let throw = |world: &mut World, n: u32| {
-            world.cubes[turf(0).index()] = n;
+            world.yard.cubes[turf(0).index()] = n;
             world.settlers[0].carry = None;
             world.take_cubes(0, Matter::Turf, n);
             world.settlers[0].carry = Some((Item::Cube(Matter::Turf), n));
@@ -5069,7 +5041,7 @@ mod tests {
         let deep: Vec<Hex> = world.tiles.keys().copied().filter(|h| world.depth(*h) == Some(3) && shore(h)).collect();
         let hex = deep.into_iter().filter(|h| world.is_safe(*h)).min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));
         let hex = hex.expect("вода глубины 3 у берега");
-        world.cubes[turf(0).index()] = 40;
+        world.yard.cubes[turf(0).index()] = 40;
         world.toggle_chore(hex, Chore::Fill);
         let mut most = 0;
         for _ in 0..6_000 {
@@ -5263,8 +5235,8 @@ mod tests {
             }
             for i in 0..3 {
                 let surface = surfaces[i];
-                world.woodpile[Cut::Log as usize][0] = 5;
-                world.stock[Item::Cane.index()] = 5;
+                world.yard.woodpile[Cut::Log as usize][0] = 5;
+                world.yard.stock[Item::Cane.index()] = 5;
                 if !world.settlers[i].plan.is_empty() {
                     // Ведущий играет без конца, чтобы было время сыграться.
                     let mut work = if i == 0 && works[0] >= 140 { works[0] - 120 } else { works[i] };
@@ -5545,7 +5517,7 @@ mod tests {
         let dig = |w: &mut World| {
             let now = w.tick;
             let cover = vec![Cube { matter: Matter::Turf, grade: 0 }];
-            w.mound = Some(Mound {
+            w.yard.mound = Some(Mound {
                 pos: hex,
                 cut: Cut::Billet,
                 wood: [3; Breed::COUNT],
@@ -5845,7 +5817,7 @@ mod tests {
             if world.broach(0, 0) {
                 break;
             }
-            assert!(world.vats.is_empty());
+            assert!(world.yard.vats.is_empty());
         }
         assert_eq!(world.stock(Item::Brew(sweet)), 4);
         assert!(world.settlers[0].holds(Truth::Brew) && world.settlers[0].master_of(Craft::Brewing));

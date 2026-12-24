@@ -382,7 +382,7 @@ impl World {
     /// Годится ли дерево, чтобы в его тени притаиться.
     pub(crate) fn lurkable(&self, hex: Hex) -> bool {
         let tree = self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Tree && !t.young);
-        tree && hex != Hex::ORIGIN && self.light(hex) <= LURK_DARE && !self.bars_shades(hex)
+        tree && !self.is_fire(hex) && self.light(hex) <= LURK_DARE && !self.bars_shades(hex)
     }
 
     /// Засаду здесь раскрыли, и вся тьма это запомнила.
@@ -414,9 +414,9 @@ impl World {
             .flat_map(|q| (-LURK_RANGE..=LURK_RANGE).map(move |r| Hex::new(pos.q + q, pos.r + r)))
             .filter(|&h| h.distance(pos) <= LURK_RANGE as u32 && self.lurkable(h) && !taken(h))
             .collect();
-        let plain = trees.iter().copied().min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r))?;
+        let plain = trees.iter().copied().min_by_key(|&h| (self.to_fire(h), h.q, h.r))?;
         let judged = trees.into_iter().map(|h| (h, self.dread_of(h))).filter(|&(_, dread)| dread < LESSON_BAN);
-        let cost = |(h, dread): (Hex, f32)| h.distance(Hex::ORIGIN) as f32 + dread;
+        let cost = |(h, dread): (Hex, f32)| self.to_fire(h) as f32 + dread;
         let best = judged.min_by(|&a, &b| cost(a).total_cmp(&cost(b)).then((a.0.q, a.0.r).cmp(&(b.0.q, b.0.r))));
         best.map(|(h, _)| (h, h != plain))
     }
@@ -511,8 +511,8 @@ impl World {
         let way = at
             .neighbors()
             .into_iter()
-            .filter(|&h| h != Hex::ORIGIN && !self.rocky(h) && !self.bars_shades(h))
-            .min_by_key(|h| (h.distance(Hex::ORIGIN), h.q, h.r));
+            .filter(|&h| !self.is_fire(h) && !self.rocky(h) && !self.bars_shades(h))
+            .min_by_key(|&h| (self.to_fire(h), h.q, h.r));
         if let Some(way) = way
             && pos != way
             && (self.tick + k as u64).is_multiple_of(STEP_TICKS)
@@ -892,11 +892,11 @@ impl World {
             return;
         }
         let from = self.settlers[i].pos;
-        let gloom = |w: &World, h: Hex| w.glare(h) - h.distance(Hex::ORIGIN) as f32;
+        let gloom = |w: &World, h: Hex| w.glare(h) - w.to_fire(h) as f32;
         let mut ways = from.neighbors();
         ways.sort_by(|&a, &b| gloom(self, a).total_cmp(&gloom(self, b)));
         for to in ways.into_iter().take(3) {
-            if to == Hex::ORIGIN || self.occupied(to, u32::MAX) || !self.test_ground(to) || self.bars_shades(to) {
+            if self.is_fire(to) || self.occupied(to, u32::MAX) || !self.test_ground(to) || self.bars_shades(to) {
                 continue;
             }
             self.settlers[i].pos = to;
@@ -925,7 +925,7 @@ impl World {
         };
         let (pos, at) = (self.shades[k].pos, self.settlers[i].pos);
         if pos.distance(at) != 1 {
-            let spots = at.neighbors().into_iter().filter(|&h| h != Hex::ORIGIN && !self.rocky(h));
+            let spots = at.neighbors().into_iter().filter(|&h| !self.is_fire(h) && !self.rocky(h));
             self.shades[k].pos = spots.min_by_key(|h| (h.distance(pos), h.q, h.r)).unwrap_or(pos);
         }
         let odds = self.odds(crate::odds::Chance::SlipFree) * self.shades[k].might / self.settlers[i].might()
@@ -1062,9 +1062,9 @@ impl World {
             return None;
         }
         let gloom = self.gloom();
-        self.lamps[1..]
+        self.lamps
             .iter()
-            .filter(|l| l.pos.distance(pos) <= THIRST_RANGE)
+            .filter(|l| !l.fire && l.pos.distance(pos) <= THIRST_RANGE)
             .filter_map(|l| Some((l.pos, l.radius(gloom)?)))
             .min_by_key(|(h, _)| (h.distance(pos), h.q, h.r))
     }
@@ -1114,7 +1114,7 @@ impl World {
         let next = pos
             .neighbors()
             .into_iter()
-            .filter(|&h| h != Hex::ORIGIN && !self.rocky(h) && (stuck || !self.bars_shades(h)))
+            .filter(|&h| !self.is_fire(h) && !self.rocky(h) && (stuck || !self.bars_shades(h)))
             .filter(|&h| hurts || bold || self.glare(h) == 0.0)
             .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
         if let Some(next) = next

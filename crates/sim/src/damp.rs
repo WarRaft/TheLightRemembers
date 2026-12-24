@@ -7,7 +7,7 @@
 
 use crate::lore::Truth;
 use crate::settler::{Garment, Wear};
-use crate::{Goal, Hex, Item, Settler, World};
+use crate::{Goal, Item, Settler, World};
 
 /// С такой мокрости вещь хочется снять и просушить.
 const SOGGY: f32 = 0.3;
@@ -74,12 +74,12 @@ impl World {
     }
 
     pub fn airing(&self) -> &[Airing] {
-        &self.airing
+        &self.yard.airing
     }
 
     /// Свободная палка у костра: плоды и одежда делят их поровну, кто первый.
     pub(crate) fn free_slot(&self) -> Option<u8> {
-        let taken = |k: u8| self.racks.iter().any(|r| r.slot == k) || self.airing.iter().any(|a| a.slot == k);
+        let taken = |k: u8| self.yard.racks.iter().any(|r| r.slot == k) || self.yard.airing.iter().any(|a| a.slot == k);
         (0..crate::spoil::RACKS).find(|&k| !taken(k))
     }
 
@@ -132,7 +132,7 @@ impl World {
             }
             return;
         }
-        if !s.holds(Truth::WetChills) || self.lamps[0].fuel <= 0.0 || self.free_slot().is_none() {
+        if !s.holds(Truth::WetChills) || self.fire().fuel <= 0.0 || self.free_slot().is_none() {
             return;
         }
         let wet = s.garments.iter().filter(|g| g.wet >= SOGGY && g.memory.is_none());
@@ -143,12 +143,12 @@ impl World {
 
     /// Снять вещь и повесить на палку у огня.
     pub(crate) fn air(&mut self, i: usize, wear: Wear) -> bool {
-        let (Some(slot), true) = (self.free_slot(), self.lamps[0].fuel > 0.0) else { return false };
+        let (Some(slot), true) = (self.free_slot(), self.fire().fuel > 0.0) else { return false };
         let s = &mut self.settlers[i];
         let Some(at) = s.garments.iter().position(|g| g.kind == wear && g.wet > 0.0) else { return false };
         let garment = s.garments.remove(at);
         let (owner, name) = (s.id, s.name);
-        self.airing.push(Airing { slot, owner, garment });
+        self.yard.airing.push(Airing { slot, owner, garment });
         self.stats.aired += 1;
         self.log(format!("{name}: {} сохнет у огня", wear.label()));
         true
@@ -156,28 +156,28 @@ impl World {
 
     /// Вещи на палках сохнут, пока горит огонь. Высохшую хозяин забирает, проходя мимо.
     pub(crate) fn air_out(&mut self) {
-        if self.lamps[0].fuel > 0.0 {
-            for a in &mut self.airing {
+        if self.fire().fuel > 0.0 {
+            for a in &mut self.yard.airing {
                 a.garment.wet = (a.garment.wet - DRY_ON_RACK).max(0.0);
             }
         }
         let mut k = 0;
-        while k < self.airing.len() {
-            let owner = self.airing[k].owner;
+        while k < self.yard.airing.len() {
+            let owner = self.yard.airing[k].owner;
             let Some(i) = self.settlers.iter().position(|s| s.id == owner) else {
                 // Хозяина нет: вещь остаётся ничьей и уходит в общий запас одежды.
-                let a = self.airing.remove(k);
-                self.wardrobe.push(Garment { wet: 0.0, ..a.garment });
+                let a = self.yard.airing.remove(k);
+                self.yard.wardrobe.push(Garment { wet: 0.0, ..a.garment });
                 continue;
             };
             let s = &self.settlers[i];
-            let near = s.pos.distance(Hex::ORIGIN) <= 1 && !s.asleep();
-            let kind = self.airing[k].garment.kind;
-            if self.airing[k].garment.wet > 0.0 || !near || s.wears(kind).is_some() {
+            let near = s.pos.distance(self.yard.pos) <= 1 && !s.asleep();
+            let kind = self.yard.airing[k].garment.kind;
+            if self.yard.airing[k].garment.wet > 0.0 || !near || s.wears(kind).is_some() {
                 k += 1;
                 continue;
             }
-            let a = self.airing.remove(k);
+            let a = self.yard.airing.remove(k);
             let s = &mut self.settlers[i];
             s.garments.push(a.garment);
             s.feel(("сухая одежда", 6.0), self.tick + 1_500);

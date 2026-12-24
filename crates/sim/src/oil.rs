@@ -43,7 +43,7 @@ impl Settler {
 impl World {
     /// Жирный плод, который не жалко: без еды ради света не остаются.
     pub(crate) fn fat_fruit(&self, s: &Settler) -> Option<(Fruit, u32)> {
-        if self.meals() < self.settlers.len() as f32 + 2.0 {
+        if self.meals() < self.folk() as f32 + 2.0 {
             return None;
         }
         let fruits = Item::foods().filter_map(|item| match item {
@@ -69,7 +69,7 @@ impl World {
 
     /// Хватит ли масла, чтобы лампу стоило зажигать.
     fn has_oil(&self) -> bool {
-        self.stock(Item::Oil) > 0 || self.dregs > OIL_FIRE / 2.0
+        self.stock(Item::Oil) > 0 || self.yard.dregs > OIL_FIRE / 2.0
     }
 
     /// Можно ли взять лампу вместо палки.
@@ -95,14 +95,14 @@ impl World {
             *self.stock_mut(Item::Oil) -= 1;
             return OIL_FIRE;
         }
-        std::mem::take(&mut self.dregs)
+        std::mem::take(&mut self.yard.dregs)
     }
 
     /// Слить несгоревшее обратно. Остатки копятся, пока не наберётся мера.
     pub(crate) fn decant(&mut self, fire: f32) {
-        self.dregs += fire;
-        while self.dregs >= OIL_FIRE {
-            self.dregs -= OIL_FIRE;
+        self.yard.dregs += fire;
+        while self.yard.dregs >= OIL_FIRE {
+            self.yard.dregs -= OIL_FIRE;
             *self.stock_mut(Item::Oil) += 1;
         }
     }
@@ -129,7 +129,7 @@ impl World {
     pub(crate) fn shelve_lamps(&mut self) {
         for i in 0..self.settlers.len() {
             let s = &self.settlers[i];
-            if s.lamp.is_some() && s.torch == 0 && s.pos.distance(Hex::ORIGIN) <= 1 {
+            if s.lamp.is_some() && s.torch == 0 && s.pos.distance(self.yard.pos) <= 1 {
                 self.stow_lamp(i);
             }
         }
@@ -286,12 +286,12 @@ impl World {
             return;
         };
         let carried: u32 = self.settlers.iter().map(|s| s.carried(Item::Oil)).sum();
-        let mut budget = (self.stock(Item::Oil) + carried) as f32 * OIL_FIRE + self.dregs;
+        let mut budget = (self.stock(Item::Oil) + carried) as f32 * OIL_FIRE + self.yard.dregs;
         let pressable = self.settlers.iter().any(|s| s.holds(Truth::Press) && self.fat_fruit(s).is_some());
         let was_given = |l: &crate::Lamp| self.forsaken.contains(&l.pos);
         let mut lamps: Vec<_> = self.lamps.iter().filter(|l| l.oil && !l.is_fire()).collect();
         lamps.sort_by_key(|l| {
-            (was_given(l), std::cmp::Reverse(self.worth(l.pos)), l.pos.distance(Hex::ORIGIN), l.pos.q, l.pos.r)
+            (was_given(l), std::cmp::Reverse(self.worth(l.pos)), self.to_fire(l.pos), l.pos.q, l.pos.r)
         });
         let mut given = Vec::new();
         for (k, lamp) in lamps.iter().enumerate() {

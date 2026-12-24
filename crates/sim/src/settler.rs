@@ -356,7 +356,12 @@ pub enum Goal {
     Beckon(Hex),
     /// Светить тому, у кого заняты обе руки.
     Escort(u32),
+    /// Заправить лампу и накормить костёр.
     Refuel(Hex),
+    Tend(Hex),
+    /// Развести второй костёр и перебраться к другому огню.
+    Kindle(Hex),
+    Move(Hex),
     Build(Hex),
     /// Обзавестись мебелью.
     Furnish(Piece, Hex),
@@ -414,7 +419,7 @@ impl Goal {
     /// Куда ведёт дорога.
     pub(crate) fn destination(self) -> Option<Hex> {
         match self {
-            Goal::Explore(_, h) => Some(h),
+            Goal::Explore(_, h) | Goal::Move(h) => Some(h),
             _ => self.target(),
         }
     }
@@ -426,6 +431,8 @@ impl Goal {
             | Goal::Probe(_, _, h)
             | Goal::Fell(h)
             | Goal::Refuel(h)
+            | Goal::Tend(h)
+            | Goal::Kindle(h)
             | Goal::Unmount(h)
             | Goal::Glean(h)
             | Goal::Build(h)
@@ -600,7 +607,10 @@ impl Goal {
             Goal::Escort(_) => "посветить",
             Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
-            Goal::Refuel(Hex::ORIGIN) => "накормить костёр",
+            Goal::Kindle(_) => "развести огонь здесь",
+            Goal::Move(Hex::ORIGIN) => "вернуться к старому костру",
+            Goal::Move(_) => "перебраться ко второму костру",
+            Goal::Tend(_) => "накормить костёр",
             Goal::Refuel(_) => "заправить лампу",
             Goal::Build(_) => "поставить свет",
             Goal::Furnish(Piece::Bed, _) => "обзавестись постелью",
@@ -654,6 +664,9 @@ pub struct Settler {
     pub face: u64,
     pub traits: [Trait; 2],
     pub pos: Hex,
+    /// У какого костра живёт.
+    pub hearth: Hex,
+    pub(crate) moved_at: u64,
     /// Нужды: 0 — всё хорошо, 100 — предел.
     pub hunger: f32,
     pub fatigue: f32,
@@ -835,6 +848,8 @@ impl Settler {
             // Подряд идущие люди получают разные характеры.
             traits: Trait::pair((offset + id as usize) as u64),
             pos,
+            hearth: Hex::ORIGIN,
+            moved_at: 0,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),
             loneliness: 30.0 + 30.0 * roll(2),

@@ -251,7 +251,7 @@ impl World {
 
     /// Дома ли этот человек и не спит ли.
     fn around(&self, id: u32) -> bool {
-        self.person(id).is_some_and(|o| !o.asleep() && o.pos.distance(Hex::ORIGIN) <= IN_SIGHT)
+        self.person(id).is_some_and(|o| !o.asleep() && o.pos.distance(self.yard.pos) <= IN_SIGHT)
     }
 }
 

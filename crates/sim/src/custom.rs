@@ -9,7 +9,6 @@
 //! Новенький обычая не знает, но подсаживается к остальным и перенимает его на себе.
 //! Повод прошёл, а обычай не сдержали — привычка слабеет, и со временем его забывают.
 
-use crate::hex::Hex;
 use crate::odds::Law;
 use crate::settler::Settler;
 use crate::social::PASTIMES;
@@ -257,7 +256,7 @@ impl World {
             return;
         }
         let busy: Vec<(usize, Way)> = (0..self.settlers.len())
-            .filter(|&i| !self.settlers[i].asleep() && self.settlers[i].pos.distance(Hex::ORIGIN) <= HOME)
+            .filter(|&i| !self.settlers[i].asleep() && self.settlers[i].pos.distance(self.yard.pos) <= HOME)
             .filter_map(|i| Some((i, Way::seen(&self.settlers[i])?)))
             .collect();
         let with = |&(i, way): &(usize, Way)| {
@@ -296,7 +295,7 @@ impl World {
     /// Кто зовёт остальных: тот, кому это помнится лучше всех, если есть кого звать и он сам свободен.
     fn caller(&self, occasion: Occasion) -> Option<(usize, Way)> {
         let free = |s: &Settler| {
-            !s.asleep() && s.carry.is_none() && self.is_safe(s.pos) && s.pos.distance(Hex::ORIGIN) <= HOME
+            !s.asleep() && s.carry.is_none() && self.is_safe(s.pos) && s.pos.distance(self.yard.pos) <= HOME
         };
         let ready = |i: &usize| {
             let s = &self.settlers[*i];
@@ -447,6 +446,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Hex;
 
     /// Трое у костра, и тьма только что отступила.
     fn three() -> World {

@@ -62,7 +62,7 @@ impl Settler {
 
 impl World {
     pub fn vats(&self) -> &[Vat] {
-        &self.vats
+        &self.yard.vats
     }
 
     /// Крепость браги из такого плода. Несладкое не бродит вовсе.
@@ -88,8 +88,8 @@ impl World {
     /// Бродит, пока тепло, а хмель понемногу выветривается.
     pub(crate) fn ferment(&mut self) {
         let span = self.law(crate::odds::Law::Ferments);
-        if self.lamps[0].fuel > 0.0 {
-            for vat in &mut self.vats {
+        if self.fire().fuel > 0.0 {
+            for vat in &mut self.yard.vats {
                 vat.done = (vat.done + 1.0 / span).min(1.0);
             }
         }
@@ -154,16 +154,16 @@ impl World {
             return;
         }
         let taken = |slot: u8| self.others_after(i, |g| g == Goal::Broach(slot)) > 0.0;
-        if let Some(vat) = self.vats.iter().find(|v| v.done >= 1.0 && !taken(v.slot)) {
+        if let Some(vat) = self.yard.vats.iter().find(|v| v.done >= 1.0 && !taken(v.slot)) {
             options.push((Goal::Broach(vat.slot), 0.41));
         }
         // Брагу ставят с излишка, а не вместо обеда.
-        let people = self.settlers.len();
+        let people = self.folk();
         let room = if s.master_of(Craft::Brewing) { VATS as usize } else { 1 };
         let busy = self.others_after(i, |g| g == Goal::Ferment) > 0.0;
-        let enough = self.cups() as usize + self.vats.len() * CUPS as usize >= people;
+        let enough = self.cups() as usize + self.yard.vats.len() * CUPS as usize >= people;
         let spare = self.meals() > 2.0 * people as f32 && self.stock(Item::Cane) >= VAT_CANE;
-        if busy || enough || !spare || !self.hot() || self.vats.len() >= room {
+        if busy || enough || !spare || !self.hot() || self.yard.vats.len() >= room {
             return;
         }
         let eager = if s.holds(Truth::Brew) { Some(0.35) } else { self.urge(s, Craft::Brewing) };
@@ -174,7 +174,7 @@ impl World {
 
     /// Выпить с остальными, с тоски или из любопытства.
     fn weigh_cup(&self, s: &Settler, options: &mut Vec<(Goal, f32)>) {
-        let feast = self.tick < self.feast_until;
+        let feast = self.tick < self.yard.feast_until;
         let rested = s.drank_at.is_none_or(|at| self.tick > at + THIRST_AGAIN || self.tick < at + FEAST_TICKS);
         let sorrow = s.strain > 55.0 || s.mood() < 30.0;
         let limit = if sorrow || s.is(Trait::Cheerful) && feast { SORROW } else { ENOUGH };
@@ -197,19 +197,19 @@ impl World {
 
     /// Заложить плоды в бамбук. Что подмешали и где поставили, видно сразу.
     pub(crate) fn set_vat(&mut self, i: usize, fruit: Fruit, n: u32) -> bool {
-        let slot = (0..VATS).find(|&k| self.vats.iter().all(|v| v.slot != k));
+        let slot = (0..VATS).find(|&k| self.yard.vats.iter().all(|v| v.slot != k));
         let sound = matches!(fruit.state, State::Fresh | State::Wilted) && n >= fruit.size.per_pot();
         let Some(slot) = slot.filter(|_| sound && self.stock(Item::Cane) >= VAT_CANE) else { return false };
         *self.stock_mut(Item::Cane) -= VAT_CANE;
         let ways = [self.hunch_at(i, Aspect::Leaven), self.hunch_at(i, Aspect::Warmth)];
-        self.vats.push(Vat { slot, kind: fruit.kind, ways, done: 0.0 });
+        self.yard.vats.push(Vat { slot, kind: fruit.kind, ways, done: 0.0 });
         true
     }
 
     /// Открыть и разлить.
     pub(crate) fn broach(&mut self, i: usize, slot: u8) -> bool {
-        let Some(k) = self.vats.iter().position(|v| v.slot == slot && v.done >= 1.0) else { return false };
-        let vat = self.vats.remove(k);
+        let Some(k) = self.yard.vats.iter().position(|v| v.slot == slot && v.done >= 1.0) else { return false };
+        let vat = self.yard.vats.remove(k);
         if !self.outcome(i, Craft::Brewing, &vat.ways) || self.strength(vat.kind).is_none() {
             return false;
         }
@@ -226,8 +226,8 @@ impl World {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let kick = 34.0 * self.strength(kind).unwrap_or(0.4);
         let news = !self.settlers[i].holds(Truth::Foams);
-        if now >= self.feast_until && !news && self.cups() > 0 {
-            self.feast_until = now + FEAST_TICKS;
+        if now >= self.yard.feast_until && !news && self.cups() > 0 {
+            self.yard.feast_until = now + FEAST_TICKS;
             self.settlers[i].speech = Some(("Кому пенного?", now + 40));
         }
         let s = &mut self.settlers[i];
@@ -353,7 +353,7 @@ impl World {
                 let aside = s.pos.neighbors()[(roll % 6) as usize];
                 let open = self.tiles.get(&aside).is_some_and(|t| t.terrain.passable());
                 // К огню и во тьму ноги всё же не несут.
-                if open && self.is_safe(aside) && !self.blocked(aside) && aside != Hex::ORIGIN {
+                if open && self.is_safe(aside) && !self.blocked(aside) && !self.is_fire(aside) {
                     self.settlers[i].pos = aside;
                     self.settlers[i].path.clear();
                 }

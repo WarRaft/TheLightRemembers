@@ -38,7 +38,7 @@ pub struct Rack {
 
 impl World {
     pub fn racks(&self) -> &[Rack] {
-        &self.racks
+        &self.yard.racks
     }
 
     /// Что лежит в запасе из еды: вид, состояние и сколько.
@@ -77,10 +77,10 @@ impl World {
 
     /// Запас портится понемногу.
     pub(crate) fn spoil(&mut self) {
-        let lit = self.lamps[0].fuel > 0.0;
+        let lit = self.fire().fuel > 0.0;
         // Сколько сохнет плод, решает мир.
         let span = self.law(crate::odds::Law::FruitDries);
-        for rack in self.racks.iter_mut().filter(|_| lit) {
+        for rack in self.yard.racks.iter_mut().filter(|_| lit) {
             rack.done = (rack.done + 1.0 / span).min(1.0);
         }
         if !self.tick.is_multiple_of(CHECK) {
@@ -113,7 +113,7 @@ impl World {
                 _ => {}
             }
         }
-        let near = |s: &Settler| s.pos.distance(Hex::ORIGIN) <= SIGHT && !s.asleep();
+        let near = |s: &Settler| s.pos.distance(self.yard.pos) <= SIGHT && !s.asleep();
         let seer = self.settlers.iter().position(|s| near(s) && !s.holds(Truth::Rots));
         if let Some(i) = seer.filter(|_| rotted) {
             self.discover(i, Truth::Rots, "наблюдение");
@@ -157,16 +157,21 @@ impl World {
             return;
         }
         let taken = |slot: u8| self.others_after(i, |g| g == Goal::TakeDown(slot)) > 0.0;
-        if let Some(rack) = self.racks.iter().find(|r| r.done >= 1.0 && !taken(r.slot)) {
+        if let Some(rack) = self.yard.racks.iter().find(|r| r.done >= 1.0 && !taken(r.slot)) {
             options.push((Goal::TakeDown(rack.slot), 0.42));
         }
         let busy = self.others_after(i, |g| g == Goal::Dry) > 0.0;
         // Пока не знают, что выйдет, хватает и одной палки.
         let room = if s.master_of(Craft::Drying) { RACKS as usize } else { 1 };
-        let people = self.settlers.len() as f32;
+        let people = self.folk() as f32;
         // Впрок сушат не без меры: на чёрный день хватит и нескольких обедов на каждого.
         let dried = Item::foods().filter(|i| i.state() == State::Dried).map(|i| self.stock(i)).sum::<u32>() as f32;
-        if busy || dried >= PUT_BY * people || self.racks.len() >= room || !self.hot() || self.meals() <= 1.3 * people {
+        if busy
+            || dried >= PUT_BY * people
+            || self.yard.racks.len() >= room
+            || !self.hot()
+            || self.meals() <= 1.3 * people
+        {
             return;
         }
         // Мысль приходит тому, кто видел, что делает с плодом огонь.
@@ -185,17 +190,17 @@ impl World {
     pub(crate) fn hang(&mut self, i: usize, fruit: Fruit, n: u32) -> bool {
         let sound = matches!(fruit.state, State::Fresh | State::Wilted);
         let slot = self.free_slot();
-        let (Some(slot), true) = (slot, sound && n > 0 && self.lamps[0].fuel > 0.0) else { return false };
+        let (Some(slot), true) = (slot, sound && n > 0 && self.fire().fuel > 0.0) else { return false };
         let way = self.hunch_at(i, Aspect::Slice);
-        self.racks.push(Rack { slot, fruit, n, way, done: 0.0 });
+        self.yard.racks.push(Rack { slot, fruit, n, way, done: 0.0 });
         true
     }
 
     /// Снять с палки. Теперь видно, высохло ли оно, а где хранить, решают тут же.
     pub(crate) fn take_down(&mut self, i: usize, slot: u8) -> bool {
-        let ready = self.racks.iter().position(|r| r.slot == slot && r.done >= 1.0);
+        let ready = self.yard.racks.iter().position(|r| r.slot == slot && r.done >= 1.0);
         let Some(k) = ready.filter(|_| self.settlers[i].carry.is_none()) else { return false };
-        let rack = self.racks.remove(k);
+        let rack = self.yard.racks.remove(k);
         let store = self.hunch_at(i, Aspect::Store);
         if !self.outcome(i, Craft::Drying, &[rack.way, store]) {
             return false;
@@ -216,7 +221,7 @@ impl World {
             let tile = self.tiles.get(&h).filter(|t| t.terrain.passable() && t.heap.is_empty())?;
             let top = tile.top().filter(|c| c.matter == Matter::Turf && c.grade < 2)?;
             let bed = wise && tile.crop.is_some();
-            let far = h.distance(Hex::ORIGIN);
+            let far = h.distance(self.yard.pos);
             (far >= 3 && self.is_safe(h) && !self.built_on(h)).then_some((bed, far, top.grade, h.q, h.r))
         };
         near.into_iter().filter_map(soil).max().map(|x| Hex::new(x.3, x.4))

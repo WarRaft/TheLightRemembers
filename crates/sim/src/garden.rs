@@ -123,7 +123,7 @@ impl World {
 
     /// Сколько у дома растёт посаженного и дикого: по кусту на человека хватает.
     pub(crate) fn garden(&self) -> usize {
-        let home = |h: &Hex| h.distance(Hex::ORIGIN) <= HOME_RADIUS;
+        let home = |h: &Hex| h.distance(self.yard.pos) <= HOME_RADIUS;
         self.tiles.iter().filter(|(h, t)| home(h) && t.crop.is_some()).count()
     }
 
@@ -132,7 +132,7 @@ impl World {
         let table = self.table().or_else(|| self.table_spot());
         let home = self.around_fire(HOME_RADIUS);
         let wise = s.holds(Truth::RichSoil);
-        let spots = home.iter().filter(|h| h.distance(Hex::ORIGIN) >= 3 && self.arable(**h));
+        let spots = home.iter().filter(|h| h.distance(self.yard.pos) >= 3 && self.arable(**h));
         let spots = spots.filter(|h| table.is_none_or(|t| t.distance(**h) > 1));
         let grade = |h: Hex| self.tiles[&h].top().map_or(0, |c| c.grade);
         let kin = |h: Hex| {
@@ -152,7 +152,7 @@ impl World {
 
     /// Самый тёмный сорт, которого в запасе хватит на слой.
     fn finest(&self, matter: Matter) -> Option<u8> {
-        (0..3u8).rev().find(|&grade| self.cubes[Cube { matter, grade }.index()] >= LAYER)
+        (0..3u8).rev().find(|&grade| self.yard.cubes[Cube { matter, grade }.index()] >= LAYER)
     }
 
     /// Где накопать сорта темнее `than`: сперва самого тёмного, а из одинакового ближнего.
@@ -173,7 +173,7 @@ impl World {
         if matches!(s.goal, Goal::Sow(_)) {
             return options.push((s.goal, 0.6));
         }
-        let people = self.settlers.len();
+        let people = self.folk();
         let tending = |g| matches!(g, Goal::Sow(_) | Goal::Lay(_) | Goal::Gather(Item::Cube(Matter::Turf), _));
         if s.carry.is_some() || self.is_high() || self.others_after(i, tending) > 0.0 {
             return;

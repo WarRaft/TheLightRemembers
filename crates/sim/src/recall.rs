@@ -136,7 +136,7 @@ impl World {
         let near = |o: &Settler| o.id != s.id && !o.asleep() && self.is_safe(o.pos) && o.pos.distance(s.pos) <= SIGHT;
         // Песню поют для кого-то: чем больше своих рядом, тем охотнее. Когда все разошлись, её берегут.
         let company = self.settlers.iter().filter(|o| near(o)).count().min(4);
-        if company < COMPANY.min(self.settlers.len() - 1) {
+        if company < COMPANY.min(self.folk() - 1) {
             return;
         }
         let dear = self.bond(s.id, f.id).max(0.0) / 100.0;

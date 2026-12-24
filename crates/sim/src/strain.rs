@@ -65,7 +65,7 @@ impl World {
         let safe = self.is_safe(self.settlers[i].pos);
         let racket = self.annoyance(&self.settlers[i]);
         // Пока опасно, люди держатся: срываются потом.
-        let holding = !safe || self.is_high() || self.lamps[0].fuel < 6.0;
+        let holding = !safe || self.is_high() || self.fire().fuel < 6.0;
         let s = &mut self.settlers[i];
         let over = |need: f32, rate: f32| if need > 85.0 { rate } else { 0.0 };
         let own = |m: &&crate::settler::Moodlet| !crate::spirit::WEATHER.contains(&m.label);

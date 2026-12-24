@@ -95,6 +95,10 @@ pub enum Action {
     Unmount(Hex),
     /// Отломить светящийся кусок трухлявого бревна.
     Glean(Hex),
+    /// Поджечь сложенные дрова на новом месте.
+    Kindle(Hex),
+    /// Поселиться у другого костра.
+    Settle(Hex),
     /// Открыть перебродившее.
     Broach(u8),
     /// Выпить кружку пенного.
@@ -230,6 +234,8 @@ enum Fact {
 /// Мир глазами планировщика: что изменится, когда план дойдёт до этого места.
 struct Sketch<'a> {
     who: &'a Settler,
+    /// Его костёр.
+    home: Hex,
     pos: Hex,
     /// Насколько `pos` неточна: «где-то в стольких шагах отсюда».
     slack: u32,
@@ -334,7 +340,7 @@ impl Sketch<'_> {
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
-                self.stoked |= into == Into::Lamp(Hex::ORIGIN);
+                self.stoked |= into == Into::Lamp(self.home);
                 self.kiln |= matches!(into, Into::Kiln(_));
                 self.coaled |= matches!(action, Action::Put(Item::Char, ..));
             }
@@ -390,13 +396,13 @@ impl Sketch<'_> {
 impl Action {
     /// Нужна ли для действия эта вещь в руках.
     pub(crate) fn uses(self, item: Item) -> bool {
-        self.needs().iter().any(|f| matches!(f, Fact::Holding(it, _) if *it == item))
+        self.needs(Hex::ORIGIN).iter().any(|f| matches!(f, Fact::Holding(it, _) if *it == item))
     }
 
     /// Что должно быть правдой, чтобы взяться за действие. Порядок важен:
-    /// сначала добыть вещь, потом нести её к месту.
-    fn needs(self) -> Vec<Fact> {
-        const BY_FIRE: Fact = Fact::Near(Hex::ORIGIN, 1);
+    /// сначала добыть вещь, потом нести её к месту. `home` — костёр, у которого живут.
+    fn needs(self, home: Hex) -> Vec<Fact> {
+        let by_fire = Fact::Near(home, 1);
         match self {
             Action::Go { .. }
             | Action::Approach(_)
@@ -427,12 +433,12 @@ impl Action {
             }
             Action::Give(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Break(_) => vec![],
-            Action::Take(..) => vec![Fact::HandsFree, BY_FIRE],
+            Action::Take(..) => vec![Fact::HandsFree, by_fire],
             Action::Put(item, n, into) => {
                 let place = if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) | Into::Soil(hex) = into {
                     hex
                 } else {
-                    Hex::ORIGIN
+                    home
                 };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
@@ -441,25 +447,25 @@ impl Action {
             }
             Action::Extract(tool, thing, hex) => vec![Fact::Armed(tool), Fact::Near(hex, thing.reach())],
             // Сперва тесло, потом поленья: за рудой с охапкой не ходят.
-            Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), BY_FIRE],
-            Action::Arm => vec![BY_FIRE],
-            Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), BY_FIRE],
+            Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), by_fire],
+            Action::Arm => vec![by_fire],
+            Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), by_fire],
             Action::TakeDown(_) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
-                vec![Fact::HandsFree, BY_FIRE]
+                vec![Fact::HandsFree, by_fire]
             }
             Action::Unearth(hex) | Action::Unmount(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Brood => vec![],
             Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
-            Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 2)],
-            Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), BY_FIRE],
-            Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), BY_FIRE],
-            Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(home, 2)],
+            Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), by_fire],
+            Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), by_fire],
+            Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, by_fire],
             Action::Stoke => vec![Fact::Coal, Fact::ByStoke],
             // Топят в последнюю очередь: пока ходят за рудой, печь прогорела бы впустую.
             Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, Fact::Fired, Fact::ByForge],
-            Action::Press(fruit, n) => vec![Fact::Armed(Tool::Stone), Fact::Holding(Item::Fruit(fruit), n), BY_FIRE],
-            Action::Lamp => vec![Fact::Roped, Fact::Hot, Fact::Holding(CLAY, 1), BY_FIRE],
-            Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, BY_FIRE],
+            Action::Press(fruit, n) => vec![Fact::Armed(Tool::Stone), Fact::Holding(Item::Fruit(fruit), n), by_fire],
+            Action::Lamp => vec![Fact::Roped, Fact::Hot, Fact::Holding(CLAY, 1), by_fire],
+            Action::Haft => vec![Fact::Bladed, Fact::Armed(Tool::Stick), Fact::Roped, by_fire],
             Action::Refit(piece, hex, make) => {
                 let (item, n) = piece.cost(make);
                 let rope = (make == Make::Cane).then_some(Fact::Roped);
@@ -471,35 +477,36 @@ impl Action {
                 rope.into_iter().chain([Fact::Holding(item, n), Fact::Near(hex, 1)]).collect()
             }
             Action::Hoist(hex) => vec![Fact::Near(hex, 1)],
-            Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), BY_FIRE],
+            Action::Lash => vec![Fact::Roped, Fact::Holding(Item::Cane, 2), by_fire],
             Action::Shift(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
-            Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), BY_FIRE],
-            Action::Glean(hex) => vec![Fact::Near(hex, 1)],
+            Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), by_fire],
+            Action::Glean(hex) | Action::Kindle(hex) => vec![Fact::Near(hex, 1)],
+            Action::Settle(fire) => vec![Fact::Near(fire, 2)],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
-            Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), BY_FIRE],
+            Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), by_fire],
             Action::Harden => vec![Fact::HandsFree, Fact::Fired, Fact::ByForge],
             Action::Pick(_, hex) | Action::PickUp(hex) => {
                 vec![Fact::Near(hex, 0)]
             }
             Action::Sew(wear) => {
                 let (item, n) = wear.cost();
-                vec![Fact::Holding(item, n), BY_FIRE]
+                vec![Fact::Holding(item, n), by_fire]
             }
-            Action::PutOn(wear) => vec![Fact::HandsFree, Fact::Sewn(wear), BY_FIRE],
-            Action::Air(_) => vec![Fact::HandsFree, BY_FIRE],
-            Action::WarmUp => vec![Fact::Near(Hex::ORIGIN, 2)],
+            Action::PutOn(wear) => vec![Fact::HandsFree, Fact::Sewn(wear), by_fire],
+            Action::Air(_) => vec![Fact::HandsFree, by_fire],
+            Action::WarmUp => vec![Fact::Near(home, 2)],
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
-                vec![Fact::Near(Hex::ORIGIN, 2)]
+                vec![Fact::Near(home, 2)]
             }
             Action::Pastime(_) => vec![],
             Action::Eat(item) => vec![Fact::Holding(item, 1)],
-            Action::Sleep => vec![Fact::Near(Hex::ORIGIN, 4)],
-            Action::Cook => vec![Fact::PotFilled, Fact::FireStoked, Fact::HandsFree, BY_FIRE],
-            Action::LightTorch | Action::DouseTorch => vec![BY_FIRE],
+            Action::Sleep => vec![Fact::Near(home, 4)],
+            Action::Cook => vec![Fact::PotFilled, Fact::FireStoked, Fact::HandsFree, by_fire],
+            Action::LightTorch | Action::DouseTorch => vec![by_fire],
             Action::Search(..) => vec![Fact::HandsFree, Fact::TorchLit],
             Action::Build(item, hex) => vec![Fact::Holding(item, 1), Fact::Near(hex, 1)],
             Action::Craft(piece, hex) => {
@@ -513,7 +520,7 @@ impl Action {
     /// Какие части тела занимает действие.
     pub fn slots(self) -> Slots {
         match self {
-            Action::Go { .. } | Action::Approach(_) | Action::Linger => Slots::LEGS,
+            Action::Go { .. } | Action::Approach(_) | Action::Linger | Action::Settle(_) => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) => Slots::LEGS.and(Slots::HEAD),
             Action::Take(..) | Action::Arm | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
@@ -527,6 +534,7 @@ impl Action {
             | Action::Unearth(_)
             | Action::Unmount(_)
             | Action::Glean(_)
+            | Action::Kindle(_)
             | Action::TakeDown(_)
             | Action::Broach(_)
             | Action::Quaff(_)
@@ -652,6 +660,8 @@ impl Action {
             Action::Bear(_) => "нести",
             Action::Unmount(_) => "снимать",
             Action::Glean(_) => "отламывать",
+            Action::Kindle(_) => "разводить",
+            Action::Settle(_) => "устроиться",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
             Action::Shout => "кричать",
@@ -676,7 +686,7 @@ impl Action {
     pub fn object(self, world: &World) -> String {
         let name = |id| world.person(id).map_or("никто", |p| p.name).to_string();
         match self {
-            Action::Go { to: Hex::ORIGIN, .. } => "костёр".into(),
+            Action::Go { to, .. } if world.is_fire(to) => "костёр".into(),
             Action::Go { to, .. } => match world.furniture_at(to) {
                 Some(f) => f.piece.label().into(),
                 None if world.tablet_at(to).is_some() => "резная доска".into(),
@@ -687,7 +697,7 @@ impl Action {
                 let place = match into {
                     Into::Stock => "запас",
                     Into::Pot => "горшок",
-                    Into::Lamp(Hex::ORIGIN) => "костёр",
+                    Into::Lamp(hex) if world.is_fire(hex) => "костёр",
                     Into::Lamp(_) => "лампу",
                     Into::Kiln(_) => "печь",
                     Into::Mound(_) => "кучу",
@@ -758,6 +768,8 @@ impl Action {
             Action::Bear(_) => "тело на свет".into(),
             Action::Unmount(_) => "лампу".into(),
             Action::Glean(_) => "гнилушку".into(),
+            Action::Kindle(_) => "костёр".into(),
+            Action::Settle(_) => "у огня".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -796,8 +808,8 @@ impl World {
             // С огарком во тьму не выходят, но уже ушедшие идут с тем, что есть.
             // Новый факел берут от огня. Если он почти погас, идут с тем, что есть.
             fresh_torch: s.torch > TORCH_TICKS / 2
-                || (s.torch > 0 && (!self.is_safe(s.pos) || self.lamps[0].fuel <= TORCH_MIN_FUEL)),
-            pot: self.pot.is_some(),
+                || (s.torch > 0 && (!self.is_safe(s.pos) || self.fire().fuel <= TORCH_MIN_FUEL)),
+            pot: self.yard.pot.is_some(),
             recipe: if goal == Goal::Cook { self.pot_choice(s) } else { None },
             stoked: false,
             hot: self.hot(),
@@ -818,6 +830,7 @@ impl World {
             blade: s.blade.is_some(),
             adze: s.adze.is_some(),
             who: s,
+            home: self.yard.pos,
             chipper: s.holds(Truth::Yields(Tool::Stone, Thing::Rock)),
             twister: s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)),
             binder: s.holds(Truth::Axe) && self.makes(s, Craft::Binding),
@@ -854,7 +867,7 @@ impl World {
         Some(match goal {
             // Кто любит стряпать, тот и без дела крутится у горшка.
             Goal::Idle if s.favourite == Some(Pursuit::Cooking) && self.is_safe(s.pos) => {
-                vec![Fact::Near(Hex::ORIGIN, 1)]
+                vec![Fact::Near(self.yard.pos, 1)]
             }
             Goal::Idle => vec![],
             Goal::Eat => {
@@ -875,7 +888,7 @@ impl World {
             // Без горшка не варят.
             Goal::Cook if self.crock().is_none() => return None,
             Goal::Cook => vec![Fact::Done(Action::Cook)],
-            Goal::Return => vec![Fact::HandsFree, Fact::Near(Hex::ORIGIN, 1), Fact::TorchOut],
+            Goal::Return => vec![Fact::HandsFree, Fact::Near(self.yard.pos, 1), Fact::TorchOut],
             // Кто знает примету, к дереву на тёмной кромке без огня не подходит: там может ждать тень.
             // Но когда гаснет костёр, за палками идут и так: зажечь факел больше не от чего.
             Goal::Gather(Item::Wood(Cut::Stick), hex)
@@ -980,7 +993,7 @@ impl World {
             Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
-            Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(Hex::ORIGIN)))],
+            Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(self.yard.pos)))],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],
@@ -993,7 +1006,7 @@ impl World {
             Goal::Gathering => {
                 let place = match self.seat_for(s) {
                     Some(seat) => Fact::Near(seat, 0),
-                    None => Fact::Near(Hex::ORIGIN, 2),
+                    None => Fact::Near(self.yard.pos, 2),
                 };
                 vec![place, Fact::Done(Action::Linger)]
             }
@@ -1011,6 +1024,14 @@ impl World {
                 torch.into_iter().chain([Fact::HandsFree, Fact::Done(Action::Unmount(hex))]).collect()
             }
             Goal::Glean(hex) => vec![Fact::Done(Action::Glean(hex))],
+            Goal::Kindle(hex) => vec![Fact::Done(Action::Kindle(hex))],
+            Goal::Move(fire) => {
+                let load = self.move_load(s, fire).map(|(item, n)| Fact::Holding(item, n));
+                // Свет двух костров сошёлся — идут и без факела.
+                let lit = self.lit_around(fire, u32::MAX).contains(&s.pos);
+                let torch = (!lit).then_some(Fact::TorchLit);
+                load.into_iter().chain(torch).chain([Fact::Done(Action::Settle(fire))]).collect()
+            }
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]
@@ -1050,7 +1071,7 @@ impl World {
             Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
             Goal::Beckon(hex) => vec![Fact::Near(hex, 0), Fact::Done(Action::Beckon)],
             Goal::Escort(id) => vec![Fact::Beside(Who::Person(id))],
-            Goal::Refuel(hex) => {
+            Goal::Refuel(hex) | Goal::Tend(hex) => {
                 let lamp = self.lamps.iter().find(|l| l.pos == hex)?;
                 if lamp.oil {
                     let have = self.stock(Item::Oil).max(s.carried(Item::Oil)).min(Item::Oil.fits(s.free_hands()));
@@ -1068,7 +1089,7 @@ impl World {
             Goal::Furnish(piece, hex) => vec![Fact::Done(Action::Craft(piece, hex))],
             Goal::Flee => {
                 let haven = self.haven_for(s);
-                vec![haven.map_or(Fact::Near(Hex::ORIGIN, 1), |h| Fact::Near(h, 0))]
+                vec![haven.map_or(Fact::Near(self.yard.pos, 1), |h| Fact::Near(h, 0))]
             }
         })
     }
@@ -1084,7 +1105,7 @@ impl World {
                 Fact::Coaled(self.furnace()?.pos)
             }
             Fact::ByForge => Fact::Near(self.forge_place(), 1),
-            Fact::ByStoke => Fact::Near(Hex::ORIGIN, 1),
+            Fact::ByStoke => Fact::Near(self.yard.pos, 1),
             other => other,
         };
         let already = match fact {
@@ -1101,7 +1122,7 @@ impl World {
             return Some(());
         }
         let action = self.way_to(fact, sketch)?;
-        for need in action.needs() {
+        for need in action.needs(self.yard.pos) {
             self.satisfy(need, sketch)?;
         }
         sketch.apply(action);
@@ -1110,7 +1131,7 @@ impl World {
 
     /// Палкой ветки сбивают быстрее, если об этом знают и палка под рукой.
     fn stick_tool(&self, s: &Settler) -> Tool {
-        let at_hand = s.has_stick || (s.pos.distance(Hex::ORIGIN) <= 6 && self.stock(Item::Wood(Cut::Stick)) > 4);
+        let at_hand = s.has_stick || (s.pos.distance(self.yard.pos) <= 6 && self.stock(Item::Wood(Cut::Stick)) > 4);
         let knows = s.holds(Truth::Yields(Tool::Stick, Thing::Tree));
         if at_hand && knows && self.is_safe(s.pos) | s.has_stick { Tool::Stick } else { Tool::Hand }
     }
@@ -1170,13 +1191,13 @@ impl World {
             Fact::FireStoked | Fact::Hot => {
                 // На слабом огне не сваришь: сперва его раздувают.
                 if !sketch.hot {
-                    let lack = STEADY + 3.0 - self.lamps[0].fuel;
+                    let lack = STEADY + 3.0 - self.fire().fuel;
                     let (cut, n) = self.fuel_for(sketch.who, lack)?;
-                    return Some(Action::Put(Item::Wood(cut), n, Into::Lamp(Hex::ORIGIN)));
+                    return Some(Action::Put(Item::Wood(cut), n, Into::Lamp(self.yard.pos)));
                 }
                 let have = |cut: &Cut| self.stock(Item::Wood(*cut)) > 0;
                 let cut = [Cut::Stick, Cut::Billet].into_iter().find(have)?;
-                Action::Put(Item::Wood(cut), 1, Into::Lamp(Hex::ORIGIN))
+                Action::Put(Item::Wood(cut), 1, Into::Lamp(self.yard.pos))
             }
             Fact::KilnLit(hex) => {
                 let (cut, n) = self.fuel_for(sketch.who, FIREBOX_LOAD)?;
@@ -1200,7 +1221,7 @@ impl World {
     pub(crate) fn haven_for(&self, s: &Settler) -> Option<Hex> {
         let near = self.haven(s.pos);
         let need = s.hunger.max(s.thirst) - 50.0;
-        if need <= 0.0 || near.is_none_or(|h| self.around_fire(u32::MAX).contains(&h)) {
+        if need <= 0.0 || near.is_none_or(|h| self.around_fires().contains(&h)) {
             return near;
         }
         let home = self.refuge(s.pos, ISLAND_PENALTY + need as u32)?;
@@ -1212,7 +1233,7 @@ impl World {
     }
 
     fn refuge(&self, from: Hex, island: u32) -> Option<Hex> {
-        let home = self.around_fire(u32::MAX);
+        let home = self.around_fires();
         // Освещённая скала — тоже свет, но на неё не взобраться.
         let open = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain.passable()) && !self.blocked(**h);
         // Считают шаги, а не расстояние: по прямой ближе может быть берег за озером.
@@ -1232,7 +1253,7 @@ impl World {
     fn lonely_spot(&self, s: &Settler) -> Option<Hex> {
         let gap = |h: Hex| self.settlers.iter().filter(|o| o.id != s.id).map(|o| o.pos.distance(h)).min().unwrap_or(0);
         let near = self.reachable(s.pos, false).into_keys();
-        near.filter(|&h| h.distance(Hex::ORIGIN) <= 6).max_by_key(|&h| (gap(h), h.q, h.r))
+        near.filter(|&h| h.distance(self.yard.pos) <= 6).max_by_key(|&h| (gap(h), h.q, h.r))
     }
 
     pub(crate) fn whereabouts(&self, who: Who) -> Option<Hex> {

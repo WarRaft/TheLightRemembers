@@ -200,7 +200,7 @@ fn spread(pile: &Logs, rows: u32) -> Vec<Breed> {
 impl World {
     /// Какие породы лежат в запасе.
     pub fn stocked_breeds(&self, cut: Cut, rows: u32) -> Vec<Breed> {
-        spread(&self.woodpile[cut as usize], rows)
+        spread(&self.yard.woodpile[cut as usize], rows)
     }
 
     /// Сколько дерева в запасе, если мерить огнём. Доски жечь жалко.
@@ -235,13 +235,13 @@ impl World {
         if std::mem::take(&mut self.settlers[i].has_stick) {
             return true;
         }
-        let pile = &mut self.woodpile[Cut::Stick as usize];
+        let pile = &mut self.yard.woodpile[Cut::Stick as usize];
         self.settlers[i].choose(pile, 1, false).iter().sum::<u32>() > 0
     }
 
     /// Взять дерево из общей кучи.
     pub(crate) fn take_logs(&mut self, i: usize, cut: Cut, n: u32, for_fire: bool) {
-        let logs = self.settlers[i].choose(&mut self.woodpile[cut as usize], n, for_fire);
+        let logs = self.settlers[i].choose(&mut self.yard.woodpile[cut as usize], n, for_fire);
         self.settlers[i].logs = logs;
     }
 

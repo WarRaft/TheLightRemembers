@@ -6,6 +6,7 @@
 use crate::act::ROPE_FIBER;
 use crate::lore::{Thing, Tool};
 use crate::plan::Action;
+use crate::yard::SPAN;
 use crate::{Cut, Hex, Item, Settler, Slots, Truth, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,13 +89,21 @@ impl World {
         self.furniture.iter().find(|f| f.pos == hex)
     }
 
+    /// Стол, что стоит неподалёку, у какого бы костра это ни было.
+    pub fn table_by(&self, hex: Hex) -> Option<Hex> {
+        let tables = self.furniture.iter().filter(|f| f.piece == Piece::Table).map(|f| f.pos);
+        tables.filter(|t| t.distance(hex) <= 2 * SPAN).min_by_key(|t| (t.distance(hex), t.q, t.r))
+    }
+
     pub fn table(&self) -> Option<Hex> {
-        self.furniture.iter().find(|f| f.piece == Piece::Table).map(|f| f.pos)
+        self.furniture.iter().find(|f| f.piece == Piece::Table && self.in_yard(f.pos)).map(|f| f.pos)
     }
 
     /// Вещь этого человека, пусть и недоделанная.
     pub fn owned(&self, id: u32, piece: Piece) -> Option<&Furniture> {
-        self.furniture.iter().find(|f| f.piece == piece && f.owner == Some(id))
+        let home = self.person(id).map_or(self.yard.pos, |s| s.hearth);
+        let here = |f: &Furniture| self.yards.is_empty() || f.pos.distance(home) <= SPAN;
+        self.furniture.iter().find(|f| f.piece == piece && f.owner == Some(id) && here(f))
     }
 
     pub(crate) fn is_bench(&self, hex: Hex) -> bool {
@@ -123,7 +132,9 @@ impl World {
     pub(crate) fn seat_for(&self, s: &Settler) -> Option<Hex> {
         self.furniture
             .iter()
-            .filter(|f| f.piece == Piece::Bench && self.is_safe(f.pos) && !self.occupied(f.pos, s.id))
+            .filter(|f| {
+                f.piece == Piece::Bench && self.in_yard(f.pos) && self.is_safe(f.pos) && !self.occupied(f.pos, s.id)
+            })
             .filter(|f| !self.spoken_for(s, f.pos))
             .min_by_key(|f| {
                 let foe = |o: &Settler| o.pos.distance(f.pos) <= 1 && o.id != s.id && self.avoids(s, o.id);
@@ -144,9 +155,10 @@ impl World {
         let id = self.settlers[i].id;
         for piece in [Piece::Bed, Piece::Bench] {
             if self.owned(id, piece).is_none()
-                && let Some(f) = self.furniture.iter_mut().find(|f| f.piece == piece && f.owner.is_none())
+                && let Some(k) =
+                    self.furniture.iter().position(|f| f.piece == piece && f.owner.is_none() && self.in_yard(f.pos))
             {
-                f.owner = Some(id);
+                self.furniture[k].owner = Some(id);
             }
         }
     }
@@ -166,7 +178,7 @@ impl World {
 
     /// Что ещё не из досок: у кого тесло, тот перебирает для всех, начиная со стола.
     pub(crate) fn rough(&self) -> Option<(Piece, Hex)> {
-        let rough = self.furniture.iter().filter(|f| f.make != Make::Plank && f.done);
+        let rough = self.furniture.iter().filter(|f| f.make != Make::Plank && f.done && self.in_yard(f.pos));
         let order = |p| [Piece::Table, Piece::Bench, Piece::Bed].iter().position(|&x| x == p);
         rough.min_by_key(|f| order(f.piece)).map(|f| (f.piece, f.pos))
     }
@@ -174,6 +186,7 @@ impl World {
     /// Чья лежанка просится на бамбук: сперва своя, потом чужие.
     pub(crate) fn lowly(&self, s: &Settler) -> Option<Hex> {
         let beds = self.furniture.iter().filter(|f| f.piece == Piece::Bed && f.make == Make::Grass && f.done);
+        let beds = beds.filter(|f| self.in_yard(f.pos));
         let key = |f: &&Furniture| (f.owner != Some(s.id), f.pos.q, f.pos.r);
         beds.filter(|f| !self.occupied(f.pos, s.id)).min_by_key(key).map(|f| f.pos)
     }
@@ -229,7 +242,7 @@ impl World {
                 around
                     .into_iter()
                     .filter(|&h| self.vacant(h) && home.contains(&h))
-                    .min_by_key(|h| (h.distance(Hex::ORIGIN), h.distance(s.pos), h.q, h.r))
+                    .min_by_key(|h| (h.distance(self.yard.pos), h.distance(s.pos), h.q, h.r))
             }
         }
     }
@@ -237,7 +250,7 @@ impl World {
     /// Ровное свободное место. У самого огня не строят: там готовят и греются.
     pub(crate) fn vacant(&self, hex: Hex) -> bool {
         let open = |t: &crate::Tile| t.plain() && t.heap.is_empty();
-        hex.distance(Hex::ORIGIN) >= 2
+        self.to_fire(hex) >= 2
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)
             && self.furniture_at(hex).is_none()
@@ -260,7 +273,7 @@ impl World {
         let cosy = |h: Hex| {
             let neighbours = self.furniture.iter().filter(|f| f.piece == Piece::Bed && f.pos.distance(h) <= 2);
             let company: f32 = neighbours.filter_map(|f| f.owner).map(|o| self.bond(s.id, o) / 100.0).sum();
-            let quiet = match h.distance(Hex::ORIGIN) {
+            let quiet = match h.distance(self.yard.pos) {
                 3 => 0.5,
                 2 => 0.0,
                 // Дальше от огня — только от тесноты.
@@ -271,9 +284,9 @@ impl World {
             let hush = if s.holds(Truth::SleepApart) { 8.0 * self.hubbub_at(h) } else { 0.0 };
             company + quiet + 0.4 * taste - hush
         };
-        ring(2)
-            .chain(ring(3))
-            .chain(ring(HOME_RADIUS as i32))
+        ring(self.yard.pos, 2)
+            .chain(ring(self.yard.pos, 3))
+            .chain(ring(self.yard.pos, HOME_RADIUS as i32))
             .filter(|&h| self.vacant(h) && home.contains(&h) && table.is_none_or(|t| t.distance(h) > 1))
             .max_by(|&a, &b| cosy(a).total_cmp(&cosy(b)))
     }
@@ -283,7 +296,7 @@ impl World {
     pub(crate) fn table_spot(&self) -> Option<Hex> {
         let open = |h: Hex| self.tiles.get(&h).is_some_and(|t| t.terrain.passable()) && !self.blocked(h);
         let home = self.around_fire(HOME_RADIUS);
-        ring(3)
+        ring(self.yard.pos, 3)
             .filter(|&h| self.vacant(h) && home.contains(&h) && self.settlers.iter().all(|s| s.pos != h))
             .filter(|h| {
                 // Свободные соседи идут одной дугой — значит обойти можно всегда.
@@ -298,9 +311,9 @@ impl World {
 }
 
 /// Гексы ровно в стольких шагах от костра.
-fn ring(radius: i32) -> impl Iterator<Item = Hex> {
+fn ring(centre: Hex, radius: i32) -> impl Iterator<Item = Hex> {
     let side = -radius..=radius;
     side.clone()
-        .flat_map(move |q| side.clone().map(move |r| Hex::new(q, r)))
-        .filter(move |h| h.distance(Hex::ORIGIN) == radius as u32)
+        .flat_map(move |q| side.clone().map(move |r| Hex::new(centre.q + q, centre.r + r)))
+        .filter(move |h| h.distance(centre) == radius as u32)
 }

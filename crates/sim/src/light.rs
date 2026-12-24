@@ -7,7 +7,6 @@
 
 use crate::hex::HexSet;
 use crate::lore::Truth;
-use crate::mind::way_back;
 use crate::odds::Law;
 use crate::settler::{TORCH_TICKS, Trait};
 use crate::{Goal, Hex, Settler, Tile, World};
@@ -37,7 +36,7 @@ impl World {
     /// Взять ли в дорогу факел, хотя есть лампа. Кто ещё не видел, чем они отличаются, берёт лампу: она горит дольше палки.
     pub(crate) fn prefers_torch(&self, s: &Settler) -> bool {
         let shades = self.shades.iter().any(|x| x.held.is_none() && !x.hidden() && x.pos.distance(s.pos) <= SIGHT);
-        let far = s.goal.destination().is_some_and(|h| 2 * way_back(h) > TORCH_TICKS);
+        let far = s.goal.destination().is_some_and(|h| 2 * self.way_back(h) > TORCH_TICKS);
         s.holds(Truth::LampFrail) && shades && !(far && s.holds(Truth::LampLasts))
     }
 
@@ -48,7 +47,7 @@ impl World {
 
     /// Дойдёт ли до дома при одной гнилушке, если огонь придётся бросить.
     pub(crate) fn glows_home(&self, s: &Settler, from: Hex) -> bool {
-        s.foxfire > way_back(from) && s.holds(Truth::Foxfire)
+        s.foxfire > self.way_back(from) && s.holds(Truth::Foxfire)
     }
 
     /// Свернуть к светящемуся бревну. Впервые к нему подходят любопытные, а остальные — когда узнают, зачем оно.

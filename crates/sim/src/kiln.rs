@@ -54,28 +54,29 @@ impl Kiln {
 impl World {
     /// Печь или то, что от неё уже сложили.
     pub fn kiln(&self) -> Option<&Kiln> {
-        self.kiln.as_ref()
+        self.yard.kiln.as_ref()
     }
 
     /// Печь, которой уже можно пользоваться.
     pub(crate) fn furnace(&self) -> Option<&Kiln> {
-        self.kiln.as_ref().filter(|k| k.done)
+        self.yard.kiln.as_ref().filter(|k| k.done)
     }
 
     /// Где куют и обжигают.
     pub fn forge_place(&self) -> Hex {
-        self.furnace().map_or(Hex::ORIGIN, |k| k.pos)
+        self.furnace().map_or(self.yard.pos, |k| k.pos)
     }
 
     /// Не пройти: здесь стол, печь или куча дров.
     pub(crate) fn blocked(&self, hex: Hex) -> bool {
-        self.table() == Some(hex)
-            || self.kiln.as_ref().is_some_and(|k| k.pos == hex)
-            || self.mound.as_ref().is_some_and(|m| m.pos == hex)
+        self.furniture.iter().any(|f| f.piece == crate::Piece::Table && f.pos == hex)
+            || self.yards().any(|y| {
+                y.kiln.as_ref().is_some_and(|k| k.pos == hex) || y.mound.as_ref().is_some_and(|m| m.pos == hex)
+            })
     }
 
     fn kiln_site(&self) -> Option<Hex> {
-        self.kiln.as_ref().map_or_else(|| self.nook(2..=3), |k| Some(k.pos))
+        self.yard.kiln.as_ref().map_or_else(|| self.nook(2..=3), |k| Some(k.pos))
     }
 
     /// Место недалеко от огня, где можно поставить непроходимое и ничего не перегородить.
@@ -84,25 +85,25 @@ impl World {
         let fits = |h: &Hex| {
             let around = h.neighbors();
             let gaps = (0..6).filter(|&k| open(around[k]) && !open(around[(k + 1) % 6])).count();
-            far.contains(&h.distance(Hex::ORIGIN)) && self.vacant(*h) && gaps <= 1 && around.into_iter().any(open)
+            far.contains(&h.distance(self.yard.pos)) && self.vacant(*h) && gaps <= 1 && around.into_iter().any(open)
         };
         let seats = |h: Hex| self.furniture.iter().filter(|f| f.pos.distance(h) <= 1).count();
         self.around_fire(far.end() + 1)
             .into_iter()
             .filter(fits)
-            .min_by_key(|&h| (h.distance(Hex::ORIGIN), seats(h), h.q, h.r))
+            .min_by_key(|&h| (h.distance(self.yard.pos), seats(h), h.q, h.r))
     }
 
     /// Хочет ли кто-нибудь печь.
     pub(crate) fn wants_kiln(&self) -> bool {
         self.furnace().is_none()
-            && self.hearth.len() == HEARTH
+            && self.yard.hearth.len() == HEARTH
             && self.settlers.iter().any(|s| s.holds(Truth::BrickHolds))
     }
 
     /// Сколько кирпичей нести к печи за раз.
     pub(crate) fn kiln_bricks(&self, s: &Settler) -> u32 {
-        let space = (KILN - self.kiln.as_ref().map_or(0, |k| k.bricks.len())) as u32;
+        let space = (KILN - self.yard.kiln.as_ref().map_or(0, |k| k.bricks.len())) as u32;
         self.load_of_bricks(s, space)
     }
 
@@ -125,7 +126,7 @@ impl World {
 
     /// Уложить кирпичи. С последним решается, удержится ли свод.
     pub(crate) fn raise_kiln(&mut self, i: usize, n: u32, hex: Hex) -> bool {
-        let begun = self.kiln.as_ref().map(|k| (k.pos, k.done, k.bricks.len()));
+        let begun = self.yard.kiln.as_ref().map(|k| (k.pos, k.done, k.bricks.len()));
         let free = begun.map_or(self.is_safe(hex) && !self.built_on(hex), |k| k.0 == hex && !k.1);
         if !free || self.settlers.iter().any(|s| s.pos == hex) {
             return false;
@@ -139,13 +140,13 @@ impl World {
             (tile.growth, tile.crop, tile.logs) = (0, None, 0);
         }
         let fresh = || Kiln { pos: hex, bricks: Vec::new(), done: false, fuel: 0.0 };
-        let kiln = self.kiln.get_or_insert_with(fresh);
+        let kiln = self.yard.kiln.get_or_insert_with(fresh);
         kiln.bricks.extend(bricks);
         if kiln.bricks.len() < KILN {
             return true;
         }
         let stands = self.attempt(i, Craft::Masonry);
-        if let Some(kiln) = &mut self.kiln {
+        if let Some(kiln) = &mut self.yard.kiln {
             kiln.done = stands;
             if !stands {
                 kiln.bricks.truncate(KILN - RUBBLE);
@@ -162,19 +163,19 @@ impl World {
     #[cfg(test)]
     pub(crate) fn give_kiln(&mut self, pos: Hex) {
         let bricks = vec![Cube { matter: Matter::Brick, grade: 0 }; KILN];
-        self.kiln = Some(Kiln { pos, bricks, done: true, fuel: FIREBOX });
+        self.yard.kiln = Some(Kiln { pos, bricks, done: true, fuel: FIREBOX });
     }
 
     /// Работая у обложенного костра, замечают, что кирпич раскаляется и держит жар.
     pub(crate) fn notice_brick(&mut self, i: usize) {
-        if self.hearth.len() == HEARTH && !self.settlers[i].holds(Truth::BrickHolds) {
+        if self.yard.hearth.len() == HEARTH && !self.settlers[i].holds(Truth::BrickHolds) {
             self.witness(i, Truth::BrickHolds);
             self.settlers[i].speech = Some(("Огонь спал, а кирпич всё красный!", self.tick + 40));
         }
     }
 
     pub(crate) fn burn_kiln(&mut self) {
-        if let Some(kiln) = &mut self.kiln {
+        if let Some(kiln) = &mut self.yard.kiln {
             kiln.fuel = (kiln.fuel - kiln.appetite()).max(0.0);
         }
     }

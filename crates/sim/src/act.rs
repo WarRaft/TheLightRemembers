@@ -226,7 +226,7 @@ impl World {
                     return Failed;
                 }
                 if let Item::Wood(cut) = item {
-                    let for_fire = matches!(self.settlers[i].goal, Goal::Refuel(_) | Goal::Cook | Goal::Burn(_));
+                    let for_fire = matches!(self.settlers[i].goal, Goal::Tend(_) | Goal::Cook | Goal::Burn(_));
                     self.take_logs(i, cut, n, for_fire);
                 } else if let Item::Cube(matter) = item {
                     self.take_cubes(i, matter, n);
@@ -291,6 +291,7 @@ impl World {
                     return Going;
                 }
                 self.extract(i, hex, tool, thing);
+                self.muse_on_camp(i);
                 Done
             }
             Action::Hew(n) => {
@@ -326,7 +327,7 @@ impl World {
                 if !labour(work, STOKE_TICKS) {
                     return Going;
                 }
-                if self.stoke(i, Hex::ORIGIN) { Done } else { Failed }
+                if self.stoke(i, self.yard.pos) { Done } else { Failed }
             }
             Action::Press(fruit, n) => {
                 if self.settlers[i].carried(Item::Fruit(fruit)) < n || !self.settlers[i].has_stone {
@@ -652,7 +653,7 @@ impl World {
                 }
                 // За общей едой не торопятся.
                 let s = &self.settlers[i];
-                let slow = self.sitting(s) || (self.mealtime() && s.pos.distance(Hex::ORIGIN) <= 2);
+                let slow = self.sitting(s) || (self.mealtime() && s.pos.distance(self.yard.pos) <= 2);
                 if !labour(work, if slow { MEAL_TICKS } else { EAT_TICKS }) {
                     return Going;
                 }
@@ -688,21 +689,21 @@ impl World {
                 Done
             }
             Action::Cook => {
-                let Some(kind) = self.pot.filter(|_| self.hot() && self.crock().is_some()) else {
+                let Some(kind) = self.yard.pot.filter(|_| self.hot() && self.crock().is_some()) else {
                     return Failed;
                 };
                 if !labour(work, COOK_TICKS) {
                     return Going;
                 }
-                self.pot = None;
+                self.yard.pot = None;
                 *self.stock_mut(Item::Stew(kind)) += STEW_PER_POT;
                 self.stats.stews += 1;
                 self.served(i, kind);
                 self.drip(i, kind);
                 self.notice_brick(i);
                 self.wear_crock();
-                if !self.is_high() && self.tick > self.table_until + TABLE_PAUSE {
-                    self.table_until = self.tick + TABLE_TICKS;
+                if !self.is_high() && self.tick > self.yard.table_until + TABLE_PAUSE {
+                    self.yard.table_until = self.tick + TABLE_TICKS;
                     self.settlers[i].speech = Some(("К столу!", self.tick + 40));
                     self.log(format!("{} зовёт всех к столу", self.settlers[i].name));
                 }
@@ -710,7 +711,7 @@ impl World {
             }
             Action::LightTorch => {
                 // Факел — это горящая палка.
-                if self.lamps[0].fuel <= TORCH_MIN_FUEL {
+                if self.fire().fuel <= TORCH_MIN_FUEL {
                     return Failed;
                 }
                 self.stow_lamp(i);
@@ -719,7 +720,8 @@ impl World {
                     return Done;
                 }
                 if !self.torch_stick(i) {
-                    self.lamps[0].fuel -= EMBER_FUEL;
+                    let fire = self.fire_at();
+                    self.lamps[fire].fuel -= EMBER_FUEL;
                 }
                 self.settlers[i].torch = TORCH_TICKS;
                 Done
@@ -778,7 +780,7 @@ impl World {
                 let left = self.settlers[i].carried(item) - n;
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 let dye = (noise::hash(self.seed ^ 53, self.tick as i64, i as i64, 0) % 251) as u8;
-                self.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None, wet: 0.0 });
+                self.yard.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None, wet: 0.0 });
                 self.stats.sewn += 1;
                 Done
             }
@@ -786,10 +788,10 @@ impl World {
                 if !labour(work, 10) {
                     return Going;
                 }
-                let Some(at) = self.wardrobe.iter().position(|g| g.kind == wear) else {
+                let Some(at) = self.yard.wardrobe.iter().position(|g| g.kind == wear) else {
                     return Failed;
                 };
-                let garment = self.wardrobe.remove(at);
+                let garment = self.yard.wardrobe.remove(at);
                 let s = &mut self.settlers[i];
                 s.garments.retain(|g| g.kind != wear);
                 s.garments.push(garment);
@@ -831,7 +833,7 @@ impl World {
             }
             Action::Linger => {
                 *work += 1;
-                if self.tick < self.table_until || self.sits_by_custom(i, *work) {
+                if self.tick < self.yard.table_until || self.sits_by_custom(i, *work) {
                     return Going;
                 }
                 let me = &self.settlers[i];
@@ -880,7 +882,7 @@ impl World {
                 if !bright && (self.tick / STEP_TICKS).is_multiple_of(2) {
                     let pos = self.settlers[i].pos;
                     // Кромки мало: втащить на свет надо саму тень.
-                    let home = (Hex::ORIGIN, 2);
+                    let home = (self.yard.pos, 2);
                     let (to, reach) = if self.is_safe(pos) { home } else { self.haven(pos).map_or(home, |h| (h, 0)) };
                     if let Stuck = self.go(i, to, reach) {
                         return Stuck;
@@ -915,7 +917,7 @@ impl World {
                 *work += 1;
                 // С ношей идут вдвое медленнее.
                 if (self.tick / STEP_TICKS).is_multiple_of(2) {
-                    let to = self.haven(pos).unwrap_or(Hex::ORIGIN);
+                    let to = self.haven(pos).unwrap_or(self.yard.pos);
                     if let Stuck = self.go(i, to, 0) {
                         return Stuck;
                     }
@@ -1170,6 +1172,19 @@ impl World {
                 }
                 if self.glean(i, hex) { Done } else { Failed }
             }
+            Action::Kindle(hex) => {
+                if !labour(work, crate::camp::KINDLE_TICKS) {
+                    return Going;
+                }
+                if self.found(i, hex) { Done } else { Failed }
+            }
+            Action::Settle(fire) => {
+                if self.arrive(i, fire) {
+                    Done
+                } else {
+                    Failed
+                }
+            }
             Action::Unmount(hex) => {
                 let Some(k) = self.lamps.iter().position(|l| l.pos == hex && l.oil) else { return Failed };
                 if self.settlers[i].carry.is_some() {
@@ -1203,7 +1218,7 @@ impl World {
                 let fuel = if lamp { self.fill_lamp() } else { self.kindle(i, Cut::Stick, 1, f32::MAX).1 };
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 self.sites.retain(|&h| h != hex);
-                self.lamps.push(Lamp { pos: hex, fuel, oil: lamp });
+                self.lamps.push(Lamp { pos: hex, fuel, oil: lamp, fire: false });
                 let name = self.settlers[i].name;
                 self.log(format!("{name}: {}", if lamp { "лампа горит" } else { "факел воткнут в землю" }));
                 Done
@@ -1239,7 +1254,7 @@ impl World {
 
     /// Веселье слышно всем, и кого-то злит, если не ко времени. О спящих см. `toss`.
     fn make_merry(&mut self, i: usize, loud: bool) {
-        if self.lamps[0].fuel < 12.0 && self.firewood() > 0.0 {
+        if self.fire().fuel < 12.0 && self.firewood() > 0.0 {
             self.deed(i, Deed::Carefree, None);
         }
         if !loud {
@@ -1473,7 +1488,7 @@ impl World {
                 let trash = item.food().is_some_and(|f| self.worth_carrying(&self.settlers[i], f.kind) <= 0.0);
                 if let Item::Wood(cut) = item {
                     let logs = self.spend_logs(i, n, false);
-                    for (pile, n) in self.woodpile[cut as usize].iter_mut().zip(logs) {
+                    for (pile, n) in self.yard.woodpile[cut as usize].iter_mut().zip(logs) {
                         *pile += n;
                     }
                 } else if !trash {
@@ -1508,7 +1523,7 @@ impl World {
                 }
                 let (used, fire) = self.kindle(i, cut, n, f32::MAX);
                 n = used;
-                if let Some(kiln) = &mut self.kiln {
+                if let Some(kiln) = &mut self.yard.kiln {
                     kiln.feed(fire);
                 }
             }
@@ -1530,8 +1545,8 @@ impl World {
                 }
             }
             Into::Pot if self.crock().is_none() => return Failed,
-            Into::Pot => match (self.pot, item) {
-                (None, Item::Fruit(f)) => self.pot = Some(f.kind),
+            Into::Pot => match (self.yard.pot, item) {
+                (None, Item::Fruit(f)) => self.yard.pot = Some(f.kind),
                 _ => return Failed,
             },
             Into::Lamp(hex) => {
@@ -1539,11 +1554,11 @@ impl World {
                     return Failed;
                 };
                 // Лампа горит маслом, а факел в земле не кормят: его проще сменить.
-                if k > 0 && (item != Item::Oil || !self.lamps[k].oil) {
+                if !self.lamps[k].fire && (item != Item::Oil || !self.lamps[k].oil) {
                     return Failed;
                 }
                 let fire = match (item, Fuel::of(item)) {
-                    (Item::Oil, _) if k > 0 => OIL_FIRE * n as f32,
+                    (Item::Oil, _) if !self.lamps[k].fire => OIL_FIRE * n as f32,
                     (Item::Fruit(f), _)
                         if matches!(f.state, State::Fresh | State::Wilted)
                             && self.savour(crate::Food { kind: f.kind, stewed: false }).oily =>
@@ -1786,7 +1801,8 @@ impl World {
     fn wander(&mut self, i: usize) {
         let id = self.settlers[i].id as i64;
         let spot = noise::hash(self.seed ^ 19, id, (self.tick / 80) as i64, 0);
-        let goal = Hex::new((spot % 7) as i32 - 3, (spot / 7 % 7) as i32 - 3);
+        let at = self.yard.pos;
+        let goal = Hex::new(at.q + (spot % 7) as i32 - 3, at.r + (spot / 7 % 7) as i32 - 3);
         // То пройдётся, то присядет.
         if (spot / 49).is_multiple_of(2)
             && let Some(seat) = self.seat_for(&self.settlers[i])
@@ -1798,7 +1814,7 @@ impl World {
             && !self.hallowed(goal)
             && self.is_safe(goal)
             && self.tiles.get(&goal).is_some_and(|t| t.terrain.passable());
-        if open && goal != Hex::ORIGIN {
+        if open && !self.is_fire(goal) {
             // Прогулка никуда не ведёт, так что её исход не важен.
             self.go(i, goal, 0);
         }

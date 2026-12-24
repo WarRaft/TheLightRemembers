@@ -115,7 +115,7 @@ impl World {
 
     /// Стеречь идёт самый бодрый из тех, кто давно не стоял.
     fn next_watch(&self, not: Option<u32>) -> Option<u32> {
-        if self.settlers.len() < 2 {
+        if self.folk() < 2 {
             return None;
         }
         let fit = |s: &&Settler| {
@@ -134,7 +134,7 @@ impl World {
             // Лучше тот, кого не надо будить.
             s.fatigue - rested + 15.0 * nature as f32 + if s.asleep() { 35.0 } else { 0.0 }
         };
-        self.settlers.iter().filter(fit).min_by(|a, b| burden(a).total_cmp(&burden(b))).map(|s| s.id)
+        self.kin().filter(fit).min_by(|a, b| burden(a).total_cmp(&burden(b))).map(|s| s.id)
     }
 
     fn begin_watch(&mut self, id: u32) {
@@ -229,7 +229,7 @@ impl World {
         for (i, s) in self.settlers.iter().enumerate() {
             let bare = self.furniture_at(s.pos).is_none_or(|f| f.piece != Piece::Bed || !f.done);
             let bare = if bare { 0.3 } else { 0.0 };
-            let edge = (s.pos.distance(Hex::ORIGIN) as f32 / HOME_RADIUS as f32).min(1.5);
+            let edge = (self.to_fire(s.pos) as f32 / HOME_RADIUS as f32).min(1.5);
             let woes = [
                 (s.asleep(), s.strain / 100.0 + bare, Woe::Nightmare),
                 (s.asleep(), 0.6 * edge + 0.5 * bare, Woe::Walk),

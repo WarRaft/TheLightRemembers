@@ -70,7 +70,7 @@ impl Action {
             | Action::Carve(..)
             | Action::Inscribe(_)
             | Action::Shift(_) => 3,
-            Action::Hoist(_) => 2,
+            Action::Hoist(_) | Action::Kindle(_) => 2,
             Action::Extract(..) | Action::Cook | Action::Inquire(_) | Action::Apologize(_) | Action::Rouse(_) => 2,
             Action::Pastime(p) if PASTIMES[p as usize].line.is_some() => 2,
             Action::Go { .. }
@@ -200,8 +200,8 @@ impl World {
 
     /// Когда этому человеку пора ложиться.
     pub(crate) fn bedtime(&self, s: &Settler) -> f32 {
-        let others = self.settlers.len().saturating_sub(1);
-        let asleep = self.settlers.iter().filter(|o| o.id != s.id && o.asleep()).count();
+        let others = self.folk().saturating_sub(1);
+        let asleep = self.kin().filter(|o| o.id != s.id && o.asleep()).count();
         match () {
             _ if s.drowsy => DROWSY,
             _ if s.holds(Truth::SleepTogether) && asleep > 0 && 2 * asleep >= others => WITH_ALL,
@@ -308,7 +308,7 @@ impl World {
         }
         let place = match goal {
             Goal::Talk(..) | Goal::Pastime(_) | Goal::Quarrel(_) => s.pos,
-            _ => goal.target().unwrap_or(Hex::ORIGIN),
+            _ => goal.target().unwrap_or(self.yard.pos),
         };
         let care = |o: &Settler| {
             let level = self.loudness(din, place, o.pos);
@@ -328,12 +328,10 @@ impl World {
         let sources: Vec<(Hex, u32)> = self.settlers.iter().map(|s| (s.pos, s.din())).filter(|s| s.1 > 1).collect();
         let waves: Vec<_> = sources.iter().map(|&(at, din)| (din, self.wave(at, din as f32 + 0.5))).collect();
         let home = crate::house::HOME_RADIUS as i32;
-        for q in -home..=home {
-            for r in -home..=home {
-                let hex = Hex::new(q, r);
-                if hex.distance(Hex::ORIGIN) > home as u32 {
-                    continue;
-                }
+        let fires: Vec<Hex> = self.yards().map(|y| y.pos).collect();
+        for fire in fires {
+            let around = (-home..=home).flat_map(|q| (-home..=home).map(move |r| Hex::new(fire.q + q, fire.r + r)));
+            for hex in around.filter(|h| h.distance(fire) <= home as u32) {
                 let reached = waves.iter().filter_map(|(din, w)| w.ears.get(&hex).map(|e| carries(*din, e.0)));
                 let level = reached.fold(0.0, f32::max);
                 let fame = self.hubbub.entry(hex).or_insert(0.0);

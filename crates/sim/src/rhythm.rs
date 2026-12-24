@@ -275,10 +275,10 @@ impl World {
     pub(crate) fn sounds(&self, surface: Surface) -> bool {
         match surface {
             Surface::Log => self.stock(Item::Wood(Cut::Log)) > 0,
-            Surface::Pot => self.crock().is_some() && self.pot.is_none(),
+            Surface::Pot => self.crock().is_some() && self.yard.pot.is_none(),
             Surface::Cane => self.stock(Item::Cane) > 0,
             Surface::Stone => true,
-            Surface::Drum => self.drum.is_some(),
+            Surface::Drum => self.yard.drum.is_some(),
         }
     }
 
@@ -321,7 +321,7 @@ impl World {
 
     /// По чему этот человек стал бы стучать из того, что есть.
     pub(crate) fn surface(&self, s: &Settler) -> Surface {
-        if self.drum.is_some() {
+        if self.yard.drum.is_some() {
             return Surface::Drum;
         }
         // Кто узнал ритм, тому нравится гулкое.
@@ -397,8 +397,8 @@ impl World {
         if !known && pull < 0.5 {
             return;
         }
-        let feast = if self.tick < self.feast_until { 0.12 } else { 0.0 };
-        let pull = pull + if self.drum.is_some() { 0.2 } else { 0.0 };
+        let feast = if self.tick < self.yard.feast_until { 0.12 } else { 0.0 };
+        let pull = pull + if self.yard.drum.is_some() { 0.2 } else { 0.0 };
         // Кто любит музыку, тот по ней скучает, а просьбу уважают.
         let longing = 0.5 * s.ardour * s.hush / 100.0 + if asked { 0.35 } else { 0.0 };
         options.push((Goal::Drum, (0.10 + 0.45 * s.boredom / 100.0) * (0.5 + pull) + feast + longing));

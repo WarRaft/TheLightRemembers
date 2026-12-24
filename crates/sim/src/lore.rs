@@ -376,13 +376,15 @@ pub enum Truth {
     LampLasts,
     /// Трухлявое бревно, которое светится само.
     Foxfire,
+    /// Огонь можно развести и вдали от дома.
+    Camp,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 58] = [
+    pub const VITAL: [Truth; 59] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -441,6 +443,7 @@ impl Truth {
         Truth::LampFrail,
         Truth::LampLasts,
         Truth::Foxfire,
+        Truth::Camp,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -553,6 +556,7 @@ impl Truth {
             Truth::LampFrail => ("огонёк лампы", "тень задувает легко"),
             Truth::LampLasts => ("лампа в дороге", "горит дольше палки"),
             Truth::Foxfire => ("гнилушка", "светит без огня, руки свободны"),
+            Truth::Camp => ("факел и охапка дров", "второй костёр в лесу"),
         };
         (what.into(), how)
     }

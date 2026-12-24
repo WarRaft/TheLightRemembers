@@ -505,7 +505,7 @@ impl World {
 
     /// Сколько порций в запасе годится хоть кому-то.
     pub(crate) fn meals(&self) -> f32 {
-        self.settlers.iter().map(|s| self.meals_for(s)).fold(0.0, f32::max)
+        self.kin().map(|s| self.meals_for(s)).fold(0.0, f32::max)
     }
 
     /// Что этот человек бросил бы в котёл и сколько.

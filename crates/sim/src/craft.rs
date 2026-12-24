@@ -584,9 +584,10 @@ impl World {
             }
             Fate::Metal { .. } => {}
         }
-        match self.kiln.as_mut().filter(|k| k.done) {
+        let fire = self.fire_at();
+        match self.yard.kiln.as_mut().filter(|k| k.done) {
             Some(kiln) => kiln.fuel = (kiln.fuel - 1.0).max(0.0),
-            None => self.lamps[0].fuel = (self.lamps[0].fuel - 1.0).max(0.0),
+            None => self.lamps[fire].fuel = (self.lamps[fire].fuel - 1.0).max(0.0),
         }
         if !self.attempt(i, Craft::Smithing) {
             return false;

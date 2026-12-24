@@ -15,7 +15,7 @@ const UNSEEN: u32 = 3;
 impl World {
     /// `bold` — готов ступать за пределы света.
     fn walkable(&self, hex: Hex, bold: bool) -> bool {
-        hex != Hex::ORIGIN
+        !self.is_fire(hex)
             && match self.tiles.get(&hex) {
                 Some(_) => self.footing(hex) && (bold || self.is_safe(hex)) && !self.blocked(hex),
                 None => bold,
@@ -108,13 +108,15 @@ impl World {
     /// Тьма, придумывая край заново, может запереть людей водой и скалами.
     /// Тогда в самом тонком месте открывается проход.
     pub(crate) fn open_the_way(&mut self) {
+        // Чернота внутри скального кармана — ещё не выход: выход там, где кончается всё виденное.
+        let edge = self.tiles.keys().map(|h| h.distance(Hex::ORIGIN)).max().unwrap_or(0) + 1;
         let mut came: HexMap<(Hex, u32)> = HexMap::from_iter([(Hex::ORIGIN, (Hex::ORIGIN, 0))]);
         let mut queue = VecDeque::from([(Hex::ORIGIN, 0)]);
         while let Some((hex, cost)) = queue.pop_front() {
             if came[&hex].1 < cost {
                 continue;
             }
-            if !self.tiles.contains_key(&hex) {
+            if hex.distance(Hex::ORIGIN) >= edge {
                 let mut at = came[&hex].0;
                 let mut opened = false;
                 while at != Hex::ORIGIN {
@@ -152,11 +154,15 @@ impl World {
 
     /// Сухие места, куда можно дойти от костра по свету, не удаляясь от него дальше `limit`.
     pub(crate) fn around_fire(&self, limit: u32) -> HexSet {
+        self.lit_around(self.yard.pos, limit)
+    }
+
+    pub(crate) fn lit_around(&self, fire: Hex, limit: u32) -> HexSet {
         let mut seen = HexSet::default();
-        let mut queue = VecDeque::from([Hex::ORIGIN]);
+        let mut queue = VecDeque::from([fire]);
         while let Some(hex) = queue.pop_front() {
             for next in hex.neighbors() {
-                if next.distance(Hex::ORIGIN) <= limit && self.walkable(next, false) && seen.insert(next) {
+                if next.distance(fire) <= limit && self.walkable(next, false) && seen.insert(next) {
                     queue.push_back(next);
                 }
             }

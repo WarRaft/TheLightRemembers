@@ -9,7 +9,7 @@ use crate::fruit::State;
 use crate::fruit::{HUES, Hue, SHAPES, Shape, Size};
 use crate::settler::Trait;
 use crate::society::{Deed, IN_SIGHT, Value};
-use crate::{Action, Goal, Hex, Item, Kind, Settler, Slots, World, noise};
+use crate::{Action, Goal, Item, Kind, Settler, Slots, World, noise};
 
 /// С такой силы вкус заметен самому человеку и другим.
 const STRONG: f32 = 0.35;
@@ -264,7 +264,7 @@ impl World {
             return options.push((s.goal, 0.6));
         }
         let idle_hands = s.carry.is_none() && s.torch == 0 && s.hunger < 60.0;
-        if !idle_hands || self.is_high() || self.meals() <= self.settlers.len() as f32 {
+        if !idle_hands || self.is_high() || self.meals() <= self.folk() as f32 {
             return;
         }
         let nature = if s.is(Trait::Kind) { 0.12 } else { 0.0 };
@@ -346,7 +346,7 @@ impl World {
 
     /// Позвали есть, и все, кто голоден, едят вместе.
     pub(crate) fn mealtime(&self) -> bool {
-        self.tick < self.table_until
+        self.tick < self.yard.table_until
     }
 
     /// Насколько хочется есть одному, когда рядом есть с кем.
@@ -361,13 +361,13 @@ impl World {
         let hungry = |o: &Settler| {
             o.id != s.id && !o.asleep() && o.hunger > 28.0 && o.pos.distance(s.pos) <= CALL && self.is_safe(o.pos)
         };
-        let due = self.tick > self.table_until + CALL_AGAIN || self.table_until == 0;
+        let due = self.tick > self.yard.table_until + CALL_AGAIN || self.yard.table_until == 0;
         // Последним не пируют: вместе едят, когда хватит на всех.
-        let scarce = self.meals() < self.settlers.len() as f32;
+        let scarce = self.meals() < self.folk() as f32;
         if self.is_high() || scarce || !due || !self.settlers.iter().any(hungry) {
             return;
         }
-        self.table_until = self.tick + TABLE_TICKS;
+        self.yard.table_until = self.tick + TABLE_TICKS;
         self.settlers[i].speech = Some(("Давайте есть вместе!", self.tick + 40));
     }
 
@@ -387,7 +387,7 @@ impl World {
         let (now, until) = (self.tick, self.tick + FEELING_TICKS);
         let mates = self.messmates(i);
         let seated = self.sitting(&self.settlers[i]);
-        let by_fire = self.settlers[i].pos.distance(Hex::ORIGIN) <= 2;
+        let by_fire = self.settlers[i].pos.distance(self.yard.pos) <= 2;
         let s = &mut self.settlers[i];
         s.ate_at = Some(now);
         // Место обеда радует само, а в компании ещё больше.

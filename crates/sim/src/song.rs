@@ -271,7 +271,7 @@ impl World {
             return Theme::Fallen(f.name);
         }
         let mut themes = vec![Theme::Light, Theme::Fire, Theme::Dark, Theme::Home];
-        if self.drum.is_some() {
+        if self.yard.drum.is_some() {
             themes.push(Theme::Drum);
         }
         themes[(roll(1) % themes.len() as u64) as usize]

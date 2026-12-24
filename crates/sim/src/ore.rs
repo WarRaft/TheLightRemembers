@@ -207,7 +207,7 @@ impl Settler {
 
 impl World {
     pub fn sweltering(&self) -> bool {
-        self.tick < self.swelter_until && self.lamps[0].fuel > 0.0
+        self.tick < self.yard.swelter_until && self.fire().fuel > 0.0
     }
 
     /// Хватит ли огня на эту руду, насколько человек знает. Костёр варит и сушит, а твёрдому металлу
@@ -272,11 +272,12 @@ impl World {
         let Fate::Burns(fire) = self.ores.nature(ore) else { return false };
         self.settlers[i].ore = None;
         self.stats.smouldered += 1;
-        match self.kiln.as_mut().filter(|k| k.done && k.pos == place) {
+        match self.yard.kiln.as_mut().filter(|k| k.done && k.pos == place) {
             Some(kiln) => kiln.feed(fire),
             None => {
-                self.lamps[0].feed(fire);
-                self.swelter_until = self.tick + (fire * 60.0) as u64;
+                let at = self.fire_at();
+                self.lamps[at].feed(fire);
+                self.yard.swelter_until = self.tick + (fire * 60.0) as u64;
             }
         }
         self.assess(i, ore, true);

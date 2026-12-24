@@ -232,21 +232,26 @@ impl World {
     }
 
     pub fn stocked_cubes(&self, matter: Matter, rows: usize) -> Vec<Cube> {
-        spread(&self.cubes, matter, rows)
+        spread(&self.yard.cubes, matter, rows)
     }
 
     pub(crate) fn cubes_in_stock(&self, matter: Matter) -> u32 {
-        amount(&self.cubes, matter)
+        amount(&self.yard.cubes, matter)
     }
 
     /// Кирпичи вокруг костра.
     pub fn hearth(&self) -> &[Cube] {
-        &self.hearth
+        &self.yard.hearth
     }
 
     /// Обложенный кирпичом костёр держит жар и ест меньше дров.
+    #[cfg(test)]
     pub(crate) fn appetite(&self) -> f32 {
-        1.0 - self.hearth.iter().map(|b| self.earth.saving(b.grade)).sum::<f32>()
+        self.hunger_of(&self.yard.hearth)
+    }
+
+    pub(crate) fn hunger_of(&self, bricks: &[Cube]) -> f32 {
+        1.0 - bricks.iter().map(|b| self.earth.saving(b.grade)).sum::<f32>()
     }
 
     pub fn chores(&self) -> &[(Hex, Chore)] {
@@ -283,7 +288,7 @@ impl World {
 
     /// Копают ли здесь без просьбы: двор берегут.
     pub(crate) fn quarry(&self, hex: Hex) -> bool {
-        hex.distance(Hex::ORIGIN) > HOME_RADIUS && !self.built_on(hex)
+        self.to_fire(hex) > HOME_RADIUS && !self.built_on(hex)
     }
 
     pub(crate) fn toil(&self, tool: Tool, thing: Thing, hex: Hex) -> u32 {
@@ -311,7 +316,7 @@ impl World {
     pub(crate) fn take_cubes(&mut self, i: usize, matter: Matter, n: u32) {
         let pick = self.picks(&self.settlers[i], matter);
         self.settlers[i].cubes = Pile::default();
-        for cube in draw(&mut self.cubes, matter, n, pick) {
+        for cube in draw(&mut self.yard.cubes, matter, n, pick) {
             self.settlers[i].cubes[cube.index()] += 1;
         }
     }
@@ -327,7 +332,7 @@ impl World {
 
     pub(crate) fn store_cubes(&mut self, cubes: &[Cube]) {
         for c in cubes {
-            self.cubes[c.index()] += 1;
+            self.yard.cubes[c.index()] += 1;
         }
     }
 
@@ -400,20 +405,21 @@ impl World {
             self.settlers[i].cubes[brick.index()] += 1;
         }
         self.settlers[i].carry = Some((Item::Cube(Matter::Brick), n));
-        self.lamps[0].fuel = (self.lamps[0].fuel - 0.3 * n as f32).max(0.1);
+        let fire = self.fire_at();
+        self.lamps[fire].fuel = (self.lamps[fire].fuel - 0.3 * n as f32).max(0.1);
         self.stats.bricks += n;
         self.witness(i, Truth::Burns(Fuel::Clay));
         true
     }
 
     pub(crate) fn line_hearth(&mut self, i: usize, n: u32) -> bool {
-        let space = (HEARTH - self.hearth.len()) as u32;
+        let space = (HEARTH - self.yard.hearth.len()) as u32;
         let bricks = self.spend_cubes(i, Matter::Brick, n.min(space));
         if bricks.is_empty() {
             return false;
         }
-        self.hearth.extend(bricks);
-        if self.hearth.len() == HEARTH {
+        self.yard.hearth.extend(bricks);
+        if self.yard.hearth.len() == HEARTH {
             let name = self.settlers[i].name;
             self.log(format!("{name}: костёр обложен кирпичом и ест меньше дров"));
         }
@@ -423,12 +429,12 @@ impl World {
     /// Нужны ли ещё кирпичи и знает ли кто-нибудь, как их делать.
     pub(crate) fn wants_bricks(&self) -> bool {
         let baker = |s: &Settler| s.holds(Truth::Burns(Fuel::Clay));
-        (self.hearth.len() < HEARTH || self.wants_kiln()) && self.settlers.iter().any(baker)
+        (self.yard.hearth.len() < HEARTH || self.wants_kiln()) && self.settlers.iter().any(baker)
     }
 
     /// Сколько кирпичей нести к костру за раз: что лежит в запасе или сколько обжигают.
     pub(crate) fn bricks_for(&self, s: &Settler) -> u32 {
-        self.load_of_bricks(s, (HEARTH - self.hearth.len()) as u32)
+        self.load_of_bricks(s, (HEARTH - self.yard.hearth.len()) as u32)
     }
 
     pub(crate) fn load_of_bricks(&self, s: &Settler, space: u32) -> u32 {
@@ -471,15 +477,15 @@ impl World {
     pub(crate) fn hollow(&self) -> Option<Hex> {
         let near = self.around_fire(HOME_RADIUS);
         let water = |h: &&Hex| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Water);
-        let far = self.safe.iter().filter(water).any(|h| h.distance(Hex::ORIGIN) > HOME_RADIUS);
+        let far = self.safe.iter().filter(water).any(|h| h.distance(self.yard.pos) > HOME_RADIUS);
         let uneven = |h: &Hex| {
             let Some(tile) = self.tiles.get(h) else { return false };
             let bare = tile.terrain == Terrain::Floor || (far && self.depth(*h).is_some_and(|d| d <= YARD));
             (bare || !tile.heap.is_empty()) && self.is_safe(*h) && self.allows(*h, Chore::Fill)
         };
         let yard = near.iter().flat_map(|h| h.neighbors().into_iter().chain([*h]));
-        let yard = yard.filter(|h| (2..HOME_RADIUS).contains(&h.distance(Hex::ORIGIN)));
-        yard.filter(uneven).min_by_key(|h| (self.depth(*h).unwrap_or(0), h.distance(Hex::ORIGIN), h.q, h.r))
+        let yard = yard.filter(|h| (2..HOME_RADIUS).contains(&h.distance(self.yard.pos)));
+        yard.filter(uneven).min_by_key(|h| (self.depth(*h).unwrap_or(0), h.distance(self.yard.pos), h.q, h.r))
     }
 
     /// Насколько не хватает кубиков на просьбы игрока и ровный двор.
@@ -524,10 +530,10 @@ impl World {
                 options.push((goal, 0.6 - 0.01 * d as f32));
             }
         }
-        let fed = self.lamps[0].fuel > 12.0;
+        let fed = self.fire().fuel > 12.0;
         let ready = self.cubes_in_stock(Matter::Brick) > 0
             || (self.cubes_in_stock(Matter::Clay) >= LAYER && s.holds(Truth::Burns(Fuel::Clay)) && !self.potless());
-        if self.hearth.len() < HEARTH && s.carry.is_none() && fed && ready && !busy(Goal::Line) {
+        if self.yard.hearth.len() < HEARTH && s.carry.is_none() && fed && ready && !busy(Goal::Line) {
             options.push((Goal::Line, 0.34));
         }
         self.weigh_kiln(i, options);

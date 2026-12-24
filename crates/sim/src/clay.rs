@@ -37,26 +37,26 @@ pub(crate) struct Ware {
 impl World {
     /// Сохнущий горшок: 0 — только вылеплен, 1 — сухой.
     pub fn drying(&self) -> Option<f32> {
-        self.ware.raw.map(|(t, _)| (t as f32 / self.earth.drying as f32).min(1.0))
+        self.yard.ware.raw.map(|(t, _)| (t as f32 / self.earth.drying as f32).min(1.0))
     }
 
     /// Готовый горшок: 0 — новый, к 1 вот-вот треснет.
     pub fn crock(&self) -> Option<f32> {
-        self.ware.crock.map(|c| c.uses as f32 / self.lasting(c) as f32)
+        self.yard.ware.crock.map(|c| c.uses as f32 / self.lasting(c) as f32)
     }
 
     /// Второй горшок: из какой он глины и блестит ли.
     pub fn second_crock(&self) -> Option<(u8, bool)> {
-        self.ware.spare.map(|c| (c.grade, c.glazed))
+        self.yard.ware.spare.map(|c| (c.grade, c.glazed))
     }
 
     pub(crate) fn take_spare(&mut self) -> Option<Crock> {
-        self.ware.spare.take()
+        self.yard.ware.spare.take()
     }
 
     /// Освободившийся горшок идёт туда, где его не хватает.
     pub(crate) fn put_spare(&mut self, crock: Crock) {
-        let place = if self.ware.crock.is_none() { &mut self.ware.crock } else { &mut self.ware.spare };
+        let place = if self.yard.ware.crock.is_none() { &mut self.yard.ware.crock } else { &mut self.yard.ware.spare };
         *place = Some(crock);
     }
 
@@ -67,37 +67,37 @@ impl World {
 
     /// Блестит ли горшок: такой вышел из печи.
     pub fn glazed(&self) -> bool {
-        self.ware.crock.is_some_and(|c| c.glazed)
+        self.yard.ware.crock.is_some_and(|c| c.glazed)
     }
 
     /// Сорт глины у сохнущего и у готового горшка.
     pub fn crock_grades(&self) -> [u8; 2] {
-        [self.ware.raw.map_or(0, |w| w.1), self.ware.crock.map_or(0, |c| c.grade)]
+        [self.yard.ware.raw.map_or(0, |w| w.1), self.yard.ware.crock.map_or(0, |c| c.grade)]
     }
 
     /// Нет ни горшка, ни заготовки.
     pub(crate) fn potless(&self) -> bool {
-        self.ware.crock.is_none() && self.ware.raw.is_none()
+        self.yard.ware.crock.is_none() && self.yard.ware.raw.is_none()
     }
 
     pub fn shards(&self) -> bool {
-        self.tick < self.ware.shards_until
+        self.tick < self.yard.ware.shards_until
     }
 
     pub(crate) fn dry(&mut self) {
-        if let Some((t, _)) = &mut self.ware.raw {
+        if let Some((t, _)) = &mut self.yard.ware.raw {
             *t += 1;
         }
     }
 
     /// Глина в руках становится сырым горшком.
     pub(crate) fn mould(&mut self, i: usize) -> bool {
-        if self.settlers[i].carried(CLAY) < POT_CLAY || self.ware.raw.is_some() {
+        if self.settlers[i].carried(CLAY) < POT_CLAY || self.yard.ware.raw.is_some() {
             return false;
         }
         // Глину мешают любую: какой выйдет горшок, решает большинство.
         let clay = self.spend_cubes(i, Matter::Clay, POT_CLAY);
-        self.ware.raw = prevailing(&clay).map(|c| (0, c.grade));
+        self.yard.ware.raw = prevailing(&clay).map(|c| (0, c.grade));
         true
     }
 
@@ -111,22 +111,22 @@ impl World {
             return false;
         }
         self.notice_brick(i);
-        let grade = self.ware.raw.take().map_or(0, |raw| raw.1);
+        let grade = self.yard.ware.raw.take().map_or(0, |raw| raw.1);
         let name = self.settlers[i].name;
         if dryness < 1.0 {
             self.witness(i, Truth::WetCracks);
-            self.ware.shards_until = self.tick + SHARD_TICKS;
+            self.yard.ware.shards_until = self.tick + SHARD_TICKS;
             self.stats.cracked += 1;
             self.settlers[i].speech = Some(("Треснул!", self.tick + 40));
             self.log(format!("{name}: сырой горшок треснул в огне"));
         } else if !self.attempt(i, Craft::Pottery) {
-            self.ware.shards_until = self.tick + SHARD_TICKS;
+            self.yard.ware.shards_until = self.tick + SHARD_TICKS;
             self.stats.cracked += 1;
         } else {
             self.witness(i, Truth::DryHardens);
-            let second = self.ware.crock.is_some();
+            let second = self.yard.ware.crock.is_some();
             self.put_spare(Crock { uses: 0, grade, glazed });
-            self.ware.shards_until = 0;
+            self.yard.ware.shards_until = 0;
             self.stats.pots += 1;
             self.deed(i, crate::Deed::Haul, None);
             let news = if second {
@@ -141,29 +141,29 @@ impl World {
 
     /// Каждая варка старит горшок.
     pub(crate) fn wear_crock(&mut self) {
-        let Some(crock) = &mut self.ware.crock else { return };
+        let Some(crock) = &mut self.yard.ware.crock else { return };
         crock.uses += 1;
         let crock = *crock;
         if crock.uses >= self.lasting(crock) {
-            self.ware.crock = self.ware.spare.take();
-            self.ware.shards_until = self.tick + SHARD_TICKS;
+            self.yard.ware.crock = self.yard.ware.spare.take();
+            self.yard.ware.shards_until = self.tick + SHARD_TICKS;
             self.log("Старый горшок раскололся".into());
         }
     }
 
     /// Пережил ли горшок из тёмной глины срок, за который светлый раскололся бы.
     pub(crate) fn outlasted(&self) -> bool {
-        self.ware.crock.is_some_and(|c| c.grade == 2 && !c.glazed && c.uses > self.earth.strength(0))
+        self.yard.ware.crock.is_some_and(|c| c.grade == 2 && !c.glazed && c.uses > self.earth.strength(0))
     }
 
     #[cfg(test)]
     pub(crate) fn give_spare(&mut self) {
-        self.ware.spare = Some(Crock { uses: 0, grade: 1, glazed: false });
+        self.yard.ware.spare = Some(Crock { uses: 0, grade: 1, glazed: false });
     }
 
     #[cfg(test)]
     pub(crate) fn give_crock(&mut self) {
-        self.ware.crock = Some(Crock { uses: 0, grade: 1, glazed: false });
+        self.yard.ware.crock = Some(Crock { uses: 0, grade: 1, glazed: false });
     }
 
     /// Нужна ли поселению глина.
@@ -176,7 +176,7 @@ impl World {
             _ if self.potless() => 0.45,
             _ if self.wants_bricks() => 0.30,
             _ if have == 0 && self.wants_bowl() => 0.30,
-            _ if have < POT_CLAY && self.wants_shell() && self.ware.raw.is_none() => 0.28,
+            _ if have < POT_CLAY && self.wants_shell() && self.yard.ware.raw.is_none() => 0.28,
             _ => 0.0,
         }
     }
@@ -208,7 +208,7 @@ impl World {
             None => {
                 let clay = self.stock(CLAY).max(s.carried(CLAY)) >= POT_CLAY;
                 let knows = s.holds(Truth::Yields(Tool::Hand, Thing::Clay));
-                if clay && knows && (self.ware.crock.is_none() || self.wants_shell()) {
+                if clay && knows && (self.yard.ware.crock.is_none() || self.wants_shell()) {
                     options.push((Goal::Mould, eager));
                 }
             }
