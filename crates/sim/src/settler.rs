@@ -710,6 +710,10 @@ pub struct Settler {
     pub(crate) doings: [(u64, u32); crate::custom::Way::ALL.len()],
     /// Просил духа и ждёт, помогло ли.
     pub(crate) vow: Option<crate::rite::Vow>,
+    /// С кем и сколько спорил о духе.
+    pub(crate) disputes: Vec<crate::creed::Dispute>,
+    /// Ушёл к другому огню из-за веры, а не из-за обиды.
+    pub schism: bool,
     /// За что надо задобрить или поблагодарить духа.
     pub owes: Option<crate::summons::Debt>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
@@ -909,6 +913,8 @@ impl Settler {
             devotions: Vec::new(),
             doings: Default::default(),
             vow: None,
+            disputes: Vec::new(),
+            schism: false,
             owes: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),

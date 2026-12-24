@@ -246,7 +246,12 @@ impl World {
         }
         let bond = there().map(|o| self.bond(s.id, o.id)).fold(0.0, f32::max);
         let nature = 0.1 * (s.is(Trait::Brave) || s.is(Trait::Curious)) as u32 as f32 + 0.05 * s.cares(Value::Quiet);
-        if bond < DEAR { 0.0 } else { 0.24 + bond / 300.0 + nature }
+        match () {
+            // Там верят в то же, а здесь каждый знак — спор.
+            _ if self.kindred_at(s, camp.pos) => 0.5 + nature,
+            _ if bond < DEAR => 0.0,
+            _ => 0.24 + bond / 300.0 + nature,
+        }
     }
 
     /// Что захватить с собой: чего там меньше, чем здесь, — еды, а от второго костра и дров.

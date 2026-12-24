@@ -419,10 +419,10 @@ pub struct World {
     pub(crate) unveiled: crate::wish::Unveiled,
     /// Как знаки растолковали.
     pub(crate) readings: Vec<crate::seer::Reading>,
-    /// Обряд, который идёт сейчас, обряд, в который верит большинство, и примета, перед которой уже просили.
-    pub(crate) ritual: Option<crate::rite::Ritual>,
-    pub(crate) sacred: Option<crate::custom::Way>,
-    pub(crate) pleaded: u64,
+    /// Обряды, которые идут сейчас, и у какого огня какой обряд общий и перед какой приметой уже просили.
+    pub(crate) rituals: Vec<crate::rite::Ritual>,
+    pub(crate) sacred: Vec<(Hex, crate::custom::Way)>,
+    pub(crate) pleaded: Vec<(Hex, u64)>,
     /// Еда, оставленная духу у кромки.
     pub(crate) offerings: Vec<crate::summons::Offering>,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
@@ -528,9 +528,9 @@ impl World {
             wishes: Vec::new(),
             unveiled: None,
             readings: Vec::new(),
-            ritual: None,
-            sacred: None,
-            pleaded: 0,
+            rituals: Vec::new(),
+            sacred: Vec::new(),
+            pleaded: Vec::new(),
             offerings: Vec::new(),
             moment: None,
             customs: Vec::new(),
@@ -629,6 +629,7 @@ impl World {
         self.tend_wishes();
         self.tend_seers();
         self.tend_rites();
+        self.cool_disputes();
         self.haunt();
         self.haul();
         self.part();

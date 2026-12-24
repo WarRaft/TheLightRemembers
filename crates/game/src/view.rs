@@ -207,7 +207,7 @@ impl View {
             let (at, k) = (camera.to_screen(hex.to_plane()), age / RIPPLE);
             draw_circle_lines(at.x, at.y, z * (0.2 + 0.9 * k), 2.0, SPIRIT.with_alpha(0.8 * (1.0 - k)));
         }
-        if let Some((hearth, share)) = world.ritual() {
+        for (hearth, share) in world.rituals() {
             // Пока просят духа, искры костра уходят вверх его цветом, и чем больше людей, тем их больше.
             let at = camera.to_screen(hearth.to_plane());
             for k in 0..(4.0 + 14.0 * share) as i64 {

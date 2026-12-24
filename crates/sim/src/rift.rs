@@ -23,8 +23,13 @@ const GUEST_TICKS: u64 = 600;
 const FEELING_TICKS: u64 = 1_500;
 
 impl World {
-    /// С кем у одного огня больше невмоготу: обида глубока, её уже высказали в лицо, и всё без толку.
+    /// С кем у одного огня больше невмоготу: из-за обиды или из-за веры.
     pub(crate) fn unbearable(&self, s: &Settler) -> Option<u32> {
+        self.fed_up(s).or_else(|| self.heretic(s))
+    }
+
+    /// Обида глубока, её уже высказали в лицо, и всё без толку.
+    fn fed_up(&self, s: &Settler) -> Option<u32> {
         // Гость скоро уйдёт сам, от него не бегут.
         let kin = || self.settlers.iter().filter(|o| o.id != s.id && o.hearth == s.hearth && o.guest.is_none());
         let nature = 1.0 + 0.2 * (s.is(Trait::Kind) as i32 - s.is(Trait::Grumpy) as i32) as f32;
@@ -36,9 +41,9 @@ impl World {
         (s.hurt_by(worst.id) > limit + dear / 8.0).then_some(worst.id)
     }
 
-    /// Обижен ли человек ещё на того, от кого ушёл.
+    /// Обижен ли человек ещё на того, от кого ушёл, или по-прежнему верит в обратное.
     pub(crate) fn sulks(&self, s: &Settler) -> bool {
-        s.left.is_some_and(|id| self.person(id).is_some() && s.hurt_by(id) > MENDED)
+        s.left.and_then(|id| self.person(id)).is_some_and(|o| s.hurt_by(o.id) > MENDED || (s.schism && s.opposes(o)))
     }
 
     /// Ушёл от этого человека и живёт порознь, даже если тот сейчас в гостях.
@@ -46,7 +51,7 @@ impl World {
         s.left == Some(id) && self.person(id).is_some_and(|o| o.hearth != s.hearth || o.guest.is_some())
     }
 
-    /// С кем этот человек сейчас живёт порознь из-за обиды.
+    /// С кем этот человек сейчас живёт порознь из-за обиды или веры.
     pub fn estranged(&self, s: &Settler) -> Option<&'static str> {
         let id = s.left.filter(|&id| self.keeps_away(s, id) && self.sulks(s))?;
         self.name_of(id)
@@ -131,10 +136,16 @@ impl World {
 
     /// Поселился отдельно: запомнить, от кого ушёл. `foe` узнают до переезда.
     pub(crate) fn part_ways(&mut self, i: usize, foe: Option<u32>) {
-        self.settlers[i].left = foe;
+        // До обиды, от которой уходят, здесь далеко: значит, развела вера.
+        let limit = 0.8 * self.law(Law::RiftAt);
+        let s = &mut self.settlers[i];
+        (s.left, s.schism) = (foe, foe.is_some_and(|id| s.hurt_by(id) <= limit));
         let Some(o) = foe.and_then(|id| self.person(id)) else { return };
         let (name, other, id, now) = (self.settlers[i].name, o.name, o.id, self.tick);
-        let about = self.sorest(i, id).map_or("", |k| self.settlers[i].grudges[k].deed.judgement().label);
+        let about = match self.settlers[i].schism {
+            true => "не сошлись, добрый ли дух",
+            false => self.sorest(i, id).map_or("", |k| self.settlers[i].grudges[k].deed.judgement().label),
+        };
         self.stats.rifts += 1;
         self.log(format!("{name} и {other}: теперь у разных костров, {about}"));
         self.settlers[i].speech = Some(("Здесь мне спокойнее", now + 50));
@@ -147,14 +158,18 @@ impl World {
     /// Вернулся туда, откуда ушёл. Кто простил, тому и тому, другому, легче.
     pub(crate) fn reunite(&mut self, i: usize) {
         let Some(id) = self.settlers[i].left.take() else { return };
+        let schism = std::mem::take(&mut self.settlers[i].schism);
         let Some(j) = self.settlers.iter().position(|o| o.id == id) else { return };
         let (a, b, now) = (&self.settlers[i], &self.settlers[j], self.tick);
-        if a.hearth != b.hearth || a.hurt_by(id) > MENDED {
+        if a.hearth != b.hearth || a.hurt_by(id) > MENDED || (schism && a.opposes(b)) {
             return;
         }
+        let me = a.id;
         let line = format!("{} и {}: снова у одного костра", a.name, b.name);
         self.stats.reunions += 1;
         self.log(line);
+        self.settlers[i].disputes.retain(|d| d.with != id);
+        self.settlers[j].disputes.retain(|d| d.with != me);
         for k in [i, j] {
             self.settlers[k].feel(("снова вместе", 8.0), now + FEELING_TICKS);
         }
@@ -168,7 +183,8 @@ impl World {
         let cooled = self.tick > o.moved_at + APART_TICKS;
         let ready = o.grudges.iter().filter(|g| g.by == s.id).all(|g| g.cool_until < self.tick);
         let moved = o.grudges.iter().any(guilty) || self.regard(s.id, o.id).liking > MISSED;
-        self.keeps_away(o, s.id) && self.sulks(o) && cooled && ready && moved
+        // Вера не вина: прощения за неё не просят.
+        self.keeps_away(o, s.id) && o.hurt_by(s.id) > MENDED && cooled && ready && moved
     }
 
     /// Пойти к чужому костру просить прощения.

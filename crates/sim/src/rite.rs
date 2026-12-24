@@ -106,12 +106,17 @@ impl Settler {
 }
 
 impl World {
-    /// Где сейчас идёт обряд и какая доля живущих у этого огня в нём занята.
-    pub fn ritual(&self) -> Option<(Hex, f32)> {
-        let r = self.ritual.as_ref()?;
-        let kin = || self.settlers.iter().filter(|s| s.hearth == r.hearth);
-        let busy = kin().filter(|s| s.pleading().is_some()).count();
-        Some((r.hearth, busy as f32 / kin().count().max(1) as f32))
+    /// У каких огней сейчас идёт обряд и какая доля живущих там в нём занята.
+    pub fn rituals(&self) -> impl Iterator<Item = (Hex, f32)> + '_ {
+        self.rituals.iter().map(|r| {
+            let kin = || self.settlers.iter().filter(|s| s.hearth == r.hearth);
+            let busy = kin().filter(|s| s.pleading().is_some()).count();
+            (r.hearth, busy as f32 / kin().count().max(1) as f32)
+        })
+    }
+
+    fn ritual_at(&self, hearth: Hex) -> Option<&Ritual> {
+        self.rituals.iter().find(|r| r.hearth == hearth)
     }
 
     /// Дух оказался добр к этому человеку: он ищет, чем заслужил.
@@ -135,10 +140,11 @@ impl World {
     pub(crate) fn tend_rites(&mut self) {
         if self.tick.is_multiple_of(GLANCE as u64) {
             self.recall_doings();
-            if self.ritual.is_some() {
-                self.attend_ritual();
-            } else {
-                self.begin_ritual();
+            self.attend_rituals();
+            for hearth in self.yards().map(|y| y.pos).collect::<Vec<_>>() {
+                if self.ritual_at(hearth).is_none() {
+                    self.begin_ritual(hearth);
+                }
             }
         }
         self.judge_rites();
@@ -158,14 +164,14 @@ impl World {
     }
 
     /// Перед чем сейчас стоило бы попросить духа и сколько на это есть времени.
-    fn dread(&self) -> Option<(Cause, u64)> {
+    fn dread(&self, hearth: Hex) -> Option<(Cause, u64)> {
         let (now, sea) = (self.tick, &self.sea);
-        if sea.tide == Tide::Omen && self.pleaded != sea.until && now + LEAST_TICKS <= sea.until {
+        if sea.tide == Tide::Omen && !self.pleaded.contains(&(hearth, sea.until)) && now + LEAST_TICKS <= sea.until {
             return Some((Cause::Tide, sea.until.min(now + RITE_TICKS)));
         }
         let leaving = self.settlers.iter().find(|s| {
             let dark = s.summons.as_ref().is_some_and(|c| !c.arrived && !c.pleaded && !self.is_safe(c.hex));
-            dark && self.is_safe(s.pos) && s.torch == 0 && s.pos.distance(s.hearth) <= HOME
+            dark && s.hearth == hearth && self.is_safe(s.pos) && s.torch == 0 && s.pos.distance(s.hearth) <= HOME
         });
         leaving.filter(|_| sea.tide == Tide::Calm).map(|s| (Cause::Call(s.id), now + RITE_TICKS))
     }
@@ -202,19 +208,17 @@ impl World {
         able.max_by(|a, b| rank(a).total_cmp(&rank(b))).map(|(i, w, _)| (i, w))
     }
 
-    fn begin_ritual(&mut self) {
+    fn begin_ritual(&mut self, hearth: Hex) {
         if self.settlers.iter().all(|s| s.devotions.is_empty()) {
             return;
         }
-        let Some((why, until)) = self.dread() else { return };
-        let fires = match why {
-            Cause::Call(id) => self.person(id).map(|s| s.hearth).into_iter().collect(),
-            Cause::Tide => self.yards().map(|y| y.pos).collect::<Vec<_>>(),
-        };
-        let found = fires.into_iter().find_map(|hearth| Some((hearth, self.leader(hearth)?)));
-        let Some((hearth, (i, way))) = found else { return };
+        let Some((why, until)) = self.dread(hearth) else { return };
+        let Some((i, way)) = self.leader(hearth) else { return };
         match why {
-            Cause::Tide => self.pleaded = self.sea.until,
+            Cause::Tide => {
+                self.pleaded.retain(|p| p.0 != hearth);
+                self.pleaded.push((hearth, self.sea.until));
+            }
             Cause::Call(id) => {
                 let k = self.settlers.iter().position(|s| s.id == id).expect("его зовут");
                 let call = self.settlers[k].summons.as_mut().expect("на зов согласились");
@@ -228,7 +232,7 @@ impl World {
         s.speech = Some((way.plea(), now + 60));
         let (lead, name) = (s.id, s.name);
         self.log(format!("{name} зовёт к огню просить духа"));
-        self.ritual = Some(Ritual { hearth, way, why, lead, until, joined: Vec::new() });
+        self.rituals.push(Ritual { hearth, way, why, lead, until, joined: Vec::new() });
         // Зовущий бросает всё, а остальные — то, что может подождать.
         for k in 0..self.settlers.len() {
             let s = &self.settlers[k];
@@ -239,8 +243,13 @@ impl World {
     }
 
     /// Кто уже встал рядом с другими. Обряд кончается, когда просили все или вышло время.
-    fn attend_ritual(&mut self) {
-        let Some(mut r) = self.ritual.take() else { return };
+    fn attend_rituals(&mut self) {
+        for r in std::mem::take(&mut self.rituals) {
+            self.attend_ritual(r);
+        }
+    }
+
+    fn attend_ritual(&mut self, mut r: Ritual) {
         let busy = |s: &&Settler| s.hearth == r.hearth && s.pleading() == Some(r.way);
         let there: Vec<(u32, Hex)> = self.settlers.iter().filter(busy).map(|s| (s.id, s.pos)).collect();
         for &(id, pos) in &there {
@@ -255,7 +264,7 @@ impl World {
         if self.tick >= r.until || self.is_high() || !waiting {
             self.close_ritual(&r);
         } else {
-            self.ritual = Some(r);
+            self.rituals.push(r);
         }
     }
 
@@ -286,14 +295,16 @@ impl World {
         }
         self.stats.rituals += 1;
         self.log(format!("Просили духа хранить их: {}", r.way.label()));
-        self.settle_sacred(r.way);
+        self.settle_sacred(r.hearth, r.way);
     }
 
     /// Общим становится обряд, который проводят и в который твёрдо верит половина, не меньше двоих.
-    fn settle_sacred(&mut self, way: Way) {
-        let firm = self.settlers.iter().filter(|s| s.devotion(way) >= FIRM).count();
-        if self.sacred != Some(way) && firm >= 2 && 2 * firm >= self.settlers.len() {
-            self.sacred = Some(way);
+    fn settle_sacred(&mut self, hearth: Hex, way: Way) {
+        let folk = self.settlers.iter().filter(|s| s.hearth == hearth).count();
+        let firm = self.settlers.iter().filter(|s| s.hearth == hearth && s.devotion(way) >= FIRM).count();
+        if !self.sacred.contains(&(hearth, way)) && firm >= 2 && 2 * firm >= folk {
+            self.sacred.retain(|x| x.0 != hearth);
+            self.sacred.push((hearth, way));
             self.log(format!("Теперь это обряд: просят духа, когда страшно, и {}", way.label()));
         }
     }
@@ -350,24 +361,24 @@ impl World {
         }
         s.devotions.retain(|d| d.1 >= 0.05);
         if v.attended {
-            self.settle_sacred(v.way);
+            self.settle_sacred(self.settlers[i].hearth, v.way);
         }
     }
 
     /// Ждёт ли человек обряда, прежде чем идти на зов.
     pub(crate) fn awaits_rite(&self, s: &Settler) -> bool {
-        self.ritual.as_ref().is_some_and(|r| r.why == Cause::Call(s.id) && !r.attended(s.id))
+        self.ritual_at(s.hearth).is_some_and(|r| r.why == Cause::Call(s.id) && !r.attended(s.id))
     }
 
     /// Идёт ли у этого огня обряд, на который человек встал: ждут остальных, но не вечно.
     pub(crate) fn still_pleading(&self, s: &Settler, way: Way) -> bool {
-        self.ritual.as_ref().is_some_and(|r| r.way == way && r.hearth == s.hearth)
+        self.ritual_at(s.hearth).is_some_and(|r| r.way == way)
     }
 
     /// На обряд зовёт вера, а кого не она — того знахарь, дружба и страх. Голод и усталость важнее.
     pub(crate) fn weigh_rite(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        let Some(r) = self.ritual.as_ref().filter(|r| r.hearth == s.hearth) else { return };
+        let Some(r) = self.ritual_at(s.hearth) else { return };
         let spent = s.fatigue > 85.0 || s.hunger > 75.0;
         if spent || s.carry.is_some() || self.on_watch(s.id) || (r.lead != s.id && self.avoids(s, r.lead)) {
             return;
@@ -473,20 +484,20 @@ mod tests {
         world.settlers.truncate(4);
         sit(&mut world, &[0, 1]);
         pass(&mut world, 295);
-        assert_eq!(world.sacred, Some(Way::Circle));
+        assert_eq!(world.sacred, [(world.yard.pos, Way::Circle)]);
     }
 
     #[test]
     fn when_the_flame_lies_down_believers_call_the_rest() {
         let world = omen(0.4);
-        let r = world.ritual.clone().expect("обряд начат");
+        let r = world.rituals[0].clone();
         assert!(r.why == Cause::Tide && r.lead == world.settlers[0].id);
         assert!(world.weigh(0).iter().any(|o| o.0 == Goal::Plead(Way::Circle) && o.1 > 0.8));
         assert!(world.weigh(1).iter().any(|o| o.0 == Goal::Plead(Way::Circle)), "зовут и тех, кто не верит");
         let mut plain = home();
         (plain.sea.tide, plain.sea.until) = (Tide::Omen, plain.tick + 300);
         pass(&mut plain, 5);
-        assert!(plain.ritual.is_none(), "без веры нет и обряда");
+        assert!(plain.rituals.is_empty(), "без веры нет и обряда");
     }
 
     #[test]
@@ -495,11 +506,11 @@ mod tests {
         world.settlers.iter_mut().for_each(|s| s.strain = 40.0);
         sit(&mut world, &[0, 1]);
         pass(&mut world, 295);
-        assert!(world.ritual.is_none() && world.stats.rituals == 1);
+        assert!(world.rituals.is_empty() && world.stats.rituals == 1);
         assert!(world.settlers[1].strain < 40.0 && world.settlers[1].devotion(Way::Circle) >= SHOWN);
         assert!(world.settlers[2].strain == 40.0 && world.settlers[2].devotions.is_empty());
         // На ту же примету второй раз не просят.
-        assert!(world.dread().is_none());
+        assert!(world.dread(world.yard.pos).is_none());
     }
 
     #[test]
@@ -545,14 +556,32 @@ mod tests {
         let heeds = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Heed(_)));
         assert!(heeds(&world));
         pass(&mut world, 5);
-        assert!(world.ritual.is_some() && !heeds(&world), "сперва просят духа");
+        assert!(!world.rituals.is_empty() && !heeds(&world), "сперва просят духа");
         sit(&mut world, &[0, 1]);
         pass(&mut world, 60);
         assert!(heeds(&world), "а потом идёт");
         pass(&mut world, RITE_TICKS);
-        assert!(world.ritual.is_none() && world.settlers[1].vow.is_some());
+        assert!(world.rituals.is_empty() && world.settlers[1].vow.is_some());
         let was = world.settlers[1].devotion(Way::Circle);
         world.call_answered(id, true);
         assert!(world.settlers[1].devotion(Way::Circle) > was);
+    }
+
+    #[test]
+    fn each_fire_holds_its_own_rite() {
+        let (mut world, hex) = crate::camp::tests::camped();
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.torch) = (s.hearth.neighbors()[s.id as usize % 6], None, 0);
+        }
+        world.settlers[1].hearth = hex;
+        world.settlers[1].pos = hex.neighbors()[0];
+        world.settlers[0].devote(Way::Song, 0.6);
+        world.settlers[2].devote(Way::Circle, 0.6);
+        world.relight();
+        (world.sea.tide, world.sea.until) = (Tide::Omen, world.tick + 300);
+        pass(&mut world, 5);
+        let mut held: Vec<_> = world.rituals.iter().map(|r| (r.hearth == hex, r.way)).collect();
+        held.sort_by_key(|h| h.0);
+        assert_eq!(held, [(false, Way::Circle), (true, Way::Song)]);
     }
 }

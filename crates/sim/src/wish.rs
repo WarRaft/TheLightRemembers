@@ -8,6 +8,7 @@
 
 use crate::house::HOME_RADIUS;
 use crate::odds::Law;
+use crate::society::IN_SIGHT;
 use crate::summons::{Debt, HARM, SURE};
 use crate::{Chore, Hex, HexSet, Settler, Tide, World};
 
@@ -222,6 +223,17 @@ impl World {
         }
         if news && s.speech.is_none() {
             s.speech = Some((line, now + 50));
+        }
+        // Кто за, а кто против, и оба твёрдо знают почему: спорят над самим знаком.
+        if matches!(mind, Mind::Willing | Mind::Wary) {
+            let pos = self.settlers[i].pos;
+            let rival = |m: &&(u32, Mind, u64)| m.1 != mind && matches!(m.1, Mind::Willing | Mind::Wary);
+            let near =
+                |id| self.settlers.iter().position(|o| o.id == id && !o.asleep() && o.pos.distance(pos) <= IN_SIGHT);
+            let rivals: Vec<usize> = wish.minds.iter().filter(rival).filter_map(|m| near(m.0)).collect();
+            for j in rivals {
+                self.argue(i, j);
+            }
         }
     }
 

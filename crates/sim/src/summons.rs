@@ -171,6 +171,7 @@ impl World {
             }
             Reply::Evil => {
                 s.think_of_spirit(-0.4 * takes);
+                s.insight += 0.5;
                 // Задабривают того, кого уже есть за что бояться, а не за одно слово.
                 if s.esteem.is_some_and(|e| e <= -SURE) {
                     s.owes = Some(Debt::Fear);
@@ -437,11 +438,17 @@ impl World {
 
     /// За разговором мнения о духе сближаются, а кто о нём не слышал, тот узнаёт.
     pub(crate) fn tell_of_spirit(&mut self, i: usize, j: usize) {
+        // Кто твёрдо уверен в обратном, тот не слушает, а спорит.
+        if self.argue(i, j) {
+            return;
+        }
         let (a, b) = (self.settlers[i].esteem, self.settlers[j].esteem);
         for (listener, own, other) in [(i, a, b), (j, b, a)] {
             if let Some(other) = other {
                 let own = own.unwrap_or(0.0);
-                self.settlers[listener].esteem = Some(own + 0.15 * (other - own));
+                let s = &mut self.settlers[listener];
+                // Чем больше пережил сам, тем меньше верит рассказам.
+                s.esteem = Some(own + 0.15 / (1.0 + s.insight) * (other - own));
             }
         }
     }

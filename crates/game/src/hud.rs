@@ -573,6 +573,7 @@ impl Hud {
                     + s.customs().count() as u32
                     + s.pacts().count() as u32
                     + world.estranged(s).is_some() as u32
+                    + world.at_odds(s).is_some() as u32
                     + s.view_of_spirit().is_some() as u32
                     + s.rites().count() as u32
                     + (s.revered || s.seer.is_some()) as u32;
@@ -815,8 +816,22 @@ impl Hud {
             self.text(&self.clip(&format!("О духе спрашивает: {name}"), 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
+        if let Some(name) = world.at_odds(s) {
+            self.text(&self.clip(&format!("Спорит о духе: {name}"), 14.0, width), x, y, 14.0, FAIR);
+            y += 19.0;
+        }
         if let Some(name) = world.estranged(s) {
-            self.text(&self.clip(&format!("Живёт порознь из-за обиды: {name}"), 14.0, width), x, y, 14.0, FAIR);
+            self.text(
+                &self.clip(
+                    &format!("Живёт порознь из-за {}: {name}", if s.schism { "веры" } else { "обиды" }),
+                    14.0,
+                    width,
+                ),
+                x,
+                y,
+                14.0,
+                FAIR,
+            );
             y += 19.0;
         }
         y += 12.0;

@@ -9,6 +9,7 @@ mod camp;
 mod clay;
 pub mod cold;
 pub mod craft;
+pub mod creed;
 pub mod custom;
 pub mod damp;
 mod drum;
