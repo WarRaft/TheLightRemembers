@@ -10,7 +10,9 @@ pub struct Pen {
     /// 1 — смотрит вправо, -1 — влево.
     pub flip: f32,
     pub turn: f32,
-    /// Обводка: всё рисуется этой тушью и на столько шире, чем на самом деле.
+    /// Во сколько раз рисунок вытянут вверх. Толщина линий и кружки от этого не меняются.
+    pub stretch: f32,
+    /// Обводка: всё рисуется этой тушью и на столько точек экрана шире, чем на самом деле.
     pub ink: Option<(Color, f32)>,
 }
 
@@ -20,13 +22,20 @@ const THIN: f32 = 0.015;
 
 impl Pen {
     pub fn new(at: Vec2, scale: f32) -> Self {
-        Self { at, scale, flip: 1.0, turn: 0.0, ink: None }
+        Self { at, scale, flip: 1.0, turn: 0.0, stretch: 1.0, ink: None }
     }
 
     /// То же перо, но для контура. Рисунок обводят целиком, а потом кладут поверх обычным пером:
     /// остаётся одна линия по краю, без линий внутри.
     pub fn inked(self, ink: Color, line: f32) -> Self {
-        Self { ink: Some((ink, line)), ..self }
+        // Издалека линия человека не тоньше точки экрана.
+        Self { ink: Some((ink, (line * self.scale).max(line / LINE))), ..self }
+    }
+
+    /// То же перо без вытягивания, но точка `at` остаётся на месте: вещь в руке той же формы, что и на земле.
+    pub fn firm(self, at: Vec2) -> Self {
+        let pen = Self { stretch: 1.0, ..self };
+        Self { at: self.at + self.to_screen(at) - pen.to_screen(at), ..pen }
     }
 
     /// Рисует вещь в контуре. Рисунок пройдёт дважды, поэтому пламени и теням на земле внутри не место.
@@ -39,13 +48,12 @@ impl Pen {
     fn dip(&self, c: Color) -> Option<(Color, f32)> {
         match self.ink {
             None => Some((c, 0.0)),
-            // Издалека линия человека не тоньше точки экрана.
-            Some((ink, line)) => (c.a >= 1.0).then(|| (ink, line.max(line / LINE / self.scale))),
+            Some((ink, line)) => (c.a >= 1.0).then(|| (ink, line / self.scale)),
         }
     }
 
     pub fn to_screen(self, p: Vec2) -> Vec2 {
-        let local = vec2(p.x * self.flip, -p.y) * self.scale;
+        let local = vec2(p.x * self.flip, -p.y * self.stretch) * self.scale;
         self.at + Vec2::from_angle(self.turn).rotate(local)
     }
 
@@ -96,9 +104,21 @@ mod tests {
     fn the_outline_is_never_thinner_than_a_pixel_and_skips_what_shows_through() {
         let (near, far) = (Pen::new(Vec2::ZERO, 100.0), Pen::new(Vec2::ZERO, 10.0));
         assert_eq!(near.dip(RED), Some((RED, 0.0)), "обычное перо рисует как есть");
-        assert_eq!(near.inked(BLACK, LINE).dip(RED), Some((BLACK, LINE)));
+        assert!((near.inked(BLACK, LINE).dip(RED).unwrap().1 - LINE).abs() < 1e-6);
         assert_eq!(far.inked(BLACK, LINE).dip(RED).unwrap().1 * far.scale, 1.0);
         assert!(far.inked(BLACK, THIN).dip(RED).unwrap().1 < far.inked(BLACK, LINE).dip(RED).unwrap().1);
+        let head = Pen { scale: 70.0, ..near.inked(BLACK, LINE) };
+        assert!((head.dip(RED).unwrap().1 * head.scale - LINE * near.scale).abs() < 1e-4, "у головы линия та же");
         assert_eq!(near.inked(BLACK, LINE).dip(RED.with_alpha(0.5)), None);
+    }
+
+    #[test]
+    fn a_thing_in_a_stretched_hand_keeps_its_shape() {
+        let body = Pen { stretch: 1.2, ..Pen::new(vec2(5.0, 7.0), 100.0) };
+        let hand = vec2(0.3, 0.9);
+        let firm = body.firm(hand);
+        assert!(firm.to_screen(hand).distance(body.to_screen(hand)) < 1e-3, "держится за кисть");
+        let long = firm.to_screen(hand + vec2(0.0, 0.5)).distance(firm.to_screen(hand));
+        assert!((long - 50.0).abs() < 1e-3);
     }
 }

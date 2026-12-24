@@ -1558,15 +1558,13 @@ impl View {
         for k in 0..flakes {
             let own = |salt: i64| noise::hash01(s.face, k as i64, salt, 3);
             let rise = (self.time * (0.35 + 0.3 * own(0)) + own(1)).fract();
-            let from = vec2((own(2) - 0.5) * 0.7, 0.35 + own(3) * 0.95);
+            let from = vec2((own(2) - 0.5) * 0.7, 0.35 + own(3) * 1.10);
             let at = from + vec2((self.time * 1.3 + k as f32).sin() * 0.06 + from.x * rise, rise * 0.55);
             pen.dot(at, 0.055 * (1.0 - rise), Color::new(0.62, 0.58, 0.78, 0.85 * (1.0 - rise)));
         }
         if s.torch > 0 && !s.asleep() {
-            match s.lamp {
-                Some(_) => self.flame(pen.to_screen(figure::HAND_LAMP + produce::wick() * 0.11), z * 0.14, s.id as f32),
-                None => self.flame(pen.to_screen(vec2(0.42, 1.16)), z * 0.24, s.id as f32),
-            }
+            let size = if s.lamp.is_some() { 0.14 } else { 0.24 };
+            self.flame(pen.to_screen(figure::flame_at(s.lamp.is_some())), z * size, s.id as f32);
         }
         if s.asleep() {
             for k in 0..3 {

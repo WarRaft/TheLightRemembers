@@ -484,12 +484,12 @@ impl Hud {
         let (paper, ink) = (Color::new(0.97, 0.94, 0.87, 1.0), Color::new(0.16, 0.12, 0.12, 1.0));
         for s in world.settlers() {
             if let Some((line, _)) = s.speech {
-                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
+                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.84));
                 self.bubble(line, head, (paper, ink), &mut placed);
             }
             if let Some(relish) = s.relish {
                 // Еда и сердечко или крест: понятно и без слов.
-                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.72));
+                let head = camera.to_screen(view.body(s) - vec2(0.0, 1.84));
                 let mut r = Rect::new(head.x - 25.0, head.y - 38.0, 50.0, 28.0);
                 while placed.iter().any(|p| p.overlaps(&r)) {
                     r.y -= 32.0;

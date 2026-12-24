@@ -32,6 +32,11 @@ pub enum Rest {
     Bed,
 }
 
+/// Взрослый: в росте почти пять голов. Тело вытянуто вверх, а голова нарисована мельче.
+const BODY: f32 = 1.2;
+const SKULL: f32 = 0.70;
+/// Где голова над телом, в мерках тела.
+const NECK: f32 = 1.19;
 /// Насколько сидящий ниже стоящего.
 const SIT: f32 = 0.14;
 
@@ -100,6 +105,11 @@ pub fn darker(c: Color, k: f32) -> Color {
     Color::new(c.r * k, c.g * k, c.b * k, c.a)
 }
 
+/// Перо для головы, посаженной сюда.
+fn atop(pen: Pen, at: Vec2) -> Pen {
+    Pen { at: pen.to_screen(at), scale: pen.scale * SKULL, stretch: 1.0, ..pen }
+}
+
 /// Насколько разошлись ноги.
 fn step(motion: Motion) -> f32 {
     (motion.stride * 4.2).sin() * 0.17 * motion.pace
@@ -116,7 +126,7 @@ fn seated(s: &Settler, motion: Motion) -> bool {
 /// Одна на всю фигуру: ноги шагают, плащ делает её шире, шапка длиннее.
 pub fn cast(p: Vec2, along: Vec2, side: Vec2, s: &Settler, motion: Motion, c: Color) {
     let seated = seated(s, motion);
-    let sits = if seated { SIT / TALL } else { 0.0 };
+    let sits = if seated { SIT * BODY / TALL } else { 0.0 };
     let at = |h: f32, x: f32| p + along * (h / TALL - sits).max(0.0) + side * x;
     let quad = |[a, b, c1, d]: [Vec2; 4]| {
         draw_triangle(a, b, c1, c);
@@ -135,20 +145,23 @@ pub fn cast(p: Vec2, along: Vec2, side: Vec2, s: &Settler, motion: Motion, c: Co
 }
 
 /// Рост человека без шапки.
-pub const TALL: f32 = 1.48;
+pub const TALL: f32 = NECK * BODY + 0.25 * SKULL;
 
 /// Очертание выше ног: высота и половина ширины.
 fn outline(cloak: bool, hat: bool) -> Vec<(f32, f32)> {
-    let mut line =
-        if cloak { vec![(0.20, 0.33), (0.95, 0.24)] } else { vec![(0.42, 0.20), (0.60, 0.24), (0.95, 0.24)] };
-    line.extend([(1.03, 0.09), (1.10, 0.15), (1.22, 0.205), (1.34, 0.20)]);
-    line.extend(if hat { [(1.42, 0.21), (1.60, 0.08)] } else { [(1.42, 0.15), (TALL, 0.05)] });
+    let body: &[(f32, f32)] =
+        if cloak { &[(0.20, 0.33), (0.95, 0.24)] } else { &[(0.47, 0.20), (0.62, 0.24), (0.95, 0.24)] };
+    let mut line: Vec<_> = body.iter().chain(&[(1.03, 0.06), (1.05, 0.06)]).map(|&(h, x)| (h * BODY, x)).collect();
+    // Голова от подбородка; высота от её середины.
+    let crown = if hat { [(0.18, 0.21), (0.36, 0.08)] } else { [(0.18, 0.15), (0.25, 0.05)] };
+    let head = [(-0.21, 0.08), (-0.02, 0.205), (0.10, 0.20)];
+    line.extend(head.into_iter().chain(crown).map(|(h, x)| (NECK * BODY + h * SKULL, x * SKULL)));
     line
 }
 
 /// Где у нарисованного голова: последней держится она.
-pub const HEAD: Vec2 = vec2(0.04, 1.24);
-const PILLOW: Vec2 = vec2(-0.42, 0.22);
+const HEAD: Vec2 = vec2(0.04, NECK * BODY);
+const PILLOW: Vec2 = vec2(-0.40, 0.19);
 
 pub fn head(s: &Settler) -> Vec2 {
     if s.asleep() { PILLOW } else { HEAD }
@@ -181,6 +194,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let seated = seated(s, motion);
     let drop = if seated { SIT } else { 0.0 };
+    let pen = Pen { stretch: BODY, ..pen };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
 
     // Плащ сзади всего, полы развеваются на ходу.
@@ -203,7 +217,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let trousers = paint(Color::new(0.30, 0.26, 0.25, 1.0));
     let boots = cloth(s, Wear::Boots).map(paint);
     for (side, swing) in [(-1.0, -step), (1.0, step)] {
-        let hip = vec2(side * 0.08, 0.50);
+        let hip = vec2(side * 0.08, 0.54);
         let cloth = if side < 0.0 { darker(trousers, 0.85) } else { trousers };
         let foot = if seated {
             // Бедро вперёд, голень вниз.
@@ -238,16 +252,18 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         vec2(-0.12 * build, 1.03),
         vec2(0.12 * build, 1.03),
         vec2(chest, 0.95),
-        vec2(0.20, 0.42),
-        vec2(-0.20, 0.42),
+        vec2(0.20, 0.47),
+        vec2(-0.20, 0.47),
     ];
+    // Шея.
+    pen.limb(vec2(0.0, 1.00), vec2(0.015, NECK - 0.05), 0.11, darker(skin, 0.85));
     pen.shape(&torso, shirt);
     if cloth(s, Wear::Shirt).is_some() {
         // Вышивка по подолу и ворот.
-        pen.limb(vec2(-0.17, 0.47), vec2(0.17, 0.47), 0.035, paint(Color::new(0.90, 0.82, 0.62, 1.0)));
+        pen.limb(vec2(-0.17, 0.51), vec2(0.17, 0.51), 0.035, paint(Color::new(0.90, 0.82, 0.62, 1.0)));
         pen.limb(vec2(0.0, 1.0), vec2(0.0, 0.86), 0.025, darker(shirt, 0.65));
     }
-    pen.limb(vec2(-0.18, 0.60), vec2(0.18, 0.60), 0.05, paint(Color::new(0.34, 0.21, 0.13, 1.0)));
+    pen.limb(vec2(-0.18, 0.63), vec2(0.18, 0.63), 0.05, paint(Color::new(0.34, 0.21, 0.13, 1.0)));
     if let Some(c) = cloak {
         // Мех на плечах и застёжка.
         for k in -3..=3 {
@@ -262,7 +278,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
-    produce::belt(&pen, s, look);
+    produce::belt(&pen.firm(vec2(0.0, 0.60)), s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
     held(&pen, s, look, hands.1, motion.pace < 0.2, t);
@@ -271,11 +287,19 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let bowed = grieving
         || s.strain > strain::TROUBLED
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
-    let (neck, bow) = if bowed { (vec2(0.07, 1.20), 0.30) } else { (vec2(0.02, 1.24 + breath), 0.0) };
-    let head = Pen { at: pen.to_screen(neck), turn: pen.turn + bow * pen.flip, ..pen };
+    let (neck, bow) = if bowed { (vec2(0.06, NECK - 0.03), 0.30) } else { (vec2(0.02, NECK + breath), 0.0) };
+    let head = Pen { turn: pen.turn + bow * pen.flip, ..atop(pen, neck) };
     draw_head(head, s, look, t);
+    // Ладони у лица ложатся поверх него.
+    let crying = s.work > 0 && s.plan.front() == Some(&Action::Break(Outburst::Cry));
+    if crying {
+        arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, skin, build);
+    }
+    if crying || (s.work > 0 && s.doing(Slots::HEAD) == Some(Action::Peer)) {
+        arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
+    }
     let soggy = tlr_sim::damp::soggy(s);
-    drips(&pen, &[vec2(-0.16, 0.40), vec2(0.05, 0.40), vec2(0.18, 0.40)], soggy / 0.6, t, look);
+    drips(&pen, &[vec2(-0.16, 0.45), vec2(0.05, 0.45), vec2(0.18, 0.45)], soggy / 0.6, t, look);
     head
 }
 
@@ -448,7 +472,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let idle = (vec2(-0.25 + swing, 0.52), vec2(0.25 - swing, 0.52));
     let torch = s.torch > 0;
     let working = s.work > 0;
-    let pose = match s.doing(Slots::HANDS) {
+    // Срыв рук не занимает, но видно его по ним.
+    let broken = s.plan.front().copied().filter(|a| matches!(a, Action::Break(_)));
+    let pose = match s.doing(Slots::HANDS).or(broken) {
         Some(
             Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein | Thing::Bamboo, _)
             | Action::Hew(_)
@@ -527,7 +553,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         // Лицо в ладонях.
         Some(Action::Break(Outburst::Cry)) if working => {
             let sob = (t * 7.0).sin() * 0.02;
-            (vec2(0.10, 1.12 + sob), vec2(0.17, 1.13 + sob))
+            (vec2(0.06, 1.13 + sob), vec2(0.12, 1.14 + sob))
         }
         Some(Action::Break(Outburst::Rage)) if working => {
             let shake = (t * 13.0).sin() * 0.07;
@@ -575,7 +601,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             (vec2(0.12, 0.62), vec2(0.36 - 0.18 * sip, 0.72 + 0.36 * sip))
         }
         // Ладонь козырьком.
-        _ if working && s.doing(Slots::HEAD) == Some(Action::Peer) => (idle.0, vec2(0.20, 1.34)),
+        _ if working && s.doing(Slots::HEAD) == Some(Action::Peer) => (idle.0, vec2(0.15, 1.24)),
         _ if s.carry.is_some() => (vec2(0.10, 0.68), vec2(0.26, 0.66)),
         _ if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) => {
             (idle.0, vec2(0.18, 0.95 + (t * 5.0).sin() * 0.07))
@@ -592,17 +618,18 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             Some(Pursuit::Company) => (idle.0, vec2(0.40 + 0.08 * (t * 5.0).sin(), 1.22)),
             Some(Pursuit::Leisure) => (idle.0, vec2(0.30, 0.64 + 0.03 * (t * 4.0).sin())),
             Some(Pursuit::Records) => (vec2(0.16, 0.66), vec2(0.28 + 0.04 * (t * 5.0).sin(), 0.76)),
-            Some(Pursuit::Roaming) => (idle.0, vec2(0.20, 1.34)),
+            Some(Pursuit::Roaming) => (idle.0, vec2(0.15, 1.24)),
             None => idle,
         },
         _ => idle,
     };
     // Факел держат на отлёте, даже если вторая рука занята.
-    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) { (pose.0, vec2(0.36, 0.92)) } else { pose }
+    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) { (pose.0, TORCH_HAND) } else { pose }
 }
 
 /// Ноша в охапке у груди; ближняя рука ложится поверх.
 fn held_behind(pen: &Pen, s: &Settler, look: Look) {
+    let pen = &pen.firm(vec2(0.20, 0.66));
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     match s.carry {
         Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, s, look),
@@ -665,10 +692,10 @@ fn trinket(pen: &Pen, pursuit: Pursuit, look: Look, hand: Vec2, t: f32) {
             }
         }
         Pursuit::Cooking => pen.limb(hand, hand + vec2(0.14, -0.26), 0.035, wood),
-        Pursuit::Trials => produce::stone(pen, hand + vec2(0.03, 0.06), 0.06, look),
+        Pursuit::Trials => produce::stone(&pen.firm(hand), hand + vec2(0.03, 0.06), 0.06, look),
         Pursuit::Leisure => {
             let up = (t * 1.1).fract();
-            produce::stone(pen, hand + vec2(0.0, 0.06 + 1.6 * up * (1.0 - up)), 0.042, look);
+            produce::stone(&pen.firm(hand), hand + vec2(0.0, 0.06 + 1.6 * up * (1.0 - up)), 0.042, look);
         }
         Pursuit::Records => {
             let strip = [vec2(0.04, 0.64), vec2(0.30, 0.64), vec2(0.28, 0.84), vec2(0.06, 0.84)];
@@ -683,31 +710,41 @@ fn trinket(pen: &Pen, pursuit: Pursuit, look: Look, hand: Vec2, t: f32) {
     }
 }
 
-/// Где держат горящую лампу: рука с огнём всегда поднята.
-pub const HAND_LAMP: Vec2 = vec2(0.37, 1.01);
+/// Кисть с огнём: она всегда поднята.
+const TORCH_HAND: Vec2 = vec2(0.36, 0.92);
+/// Где в этой руке держат лампу.
+const HAND_LAMP: Vec2 = vec2(0.37, 1.01);
+
+/// Откуда бьёт пламя факела или лампы в руке.
+pub fn flame_at(lamp: bool) -> Vec2 {
+    let tip = if lamp { HAND_LAMP + produce::wick() * 0.11 } else { vec2(0.42, 1.16) };
+    tip + vec2(0.0, TORCH_HAND.y * (BODY - 1.0))
+}
 
 /// Инструмент по делу: его видно в ближней руке.
 fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
     let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
     let flint = look.paint(Color::new(0.58, 0.58, 0.64, 1.0));
+    // То, что в самой кисти, не вытягивается вместе с телом.
+    let grip = &pen.firm(hand);
     let fanning = matches!(s.plan.front(), Some(Action::Fan));
     match s.lamp {
-        Some(_) if s.torch > 0 => produce::lamp(pen, HAND_LAMP, 0.11, look),
+        Some(_) if s.torch > 0 => produce::lamp(grip, HAND_LAMP, 0.11, look),
         Some(_) if fanning => {
-            produce::lamp(pen, hand + vec2(0.0, 0.07), 0.11, look);
+            produce::lamp(grip, hand + vec2(0.0, 0.07), 0.11, look);
             let tip = hand + vec2(0.0, 0.07) + produce::wick() * 0.11;
-            pen.dot(tip, 0.025 + 0.010 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
+            grip.dot(tip, 0.025 + 0.010 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
         }
         // Погасшая висит на поясе.
-        Some(_) => produce::lamp(pen, vec2(-0.16, 0.42), 0.08, look),
-        None if s.torch > 0 => pen.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood),
+        Some(_) => produce::lamp(&pen.firm(vec2(-0.16, 0.50)), vec2(-0.16, 0.42), 0.08, look),
+        None if s.torch > 0 => grip.limb(hand - vec2(0.02, 0.08), hand + vec2(0.05, 0.26), 0.05, wood),
         None => {}
     }
     if fanning && s.lamp.is_none() {
         // Огонёк на конце то ярче, то тише.
         let tip = hand + vec2(0.07, 0.24);
-        pen.limb(hand - vec2(0.02, 0.08), tip, 0.05, wood);
-        pen.dot(tip, 0.045 + 0.015 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
+        grip.limb(hand - vec2(0.02, 0.08), tip, 0.05, wood);
+        grip.dot(tip, 0.045 + 0.015 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
     }
     if let Some(p) = s.dabbling().filter(|_| still) {
         return trinket(pen, p, look, hand, t);
@@ -743,13 +780,20 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         },
         Some(Action::Quaff(kind)) => {
             let sip = (t * 1.6).sin().max(0.0);
-            produce::cup(pen, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);
+            produce::cup(grip, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);
         }
         Some(a @ (Action::Extract(..) | Action::Hew(_) | Action::Forge | Action::Press(..) | Action::Strike(_))) => {
             let tool = match a {
                 // Клин уже в бревне, а в руке камень.
                 Action::Extract(Tool::Wedge, ..) => {
-                    produce::wedge(pen, vec2(0.42, 0.40), vec2(0.15, -1.0), 0.15, s.wedge_wear, look);
+                    produce::wedge(
+                        &pen.firm(vec2(0.42, 0.40)),
+                        vec2(0.42, 0.40),
+                        vec2(0.15, -1.0),
+                        0.15,
+                        s.wedge_wear,
+                        look,
+                    );
                     Tool::Stone
                 }
                 Action::Extract(tool, ..) => tool,
@@ -760,9 +804,9 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
             };
             let swing = Vec2::from_angle(0.5 + (t * 9.0).sin() * 0.8);
             if let Some(ore) = s.adze.filter(|_| tool == Tool::Adze) {
-                produce::adze(pen, hand - swing * 0.10, swing, 1.0, ore, s.adze_wear, look);
+                produce::adze(grip, hand - swing * 0.10, swing, 1.0, ore, s.adze_wear, look);
             }
-            produce::tool(pen, hand, swing, tool, s.axe_wear, look);
+            produce::tool(grip, hand, swing, tool, s.axe_wear, look);
         }
         Some(Action::Knock) => {
             // Колотушка: дощечка в одной руке, било в другой.
@@ -774,14 +818,16 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         Some(Action::Twist) => {
             pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
         }
-        Some(Action::Bind) => produce::axe(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look),
+        Some(Action::Bind) => {
+            produce::axe(&pen.firm(vec2(0.10, 0.62)), vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, 0.0, look)
+        }
         Some(Action::Whittle) => {
-            produce::wedge(pen, vec2(0.14, 0.72), vec2(0.9, 0.4), 0.15, 0.0, look);
-            produce::flake(pen, hand, vec2(-0.6, -0.8), 0.07, look);
+            produce::wedge(&pen.firm(vec2(0.14, 0.72)), vec2(0.14, 0.72), vec2(0.9, 0.4), 0.15, 0.0, look);
+            produce::flake(grip, hand, vec2(-0.6, -0.8), 0.07, look);
         }
         Some(Action::Haft) => {
             if let Some(ore) = s.blade {
-                produce::adze(pen, vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, ore, 0.0, look);
+                produce::adze(&pen.firm(vec2(0.10, 0.62)), vec2(0.10, 0.62), vec2(0.45, 0.89), 0.8, ore, 0.0, look);
             }
         }
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
@@ -819,7 +865,7 @@ fn draw_sleeping(pen: Pen, s: &Settler, look: Look, in_bed: bool, t: f32) -> Pen
     if !in_bed {
         pen.oval(vec2(0.0, 0.05), vec2(0.66, 0.12), look.paint(Color::new(0.45, 0.38, 0.22, 1.0)));
     }
-    let lying = Pen { at: pen.to_screen(PILLOW), turn: -0.45 * pen.flip, ..pen };
+    let lying = Pen { turn: -0.45 * pen.flip, ..atop(pen, PILLOW) };
     draw_head(lying, s, look, t);
     let cover = [
         vec2(-0.26, 0.06),
@@ -844,6 +890,14 @@ mod tests {
         let top = |line: &[(f32, f32)]| line.last().unwrap().0;
         let (bare, cloak, hat) = (outline(false, false), outline(true, false), outline(false, true));
         assert!(widest(&cloak) > widest(&bare) && top(&hat) > top(&bare));
+        assert!((bare.last().unwrap().0 - TALL).abs() < 1e-4, "тень ростом с человека");
         assert!([bare, cloak, hat].iter().all(|l| l.is_sorted_by(|a, b| a.0 < b.0)), "части не ложатся внахлёст");
+    }
+
+    #[test]
+    fn a_grown_up_is_about_five_heads_tall() {
+        let head = 0.45 * SKULL;
+        assert!((4.6..5.4).contains(&(TALL / head)), "{}", TALL / head);
+        const { assert!((NECK - 1.03) * BODY > 0.225 * SKULL, "подбородок не утонул в плечах") };
     }
 }
