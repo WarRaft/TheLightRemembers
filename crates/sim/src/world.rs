@@ -260,6 +260,10 @@ pub struct Stats {
     pub customs: u32,
     pub kept: u32,
     pub dropped: u32,
+    /// Сколько раз договорились, нарушили уговор и объяснили его тому, кто не знал.
+    pub pacts: u32,
+    pub breaches: u32,
+    pub pacts_told: u32,
     /// Сколько раз заходили в воду с сухими ногами.
     pub fords: u32,
     /// Сколько раз тени входили в воду и сколько раз от них уходили через брод.
@@ -402,6 +406,9 @@ pub struct World {
     /// Кто как относится к кому; ключ — от кого и к кому.
     pub(crate) regards: HashMap<(u32, u32), Regard>,
     pub(crate) sea: Sea,
+    /// О чём ссорятся снова и снова и насколько это накипело; и о чём уже договорились.
+    pub(crate) sores: Vec<(crate::Deed, f32)>,
+    pub(crate) rules: Vec<crate::Deed>,
     /// До какого тика все званы к столу.
     pub(crate) table_until: u64,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
@@ -515,6 +522,8 @@ impl World {
             last_sign: 0,
             regards: HashMap::new(),
             sea: Sea::new(seed),
+            sores: Vec::new(),
+            rules: Vec::new(),
             table_until: 0,
             moment: None,
             customs: Vec::new(),
@@ -603,6 +612,7 @@ impl World {
         self.spread();
         self.listen();
         self.observe();
+        self.tend_pacts();
         self.haunt();
         self.haul();
         self.part();

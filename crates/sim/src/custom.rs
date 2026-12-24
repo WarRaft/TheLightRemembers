@@ -426,7 +426,8 @@ impl World {
             // Есть садятся, если хоть немного голодны и еды хватит на всех.
             Way::Meal => {
                 let enough = self.meals() >= self.settlers.len() as f32;
-                (s.hunger > 18.0 && s.side.is_none() && enough && self.food_for(s).is_some()).then_some(Goal::Eat)
+                (s.hunger > 18.0 && s.side.is_none() && !self.leaves_last(s) && enough && self.food_for(s).is_some())
+                    .then_some(Goal::Eat)
             }
             Way::Cup => self.cup().map(|_| Goal::Quaff),
             // Кто не умеет стучать, того учит сам стук: берутся за то, что под рукой.

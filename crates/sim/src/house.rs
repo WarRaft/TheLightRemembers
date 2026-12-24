@@ -124,6 +124,7 @@ impl World {
         self.furniture
             .iter()
             .filter(|f| f.piece == Piece::Bench && self.is_safe(f.pos) && !self.occupied(f.pos, s.id))
+            .filter(|f| !self.spoken_for(s, f.pos))
             .min_by_key(|f| {
                 let foe = |o: &Settler| o.pos.distance(f.pos) <= 1 && o.id != s.id && self.avoids(s, o.id);
                 let beside_foe = self.settlers.iter().any(foe);

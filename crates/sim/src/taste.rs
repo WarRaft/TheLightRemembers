@@ -151,7 +151,7 @@ impl Settler {
 
     /// Насколько с чужим вкусом считаются: обещание сильнее характера.
     fn considerate(&self, of: u32, deed: Deed) -> f32 {
-        if self.promises.contains(&(of, deed)) { 2.0 } else { 0.4 * self.cares(Value::Fairness) }
+        if self.promises.contains(&(of, deed)) || self.abides(deed) { 2.0 } else { 0.4 * self.cares(Value::Fairness) }
     }
 
     fn pull_face(&mut self, kind: Kind, likes: bool, until: u64) {

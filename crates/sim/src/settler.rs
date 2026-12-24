@@ -785,6 +785,8 @@ pub struct Settler {
     pub(crate) treated_at: Option<u64>,
     /// Чего и ради кого обещано больше не делать.
     pub(crate) promises: Vec<(u32, Deed)>,
+    /// О чём договорились все вместе.
+    pub(crate) pacts: Vec<crate::pact::Pact>,
     pub(crate) comforted_at: Option<u64>,
     /// Когда в последний раз был у столбика с именем.
     pub(crate) visited_at: Option<u64>,
@@ -907,6 +909,7 @@ impl Settler {
             ate_at: None,
             treated_at: None,
             promises: Vec::new(),
+            pacts: Vec::new(),
             comforted_at: None,
             visited_at: None,
             watched_at: 0,

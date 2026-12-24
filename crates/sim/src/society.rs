@@ -271,14 +271,22 @@ impl World {
         let private = touched.is_some()
             && matches!(deed, Deed::Tease | Deed::Brushoff | Deed::Shout | Deed::Seat | Deed::Comfort)
             || matches!(deed, Deed::Treat | Deed::Spurn | Deed::Snatch | Deed::OwnTaste) && touched.is_some();
-        for w in 0..self.settlers.len() {
-            let s = &self.settlers[w];
-            let own = touched == Some(s.id);
+        let judges = |s: &Settler| {
             let saw = !s.asleep() && s.spell.is_none() && s.pos.distance(pos) <= IN_SIGHT;
-            if s.id != actor && (own || (saw && !private)) {
-                let score = s.verdict(deed) * if own { 1.5 } else { 1.0 };
-                self.judge(w, actor, deed, score, None, false);
-            }
+            s.id != actor && (touched == Some(s.id) || (saw && !private))
+        };
+        let witnesses: Vec<usize> = (0..self.settlers.len()).filter(|&w| judges(&self.settlers[w])).collect();
+        let (stern, mild) = self.breach(i, deed, &witnesses);
+        for w in witnesses {
+            let s = &self.settlers[w];
+            let score = s.verdict(deed) * if touched == Some(s.id) { 1.5 } else { 1.0 };
+            // Уговор нарушен — это задевает и того, кому само дело безразлично.
+            let score = match s.abides(deed) {
+                true if stern > 0.0 => score.min(-stern),
+                true => score * mild,
+                false => score,
+            };
+            self.judge(w, actor, deed, score, None, false);
         }
     }
 
@@ -469,7 +477,8 @@ impl World {
         let Some(k) = self.sorest(i, b) else { return };
         let until = self.tick + FEELING_TICKS;
         let cool = self.tick + COOL_TICKS;
-        let label = self.settlers[i].grudges[k].deed.judgement().label;
+        let deed = self.settlers[i].grudges[k].deed;
+        let label = deed.judgement().label;
         let (first, second) = (self.settlers[i].name, self.settlers[j].name);
         self.stats.quarrels += 1;
         let end = match answer {
@@ -509,6 +518,9 @@ impl World {
         self.log(format!("{first} и {second}, ссора: {label} — {end}"));
         self.cool_down(i, b, cool);
         self.cool_down(j, a, cool);
+        if answer != Answer::Explained {
+            self.recur(i, deed);
+        }
     }
 
     /// После ссоры обоим нужно время, о чём бы ещё ни хотелось сказать.

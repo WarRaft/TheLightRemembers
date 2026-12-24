@@ -104,7 +104,7 @@ impl Action {
 
 impl Goal {
     /// Насколько громким будет само дело, а не дорога к нему.
-    fn din(self) -> u32 {
+    pub(crate) fn din(self) -> u32 {
         match self {
             Goal::Forge => 8,
             Goal::Drum | Goal::Join(_) | Goal::Chant(_) => 6,
@@ -299,9 +299,11 @@ impl World {
 
     /// Во сколько раз меньше хочется шуметь, пока рядом спят. Кто не знает, что шум будит, не думает об этом.
     pub(crate) fn courtesy(&self, s: &Settler, goal: Goal) -> f32 {
-        let din = goal.din();
+        // Уже начатое слышно и так, даже если по замыслу оно тихое.
+        let din = if goal.same_kind(s.goal) { goal.din().max(s.din()) } else { goal.din() };
         // Хмельному море по колено, и о спящих он не вспоминает.
-        if din == 0 || !s.holds(Truth::NoiseWakes) || s.merry() {
+        let aware = s.holds(Truth::NoiseWakes) || s.abides(Deed::Noise);
+        if din == 0 || !aware || s.merry() {
             return 1.0;
         }
         let place = match goal {
@@ -310,7 +312,7 @@ impl World {
         };
         let care = |o: &Settler| {
             let level = self.loudness(din, place, o.pos);
-            let promised = s.promises.contains(&(o.id, Deed::Noise));
+            let promised = s.promises.contains(&(o.id, Deed::Noise)) || s.abides(Deed::Noise);
             let heed = 0.5 + 0.35 * s.cares(Value::Quiet) + self.regard(s.id, o.id).liking / 200.0;
             (1.6 * level).min(1.0) * if promised { 1.0 } else { heed.clamp(0.0, 0.95) }
         };

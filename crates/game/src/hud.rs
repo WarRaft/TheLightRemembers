@@ -556,12 +556,9 @@ impl Hud {
                     + !world.sung_names(s).is_empty() as u32
                     + s.reckoning.burned as u32
                     + s.superstitions().count() as u32
-                    + s.customs().count() as u32;
-                370.0
-                    + 19.0 * lines as f32
-                    + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
-                    + 36.0 * people as f32
-                    + sore
+                    + s.customs().count() as u32
+                    + s.pacts().count() as u32;
+                370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 468.0 + part(s.embers.len(), WOOD_ROW),
             Tab::World => 142.0 + part(worldly(s), truth_row(s)) + part(vain(s).len(), VAIN_ROW),
@@ -779,10 +776,14 @@ impl Hud {
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
+        for (verdict, rule) in s.pacts() {
+            self.text(&self.clip(&format!("{verdict}: {rule}"), 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
         y += 12.0;
         self.text("На душе", x, y, 14.0, DIM);
         y += 21.0;
-        for m in s.moodlets.iter().rev().take(SOUL_LINES) {
+        for m in s.moodlets.iter().rev().take(moods(s)) {
             let color = if m.value >= 0.0 { GOOD } else { BAD };
             self.text(m.label, x, y, 15.0, PALE);
             let value = format!("{:+.0}", m.value);
@@ -1221,6 +1222,11 @@ fn begun(s: &Settler) -> impl Iterator<Item = Craft> {
 fn artisans<'a>(world: &'a World, s: &'a Settler) -> impl Iterator<Item = (Craft, &'static str)> + 'a {
     let name = |c| world.artisan(s, c).and_then(|id| world.name_of(id)).map(|name| (c, name));
     Craft::ALL.into_iter().filter(|&c| !s.master_of(c)).filter_map(name)
+}
+
+/// Сколько чувств показать: чем больше обычаев и уговоров, тем меньше мимолётного.
+fn moods(s: &Settler) -> usize {
+    SOUL_LINES.saturating_sub(s.customs().count() + s.pacts().count()).max(2)
 }
 
 /// Сколько человек знает о мире, не считая ремёсел и тщетного.

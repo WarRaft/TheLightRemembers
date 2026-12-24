@@ -83,9 +83,12 @@ impl World {
         });
         for (goal, score) in &mut options {
             // Пока рядом спят, шумное откладывают. Начатое доделывают, а спасение ждать не может.
-            if *score < 1.0 && !goal.same_kind(current) {
+            // А кто дал слово не шуметь, тот отложит и начатое.
+            let begun = goal.same_kind(current);
+            if *score < 1.0 && (!begun || self.settlers[i].abides(Deed::Noise)) {
                 *score *= self.courtesy(&self.settlers[i], *goal);
             }
+            *score *= self.restraint(&self.settlers[i], *goal);
             if goal.same_kind(current) {
                 *goal = current;
                 *score *= STUBBORNNESS;
@@ -217,7 +220,7 @@ impl World {
         let fatigue = s.fatigue / 100.0;
         let chill = s.chill / 100.0;
         let peckish = if self.mealtime() && safe { 0.28 } else { 0.35 };
-        if hunger > peckish && s.side.is_none() && self.food_for(s).is_some() {
+        if hunger > peckish && s.side.is_none() && !self.leaves_last(s) && self.food_for(s).is_some() {
             let appetite = if s.is(Trait::Hungry) { 2.1 } else { 1.6 };
             // Едят охотнее вместе: пока никто не звал, терпимый голод подождёт остальных.
             let patience = if self.mealtime() { 1.0 } else { self.solitude(s) };
@@ -296,11 +299,8 @@ impl World {
             let limit = match self.on_watch(s.id) {
                 // На посту держатся до последнего, но не все одинаково.
                 true => {
-                    if s.is(Trait::Sleepy) {
-                        0.7
-                    } else {
-                        0.88
-                    }
+                    let will = if s.is(Trait::Sleepy) { 0.7 } else { 0.88 };
+                    if s.abides(Deed::SleptOnPost) { will + 0.06 } else { will }
                 }
                 false => own,
             };
@@ -370,7 +370,10 @@ impl World {
                 .filter(|&p| !s.merry() || PASTIMES[p].loud)
                 .collect();
             let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
-            options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
+            let careless = self.lamps[0].fuel < 12.0 && self.firewood() > 0.0 && s.abides(Deed::Carefree);
+            if !careless {
+                options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
+            }
         }
         if safe {
             self.weigh_custom(i, &mut options);
@@ -867,7 +870,7 @@ impl World {
         // А приметам верят не все: они ведь врут.
         let heed = match self.sea.tide {
             Tide::Calm => true,
-            Tide::Omen => s.cares(Value::Daring) > s.cares(Value::Safety),
+            Tide::Omen => s.cares(Value::Daring) > s.cares(Value::Safety) && !s.abides(Deed::Reckless),
             Tide::High => false,
         };
         let can_leave = ready && (!safe || ((rested || desperate) && (heed || dire || desperate)));
@@ -1070,6 +1073,7 @@ impl World {
                     None => true,
                 };
                 apt && (!talk.loud || quiet)
+                    && !(talk.teasing && s.abides(Deed::Tease))
                     && (!talk.for_sad || sad)
                     && (!talk.seated || seated)
                     && (talk.bond.0..=talk.bond.1).contains(&bond)
@@ -1108,7 +1112,9 @@ impl World {
         self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6).any(|o| {
             let deed = if o.asleep() { Deed::Noise } else { Deed::Song };
             let mindful = s.holds(Truth::NoiseWakes) && s.cares(Value::Quiet) > 0.5;
-            s.promises.contains(&(o.id, deed)) || (o.asleep() && mindful)
+            // Уговор о тишине бережёт тех, кому она дорога, а у остальных гремят спокойно.
+            let pact = s.abides(deed) && (o.asleep() || o.hates_din());
+            s.promises.contains(&(o.id, deed)) || pact || (o.asleep() && mindful)
         })
     }
 

@@ -1376,7 +1376,13 @@ impl World {
             self.settlers[j].listening = Some((me, now + talk.ticks as u64 + 2));
         }
         if *work == talk.ticks / 2 {
-            let reply = if good { reply } else { talk.reply_bad };
+            // Кто дал слово не отворачиваться, тот отказывает по-людски, и обижаться не на что.
+            let polite = !talk.teasing && self.settlers[j].abides(Deed::Brushoff);
+            let reply = match good {
+                true => reply,
+                false if polite => "Давай потом, ладно?",
+                false => talk.reply_bad,
+            };
             self.settlers[j].speech = Some((reply, now + talk.ticks as u64 / 2 + 8));
         }
         if !labour(work, talk.ticks) {
@@ -1390,7 +1396,12 @@ impl World {
             talk.loss
         };
         self.change_bond(me, id, gain);
-        if !good && !talk.teasing && talk.lore != Some(Lore::Ask) && self.settlers[j].cares(Value::Quiet) > 0.8 {
+        if !good
+            && !talk.teasing
+            && talk.lore != Some(Lore::Ask)
+            && self.settlers[j].cares(Value::Quiet) > 0.8
+            && !self.settlers[j].abides(Deed::Brushoff)
+        {
             self.deed(j, Deed::Brushoff, Some(me));
         }
         // Сперва главное, потом еда, а о дровах — когда больше нечего рассказать.

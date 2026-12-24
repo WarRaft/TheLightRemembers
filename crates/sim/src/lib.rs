@@ -27,6 +27,7 @@ pub mod odds;
 mod oil;
 pub mod omen;
 pub mod ore;
+pub mod pact;
 mod path;
 pub mod plan;
 pub mod pursuit;
