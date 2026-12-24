@@ -287,7 +287,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let bowed = grieving
         || s.strain > strain::TROUBLED
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
-    let (neck, bow) = if bowed { (vec2(0.06, NECK - 0.03), 0.30) } else { (vec2(0.02, NECK + breath), 0.0) };
+    let (neck, bow) =
+        if bowed { (vec2(0.06, NECK - 0.03), 0.30) } else { (vec2(0.02, NECK + breath), droop(s.mood())) };
     let head = Pen { turn: pen.turn + bow * pen.flip, ..atop(pen, neck) };
     draw_head(head, s, look, t);
     // Ладони у лица ложатся поверх него.
@@ -325,21 +326,21 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     // Еда не по вкусу кривит лицо, любимая его освещает.
     let sour = s.relish.map(|r| !r.likes);
 
-    draw_eyes(pen, s, look, 1.0, t);
     for x in EYES {
-        let eye = vec2(x, 0.015);
-        let frown = if sour == Some(true) || (sour.is_none() && mood < 40.0) { 0.026 } else { -0.006 };
-        let inner = if x < 0.05 { 1.0 } else { -1.0 };
-        pen.limb(eye + vec2(-0.035 * inner, 0.068), eye + vec2(0.035 * inner, 0.068 - frown), 0.018, darker(hair, 0.8));
+        let eye = vec2(x, EYE_LINE);
+        if eyes_shut(s, t) {
+            pen.limb(eye - vec2(0.028, 0.0), eye + vec2(0.028, 0.0), 0.018, ink);
+        } else {
+            // Глаз — тёмная точка; от испуга шире.
+            pen.oval(eye, vec2(0.026, 0.032) * wide(s), ink);
+        }
     }
-    pen.limb(vec2(0.075, -0.025), vec2(0.095, -0.05), 0.018, darker(skin, 0.78));
+    pen.limb(vec2(0.075, -0.035), vec2(0.095, -0.062), 0.022, darker(skin, 0.70));
     if s.cold >= tlr_sim::cold::COUGH {
         // Простуженный: красный нос.
         let red = look.paint(Color::new(0.90, 0.22, 0.20, 1.0)).with_alpha(0.6 + 0.4 * s.cold / 100.0);
-        pen.dot(vec2(0.092, -0.046), 0.038, red);
+        pen.dot(vec2(0.092, -0.058), 0.038, red);
     }
-    pen.dot(vec2(0.145, -0.07), 0.035, look.paint(Color::new(0.93, 0.55, 0.46, 1.0)).with_alpha(0.35));
-
     if s.merry() {
         let flush = look.paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha((s.tipsy / 60.0).min(0.75));
         pen.dot(vec2(0.145, -0.07), 0.045, flush);
@@ -350,7 +351,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let talking = s.speech.is_some();
     let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
         || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
-    let mouth = vec2(0.06, -0.115);
+    let mouth = vec2(0.06, -0.125);
     // Поющий открывает рот на каждой ноте и молчит на вдохе.
     let note = s.singing().map(|v| v.note);
     if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
@@ -361,10 +362,9 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         let open = (t * 11.0).sin().abs() * 0.03;
         pen.oval(mouth, vec2(0.042, 0.010 + open), ink);
     } else {
-        let smile = if sour == Some(true) { -0.05 } else { (mood - 50.0) / 50.0 * 0.035 };
-        let ends = [vec2(-0.05, smile * 0.7), vec2(0.0, -smile * 0.5), vec2(0.05, smile * 0.7)];
-        pen.limb(mouth + ends[0], mouth + ends[1], 0.018, ink);
-        pen.limb(mouth + ends[1], mouth + ends[2], 0.018, ink);
+        // Короткая черта: настроение лишь чуть тянет её уголок.
+        let corner = if sour == Some(true) { -0.022 } else { (mood - 50.0) / 50.0 * 0.014 };
+        pen.limb(mouth - vec2(0.035, 0.0), mouth + vec2(0.035, corner), 0.020, ink);
     }
 
     // Чёлка и бороды.
@@ -419,23 +419,79 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             pen.dot(vec2(-0.21 + k as f32 * 0.06, 0.115), 0.048, darker(hat, 1.7));
         }
     }
+    // Брови поверх чёлки и шапки: по ним и видно, каково человеку.
+    let (lift, frown) = Feeling::of(s).brows();
+    for (x, inner) in EYES.into_iter().zip([1.0, -1.0]) {
+        let brow = vec2(x, EYE_LINE + 0.062 + lift);
+        pen.limb(brow - vec2(0.042 * inner, 0.0), brow + vec2(0.042 * inner, -frown), 0.024, darker(hair, 0.55));
+    }
 }
 
 const EYES: [f32; 2] = [-0.015, 0.125];
+const EYE_LINE: f32 = -0.010;
 
-/// Одни глаза: они смотрят туда же, куда и лицо, а во тьме переживают его.
-pub fn draw_eyes(pen: Pen, s: &Settler, look: Look, shown: f32, t: f32) {
-    let paint = |c| look.paint(c).with_alpha(shown);
-    let blink = (t * 0.9).fract() > 0.96;
-    let wide = if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 };
+/// Чем хуже на душе, тем ниже опущена голова.
+fn droop(mood: f32) -> f32 {
+    0.20 * ((45.0 - mood) / 45.0).clamp(0.0, 1.0)
+}
+
+/// Что на лице. Говорят об этом брови, а не гримаса.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Feeling {
+    Calm,
+    Glad,
+    Sad,
+    Afraid,
+    Angry,
+}
+
+impl Feeling {
+    /// Сильное чувство заслоняет слабое.
+    fn of(s: &Settler) -> Self {
+        let front = s.plan.front().filter(|_| s.work > 0);
+        let raging = matches!(front, Some(Action::Break(Outburst::Rage) | Action::Confront(_) | Action::Strike(_)));
+        let mood = s.mood();
+        match s.relish.map(|r| r.likes) {
+            _ if raging => Self::Angry,
+            _ if s.fear > 20 || matches!(front, Some(Action::Struggle)) => Self::Afraid,
+            Some(likes) => [Self::Angry, Self::Glad][likes as usize],
+            None if mood < 40.0 || s.strain > strain::TROUBLED => Self::Sad,
+            None if mood > 75.0 => Self::Glad,
+            None => Self::Calm,
+        }
+    }
+
+    /// Насколько подняты брови и насколько сведены: больше нуля — внутренние концы опущены.
+    fn brows(self) -> (f32, f32) {
+        match self {
+            Self::Calm => (0.0, 0.0),
+            Self::Glad => (0.014, 0.004),
+            Self::Sad => (-0.004, -0.034),
+            Self::Afraid => (0.030, -0.022),
+            Self::Angry => (0.0, 0.034),
+        }
+    }
+}
+
+fn eyes_shut(s: &Settler, t: f32) -> bool {
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_)));
     let dreaming = matches!(s.spell, Some((Spell::Dream, _)));
+    (t * 0.9).fract() > 0.96 || s.asleep() || dreaming || grieving
+}
+
+fn wide(s: &Settler) -> f32 {
+    if s.fear > 20 || s.spell.is_some() || s.health < 40.0 { 1.3 } else { 1.0 }
+}
+
+/// Глаза того, кого стирает тьма: светлые, чтобы их было видно в черноте, и переживают лицо.
+pub fn draw_eyes(pen: Pen, s: &Settler, look: Look, shown: f32, t: f32) {
+    let paint = |c| look.paint(c).with_alpha(shown);
     for x in EYES {
-        let eye = vec2(x, 0.015);
-        if blink || s.asleep() || dreaming || grieving {
+        let eye = vec2(x, EYE_LINE);
+        if eyes_shut(s, t) {
             pen.limb(eye - vec2(0.025, 0.0), eye + vec2(0.025, 0.0), 0.016, paint(INK));
         } else {
-            pen.oval(eye, vec2(0.033, 0.042) * wide, paint(Color::new(0.97, 0.96, 0.93, 1.0)));
+            pen.oval(eye, vec2(0.033, 0.042) * wide(s), paint(Color::new(0.97, 0.96, 0.93, 1.0)));
             pen.dot(eye + vec2(0.008, -0.002), 0.022, paint(face_of(s).eyes));
             pen.dot(eye + vec2(0.011, -0.002), 0.011, paint(INK));
         }
@@ -899,5 +955,18 @@ mod tests {
         let head = 0.45 * SKULL;
         assert!((4.6..5.4).contains(&(TALL / head)), "{}", TALL / head);
         const { assert!((NECK - 1.03) * BODY > 0.225 * SKULL, "подбородок не утонул в плечах") };
+    }
+
+    #[test]
+    fn brows_tell_feelings_apart() {
+        let all = [Feeling::Calm, Feeling::Glad, Feeling::Sad, Feeling::Afraid, Feeling::Angry];
+        for (k, a) in all.iter().enumerate() {
+            for b in &all[k + 1..] {
+                let ((lift, frown), (lift2, frown2)) = (a.brows(), b.brows());
+                assert!((lift - lift2).abs() + (frown - frown2).abs() > 0.012, "{a:?} и {b:?} не различить");
+            }
+        }
+        assert!(Feeling::Angry.brows().1 > 0.0 && Feeling::Sad.brows().1 < 0.0);
+        assert!(droop(10.0) > droop(30.0) && droop(60.0) == 0.0);
     }
 }

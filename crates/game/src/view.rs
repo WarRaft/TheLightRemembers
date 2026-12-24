@@ -1541,7 +1541,8 @@ impl View {
         if melt.torn > 0.0 {
             // Глаза не тускнеют вместе с лицом: в черноте видны только они.
             let look = Look { brightness: 0.9, ..look };
-            figure::draw_eyes(head, s, look, melt.eyes, figure::clock(s, self.time));
+            let shown = melt.eyes * (4.0 * melt.torn).min(1.0);
+            figure::draw_eyes(head, s, look, shown, figure::clock(s, self.time));
         }
         if deep > 0 {
             self.lap(p, z, deep, sink, 0.30, under);
