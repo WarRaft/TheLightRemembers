@@ -574,6 +574,7 @@ impl Hud {
                     + s.pacts().count() as u32
                     + world.estranged(s).is_some() as u32
                     + s.view_of_spirit().is_some() as u32
+                    + s.rites().count() as u32
                     + (s.revered || s.seer.is_some()) as u32;
                 370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
@@ -799,6 +800,11 @@ impl Hud {
         }
         if let Some(line) = s.view_of_spirit() {
             self.text(line, x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        for (verdict, way) in s.rites() {
+            let line = format!("{verdict}: дух добр, когда {}", way.label());
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         if s.revered {

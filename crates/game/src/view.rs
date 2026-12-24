@@ -207,6 +207,19 @@ impl View {
             let (at, k) = (camera.to_screen(hex.to_plane()), age / RIPPLE);
             draw_circle_lines(at.x, at.y, z * (0.2 + 0.9 * k), 2.0, SPIRIT.with_alpha(0.8 * (1.0 - k)));
         }
+        if let Some((hearth, share)) = world.ritual() {
+            // Пока просят духа, искры костра уходят вверх его цветом, и чем больше людей, тем их больше.
+            let at = camera.to_screen(hearth.to_plane());
+            for k in 0..(4.0 + 14.0 * share) as i64 {
+                let own = |salt| noise::hash01(7, k, salt, 11);
+                let rise = (self.time * (0.16 + 0.12 * own(0)) + own(1)).fract();
+                let sway = (self.time * 1.1 + own(2) * 6.3).sin() * 0.18;
+                let p = vec2(at.x + z * ((own(3) - 0.5) * 1.1 + sway * rise), at.y - z * (0.5 + 2.6 * rise));
+                let fade = (6.0 * rise).min(1.0) * (1.0 - rise);
+                draw_circle(p.x, p.y, z * 0.085, SPIRIT.with_alpha(0.22 * fade));
+                draw_circle(p.x, p.y, z * 0.035, SPIRIT.with_alpha(0.95 * fade));
+            }
+        }
         let calls = world.settlers().iter().filter_map(|s| s.summons.as_ref()).filter(|c| !c.arrived);
         for call in calls {
             let at = camera.to_screen(call.hex.to_plane());
@@ -1723,7 +1736,7 @@ impl View {
                 let at = self.body(s);
                 Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
-            Action::Cook | Action::Bake(_) | Action::WarmUp | Action::Pastime(_) => {
+            Action::Cook | Action::Bake(_) | Action::WarmUp | Action::Plead(_) | Action::Pastime(_) => {
                 Some(camera.to_screen(Vec2::ZERO).x)
             }
             _ => None,

@@ -366,6 +366,8 @@ pub enum Goal {
     Visit(u32),
     /// Пойти туда, куда зовёт дух.
     Heed(Hex),
+    /// Просить духа вместе со всеми.
+    Plead(crate::custom::Way),
     /// Спросить знахаря, что значит знак.
     Consult(u32),
     /// Оставить духу еду у кромки света.
@@ -620,6 +622,7 @@ impl Goal {
             Goal::Move(_) => "перебраться ко второму костру",
             Goal::Visit(_) => "пойти мириться к другому костру",
             Goal::Heed(_) => "пойти на зов",
+            Goal::Plead(_) => "просить духа",
             Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",
             Goal::Tend(_) => "накормить костёр",
@@ -701,6 +704,12 @@ pub struct Settler {
     pub revered: bool,
     /// О чём хочет спросить.
     pub(crate) riddle: Option<crate::seer::Riddle>,
+    /// Какими обрядами просит духа и насколько в них верит, 0..1.
+    pub(crate) devotions: Vec<(crate::custom::Way, f32)>,
+    /// Когда последний раз делал каждое из общих занятий у огня и сколько раз.
+    pub(crate) doings: [(u64, u32); crate::custom::Way::ALL.len()],
+    /// Просил духа и ждёт, помогло ли.
+    pub(crate) vow: Option<crate::rite::Vow>,
     /// За что надо задобрить или поблагодарить духа.
     pub owes: Option<crate::summons::Debt>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
@@ -897,6 +906,9 @@ impl Settler {
             seer: None,
             revered: false,
             riddle: None,
+            devotions: Vec::new(),
+            doings: Default::default(),
+            vow: None,
             owes: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),

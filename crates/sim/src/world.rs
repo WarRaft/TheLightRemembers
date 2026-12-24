@@ -317,6 +317,8 @@ pub struct Stats {
     pub granted: u32,
     /// Сколько раз кого-то признавали знахарем, сколько было вопросов, толкований, сбывшихся толкований и споров.
     pub seers: u32,
+    /// Сколько раз вместе просили духа.
+    pub rituals: u32,
     pub consulted: u32,
     pub readings: u32,
     pub came_true: u32,
@@ -417,6 +419,10 @@ pub struct World {
     pub(crate) unveiled: crate::wish::Unveiled,
     /// Как знаки растолковали.
     pub(crate) readings: Vec<crate::seer::Reading>,
+    /// Обряд, который идёт сейчас, обряд, в который верит большинство, и примета, перед которой уже просили.
+    pub(crate) ritual: Option<crate::rite::Ritual>,
+    pub(crate) sacred: Option<crate::custom::Way>,
+    pub(crate) pleaded: u64,
     /// Еда, оставленная духу у кромки.
     pub(crate) offerings: Vec<crate::summons::Offering>,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
@@ -522,6 +528,9 @@ impl World {
             wishes: Vec::new(),
             unveiled: None,
             readings: Vec::new(),
+            ritual: None,
+            sacred: None,
+            pleaded: 0,
             offerings: Vec::new(),
             moment: None,
             customs: Vec::new(),
@@ -619,6 +628,7 @@ impl World {
         self.tend_spirit();
         self.tend_wishes();
         self.tend_seers();
+        self.tend_rites();
         self.haunt();
         self.haul();
         self.part();

@@ -101,6 +101,8 @@ pub enum Action {
     Settle(Hex),
     /// Осмотреться там, куда звал дух.
     Attend(Hex),
+    /// Просить духа у огня.
+    Plead(crate::custom::Way),
     /// Спросить знахаря о знаке.
     Consult(u32),
     /// Положить дар духу.
@@ -504,7 +506,7 @@ impl Action {
             }
             Action::PutOn(wear) => vec![Fact::HandsFree, Fact::Sewn(wear), by_fire],
             Action::Air(_) => vec![Fact::HandsFree, by_fire],
-            Action::WarmUp => vec![Fact::Near(home, 2)],
+            Action::WarmUp | Action::Plead(_) => vec![Fact::Near(home, 2)],
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
@@ -532,7 +534,7 @@ impl Action {
             Action::Go { .. } | Action::Approach(_) | Action::Linger | Action::Settle(_) => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) | Action::Attend(_) => Slots::LEGS.and(Slots::HEAD),
-            Action::Offer(..) | Action::Consult(_) => Slots::ALL,
+            Action::Offer(..) | Action::Consult(_) | Action::Plead(_) => Slots::ALL,
             Action::Take(..) | Action::Arm | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Extract(..)
@@ -674,6 +676,7 @@ impl Action {
             Action::Settle(_) => "устроиться",
             Action::Attend(_) => "осмотреть",
             Action::Consult(_) => "спросить о духе:",
+            Action::Plead(_) => "просить",
             Action::Offer(..) => "положить",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
@@ -787,6 +790,7 @@ impl Action {
             Action::Settle(_) => "у огня".into(),
             Action::Attend(_) => "место, куда звали".into(),
             Action::Offer(..) => "дар духу".into(),
+            Action::Plead(_) => "духа, пусть хранит".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -1063,6 +1067,7 @@ impl World {
                 let torch = (!self.is_safe(hex)).then_some(Fact::TorchLit);
                 free.into_iter().chain(torch).chain([Fact::Done(Action::Attend(hex))]).collect()
             }
+            Goal::Plead(way) => vec![Fact::Done(Action::Plead(way))],
             Goal::Consult(id) => vec![Fact::Done(Action::Consult(id))],
             Goal::Offer(item, hex) => vec![Fact::Done(Action::Offer(item, hex))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],

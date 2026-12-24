@@ -281,10 +281,11 @@ impl World {
     /// Послушались не зря.
     fn bless(&mut self, why: &'static str) {
         let (by, until) = (0.5 * self.law(Law::CallTakes), self.tick + FEELING_TICKS);
-        let mut places = Vec::new();
-        for s in self.settlers.iter_mut() {
+        let (mut places, mut blessed) = (Vec::new(), Vec::new());
+        for (i, s) in self.settlers.iter_mut().enumerate() {
             let Some(w) = s.watching.take() else { continue };
             places.push(w.hex);
+            blessed.push(i);
             s.insight += if w.doer { 1.0 } else { ONLOOKER };
             s.think_of_spirit(by);
             s.feel((why, 4.0), until);
@@ -292,6 +293,9 @@ impl World {
             if s.esteem.is_some_and(|e| e >= SURE) && s.owes.is_none() {
                 s.owes = Some(Debt::Thanks);
             }
+        }
+        for i in blessed {
+            self.credit_rite(i);
         }
         self.settle_readings(&places, true);
         self.stats.blessed += 1;

@@ -404,6 +404,7 @@ impl World {
         }
         if safe {
             self.weigh_custom(i, &mut options);
+            self.weigh_rite(i, &mut options);
         }
         self.put_food_first(i, &mut options);
         options

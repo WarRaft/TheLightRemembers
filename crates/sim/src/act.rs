@@ -831,6 +831,21 @@ impl World {
                 s.feel(pastime.mood, now + FEELING_TICKS);
                 Done
             }
+            Action::Plead(way) => {
+                if *work == 0 {
+                    let line = match way {
+                        crate::custom::Way::Song => Some("Храни огонь, храни дом…"),
+                        crate::custom::Way::Drum => Some("Тум… тум-тум…"),
+                        crate::custom::Way::Dance => Some("Гляди, дух! Эх!"),
+                        _ => None,
+                    };
+                    if let Some(line) = line.filter(|_| self.settlers[i].speech.is_none()) {
+                        self.settlers[i].speech = Some((line, self.tick + 60));
+                    }
+                }
+                *work += 1;
+                if self.still_pleading(&self.settlers[i], way) { Going } else { Done }
+            }
             Action::Linger => {
                 *work += 1;
                 if self.tick < self.yard.table_until || self.sits_by_custom(i, *work) {

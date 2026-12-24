@@ -37,6 +37,8 @@ pub struct Summons {
     pub arrived: bool,
     /// Нашлось ли там что-нибудь дельное.
     pub(crate) found: bool,
+    /// Перед дорогой уже просили духа.
+    pub(crate) pleaded: bool,
     /// Здоровье, с которым шёл.
     health: f32,
     /// Кто слышал, что человек пошёл на зов.
@@ -150,7 +152,15 @@ impl World {
         match reply {
             Reply::Goes => {
                 let health = s.health;
-                s.summons = Some(Summons { hex, until: now + CALL_TICKS, arrived: false, found: false, health, heard });
+                s.summons = Some(Summons {
+                    hex,
+                    until: now + CALL_TICKS,
+                    arrived: false,
+                    found: false,
+                    pleaded: false,
+                    health,
+                    heard,
+                });
                 s.given_up.retain(|g| !matches!(g.0, Goal::Heed(_)));
                 self.stats.heeded += 1;
                 self.rethink(i);
@@ -223,7 +233,7 @@ impl World {
 
     pub(crate) fn weigh_summons(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if let Some(call) = s.summons.as_ref().filter(|c| !c.arrived) {
+        if let Some(call) = s.summons.as_ref().filter(|c| !c.arrived && !self.awaits_rite(s)) {
             options.push((Goal::Heed(call.hex), 1.4));
         }
         if s.owes.is_none() || !self.is_safe(s.pos) || self.is_high() || s.hunger > 60.0 {
@@ -287,6 +297,12 @@ impl World {
         let by = sign * self.law(Law::CallTakes);
         self.wiser(i, sign.abs());
         self.settle_readings(&[call.hex], sign > 0.0);
+        if sign.abs() >= 1.0 {
+            self.call_answered(self.settlers[i].id, sign > 0.0);
+        }
+        if sign >= 1.0 {
+            self.credit_rite(i);
+        }
         let until = self.tick + FEELING_TICKS;
         let s = &mut self.settlers[i];
         s.think_of_spirit(by);
@@ -314,6 +330,7 @@ impl World {
     pub(crate) fn blame_spirit(&mut self, dead: &Settler) {
         let Some(call) = &dead.summons else { return };
         self.settle_readings(&[call.hex], false);
+        self.call_answered(dead.id, false);
         let (by, until) = (-1.5 * self.law(Law::CallTakes), self.tick + 2 * FEELING_TICKS);
         for s in self.settlers.iter_mut().filter(|s| call.heard.contains(&s.id)) {
             s.think_of_spirit(by);

@@ -20,11 +20,11 @@ const HUNCH: f32 = 0.10;
 /// Слабее этого привычка забыта.
 const FORGOTTEN: f32 = 0.06;
 /// Сколько тиков надо пробыть вместе, чтобы это запомнилось.
-const TOGETHER: u32 = 35;
+pub(crate) const TOGETHER: u32 = 35;
 /// Рядом — это столько шагов.
-const NEAR: u32 = 4;
+pub(crate) const NEAR: u32 = 4;
 /// Собираются у костра, а не где придётся.
-const HOME: u32 = 6;
+pub(crate) const HOME: u32 = 6;
 /// Насколько должно полегчать, чтобы это заметили, и от чего облегчение уже полное.
 const RELIEF: f32 = 3.0;
 const RELIEVED: f32 = 12.0;
@@ -94,6 +94,16 @@ impl Way {
         }
     }
 
+    /// Зов к обряду.
+    pub(crate) fn plea(self) -> &'static str {
+        match self {
+            Way::Song => "Споём духу, пусть хранит нас",
+            Way::Drum => "Постучим, чтобы дух услышал",
+            Way::Dance => "Спляшем духу, пусть хранит нас",
+            _ => "Сядем вместе, попросим духа",
+        }
+    }
+
     /// Обычаем это ещё не стало: просто в прошлый раз было хорошо.
     fn again(self) -> &'static str {
         match self {
@@ -121,7 +131,7 @@ impl Way {
     }
 
     /// Занят ли этим человек прямо сейчас.
-    fn seen(s: &Settler) -> Option<Way> {
+    pub(crate) fn seen(s: &Settler) -> Option<Way> {
         if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) {
             return Some(Way::Meal);
         }

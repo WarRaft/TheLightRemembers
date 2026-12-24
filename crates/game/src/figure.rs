@@ -3,6 +3,7 @@
 use crate::produce::Age;
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
+use tlr_sim::custom::Way;
 use tlr_sim::rhythm::{STEPS, Surface};
 use tlr_sim::{Action, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
@@ -118,7 +119,8 @@ fn step(motion: Motion) -> f32 {
 /// Стучат, думают в одиночестве, поют у огня и уснувшему и ждут, пока остынет уголь, сидя.
 fn seated(s: &Settler, motion: Motion) -> bool {
     let brooding = (s.work > 0 && matches!(s.plan.front(), Some(Action::Brood | Action::Lull(_) | Action::Recall(_))))
-        || s.watching();
+        || s.watching()
+        || s.pleading() == Some(Way::Circle);
     motion.rest == Rest::Bench || s.drumming().is_some() || brooding
 }
 
@@ -187,7 +189,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let breath = (t * 2.0).sin() * 0.008;
     let hop = (motion.stride * 4.2).cos().abs() * 0.04 * motion.pace;
     let dancing = matches!(s.doing(Slots::LEGS), Some(Action::Pastime(_) | Action::Talk(..)))
-        && s.doing(Slots::LEGS).is_some_and(|a| matches!(a.verb(), "плясать" | "танцевать с"));
+        && s.doing(Slots::LEGS).is_some_and(|a| matches!(a.verb(), "плясать" | "танцевать с"))
+        || s.pleading() == Some(Way::Dance);
     let (hop, sway) = if dancing { ((t * 8.0).sin().abs() * 0.12, (t * 4.0).sin() * 0.06) } else { (hop, 0.0) };
     // Навеселе покачиваются.
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
@@ -625,6 +628,24 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let shake = (t * 13.0).sin() * 0.07;
             (vec2(-0.38, 1.12 + shake), vec2(0.38, 1.12 - shake))
         }
+        Some(Action::Plead(way)) if working => match way {
+            Way::Dance => {
+                let wave = (t * 8.0).sin() * 0.15;
+                (vec2(-0.40, 1.15 + wave), vec2(0.40, 1.15 - wave))
+            }
+            // Хлопают в лад.
+            Way::Drum => {
+                let gap = (t * 6.0).sin().abs() * 0.16;
+                (vec2(0.20 - gap, 0.84), vec2(0.24 + gap, 0.84))
+            }
+            // Ладони на коленях.
+            Way::Circle => (vec2(0.14, 0.60), vec2(0.30, 0.60)),
+            // Поют, подняв открытые ладони.
+            _ => {
+                let lift = (t * 1.6).sin() * 0.05;
+                (vec2(-0.36, 1.12 + lift), vec2(0.38, 1.12 + lift))
+            }
+        },
         // Еду протягивают на вытянутых руках.
         Some(Action::Give(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
         Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),

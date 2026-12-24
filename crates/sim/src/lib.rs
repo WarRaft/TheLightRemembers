@@ -38,6 +38,7 @@ pub mod reckon;
 pub mod record;
 pub mod rhythm;
 mod rift;
+pub mod rite;
 pub mod seer;
 pub mod settler;
 pub mod shade;

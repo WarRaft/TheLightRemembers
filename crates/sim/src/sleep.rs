@@ -71,6 +71,8 @@ impl Action {
             | Action::Inscribe(_)
             | Action::Shift(_) => 3,
             Action::Hoist(_) | Action::Kindle(_) => 2,
+            Action::Plead(crate::custom::Way::Drum) => 5,
+            Action::Plead(crate::custom::Way::Song | crate::custom::Way::Dance) => 3,
             Action::Consult(_)
             | Action::Extract(..)
             | Action::Cook
@@ -101,6 +103,7 @@ impl Action {
                 | Action::Beckon
                 | Action::Strike(_)
                 | Action::Knock
+                | Action::Plead(_)
                 | Action::Rouse(_)
                 | Action::Stray(..)
         )
@@ -116,6 +119,7 @@ impl Goal {
             Goal::Fell(_) | Goal::Probe(Tool::Axe, ..) => 7,
             Goal::Probe(Tool::Stone | Tool::Adze | Tool::Wedge, ..) => 6,
             Goal::Pastime(p) => Action::Pastime(p).din(),
+            Goal::Plead(way) => Action::Plead(way).din(),
             Goal::Talk(t, _) => Action::Talk(t, 0).din(),
             Goal::Refit(..) | Goal::Span(..) | Goal::Build(_) | Goal::Quarrel(_) => 5,
             Goal::Furnish(piece, _) if piece != Piece::Bed => 5,
