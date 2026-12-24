@@ -1,3 +1,6 @@
+// На Windows игра открывается без окна консоли; в отладочной сборке оно нужно.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod figure;
 mod hint;
 mod hud;
@@ -7,6 +10,7 @@ mod produce;
 mod soil;
 mod sound;
 mod view;
+mod window;
 
 use hud::{Command, Hud};
 use macroquad::prelude::*;
@@ -18,8 +22,8 @@ const TICK: f32 = 1.0 / world::TICKS_PER_SECOND as f32;
 fn window_conf() -> Conf {
     Conf {
         window_title: "The Light Remembers".into(),
-        window_width: 1280,
-        window_height: 800,
+        window_width: window::SIZE.0,
+        window_height: window::SIZE.1,
         high_dpi: true,
         sample_count: 4,
         ..Default::default()
@@ -32,6 +36,7 @@ fn new_world() -> World {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    window::fit();
     let mut world = new_world();
     let mut view = View::new();
     let mut hud = Hud::new();

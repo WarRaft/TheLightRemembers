@@ -361,5 +361,5 @@ WASD или нажатое колесо — двигать карту, крут�
 - `crates/game` — окно, ввод и отрисовка на macroquad.
 - `assets/fonts` — PT Sans, лицензия OFL.
 
-Разрабатывается на macOS. Windows и Linux тоже цель: платформенного кода нет.
+Разрабатывается на macOS. Windows и Linux тоже цель: платформенный код один, размер окна на Windows (`window.rs`).
 На Linux для звука нужна библиотека ALSA (`libasound2-dev`).
