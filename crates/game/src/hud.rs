@@ -30,7 +30,7 @@ const PAPER: Color = Color::new(0.075, 0.062, 0.078, 0.93);
 const GOOD: Color = Color::new(0.50, 0.76, 0.42, 1.0);
 const FAIR: Color = Color::new(0.90, 0.72, 0.32, 1.0);
 const BAD: Color = Color::new(0.88, 0.36, 0.28, 1.0);
-const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0 };
+const BRIGHT: Look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0, pure: false };
 const PANEL: f32 = 330.0;
 /// Строки вкладки «Мир»: знаний много, а влезть должны все, поэтому они умеют сжиматься.
 const TRUTH_ROW: f32 = 16.0;
@@ -874,8 +874,8 @@ impl Hud {
             y += 22.0;
             for e in &s.embers {
                 let at = vec2(x + 10.0, y + 3.0);
-                draw_line(at.x, at.y + 8.0, at.x, at.y, 4.0, produce::bark(e.breed));
-                let leaves = produce::foliage(e.breed);
+                draw_line(at.x, at.y + 8.0, at.x, at.y, 4.0, BRIGHT.paint(produce::bark(e.breed)));
+                let leaves = BRIGHT.paint(produce::foliage(e.breed));
                 match e.breed.crown {
                     Crown::Sharp => {
                         draw_triangle(at + vec2(-7.0, 3.0), at + vec2(7.0, 3.0), at - vec2(0.0, 10.0), leaves)
@@ -1077,7 +1077,7 @@ impl Hud {
         for wear in Wear::ALL {
             match s.wears(wear) {
                 Some(g) => {
-                    let color = figure::cloth(s, wear).unwrap_or(DIM);
+                    let color = figure::cloth(s, wear).map_or(DIM, |c| BRIGHT.paint(c));
                     draw_circle(x + 6.0, y - 5.0, 6.0, color);
                     if let Some(name) = g.memory {
                         // Такая вещь не ветшает, поэтому вместо износа — имя.

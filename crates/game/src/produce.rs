@@ -75,6 +75,7 @@ pub fn fruit(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
 
 /// Плод любой свежести. Цвет и форма узнаются всегда, кроме обугленного.
 pub fn aged(pen: &Pen, at: Vec2, r: f32, kind: Kind, age: Age, look: Look) {
+    let look = look.pure();
     let r = r * (1.0 - 0.28 * age.dry);
     let tone = blend(hue(kind.hue), Color::new(0.34, 0.24, 0.12, 1.0), 0.50 * age.brown + 0.18 * age.dry);
     let tone = blend(tone, Color::new(0.08, 0.07, 0.07, 1.0), age.burnt);
@@ -227,7 +228,7 @@ pub fn airing(pen: &Pen, at: Vec2, lean: f32, a: &Airing, time: f32, look: Look)
 pub fn cup(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
     cane(pen, at - vec2(0.0, 0.8) * r, at + vec2(0.0, 0.5) * r, 1.3 * r, 1.0, look);
     let brew = blend(hue(kind.hue), Color::new(0.80, 0.60, 0.28, 1.0), 0.35);
-    pen.limb(at + vec2(0.0, 0.18) * r, at + vec2(0.0, 0.62) * r, 1.2 * r, look.paint(brew));
+    pen.limb(at + vec2(0.0, 0.18) * r, at + vec2(0.0, 0.62) * r, 1.2 * r, look.pure().paint(brew));
     foam(pen, at + vec2(-0.1, 0.95) * r, 0.50 * r, look);
     fruit(pen, at + vec2(0.62, 0.95) * r, 0.40 * r, kind, look);
 }
@@ -246,7 +247,7 @@ pub fn vat(pen: &Pen, at: Vec2, vat: &Vat, time: f32, look: Look) {
     for x in [-0.07, 0.07] {
         cane(pen, at + vec2(x, 0.0), top + vec2(x, 0.0), 0.13, if place == 1 { 1.0 - vat.done } else { 1.0 }, look);
         let brew = blend(hue(vat.kind.hue), Color::new(0.80, 0.60, 0.28, 1.0), 0.35 * vat.done);
-        pen.oval(top + vec2(x, 0.02), vec2(0.055, 0.025), look.paint(brew));
+        pen.oval(top + vec2(x, 0.02), vec2(0.055, 0.025), look.pure().paint(brew));
         // Пенится только то, что и вправду бродит.
         if [leaven, place] == [0, 0] && vat.done > 0.1 {
             foam(pen, top + vec2(x, 0.04), 0.06 * (0.4 + 0.6 * vat.done), look);
@@ -281,7 +282,7 @@ pub fn flower(pen: &Pen, at: Vec2, h: Hue, sway: f32, look: Look) {
     pen.limb(at, head, 0.035, stem);
     pen.limb(at + vec2(0.0, 0.05), at + vec2(-0.17, 0.15), 0.06, stem);
     pen.limb(at + vec2(0.0, 0.05), at + vec2(0.17, 0.13), 0.06, stem);
-    let petal = look.paint(hue(h));
+    let petal = look.pure().paint(hue(h));
     for k in 0..5 {
         let a = k as f32 / 5.0 * std::f32::consts::TAU + 0.3;
         pen.dot(head + vec2(a.cos(), a.sin() * 0.85) * 0.085, 0.066, petal);
@@ -295,7 +296,7 @@ pub fn bowl(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
     let rim = [vec2(-1.0, 0.2), vec2(1.0, 0.2), vec2(0.55, -0.8), vec2(-0.55, -0.8)];
     pen.shape(&rim.map(|p| at + p * r), wood);
     pen.oval(at + vec2(0.0, 0.2) * r, vec2(1.0, 0.32) * r, darker(wood, 1.3));
-    pen.oval(at + vec2(0.0, 0.2) * r, vec2(0.82, 0.23) * r, look.paint(hue(kind.hue)));
+    pen.oval(at + vec2(0.0, 0.2) * r, vec2(0.82, 0.23) * r, look.pure().paint(hue(kind.hue)));
     // Из миски выглядывает сам плод: по цвету одному похлёбку не узнать.
     fruit(pen, at + vec2(0.0, 0.52) * r, r * 0.34, kind, look);
 }
@@ -644,6 +645,7 @@ pub fn glint(pen: &Pen, at: Vec2, r: f32, salt: f32, look: Look) {
 
 /// Узор поверх куска: крап или слои поперёк `dir`.
 fn grain(pen: &Pen, ore: Ore, at: Vec2, dir: Vec2, r: f32, look: Look) {
+    let look = look.pure();
     let (side, c) = (vec2(-dir.y, dir.x), look.paint(mark(ore)));
     match ore.grain {
         Grain::Smooth => {}
@@ -663,6 +665,7 @@ fn grain(pen: &Pen, ore: Ore, at: Vec2, dir: Vec2, r: f32, look: Look) {
 
 /// Гранёный кристалл: такая форма у любой руды и ни у чего больше.
 fn crystal(pen: &Pen, ore: Ore, foot: Vec2, dir: Vec2, r: f32, look: Look) {
+    let look = look.pure();
     let (side, body) = (vec2(-dir.y, dir.x), tone(ore));
     let at = |x: f32, y: f32| foot + side * x * r + dir * y * r;
     let (left, right, up, tip) = (at(-0.42, 0.0), at(0.42, 0.0), 1.15, at(0.05, 1.75));
@@ -703,6 +706,7 @@ pub fn char_lumps(pen: &Pen, at: Vec2, r: f32, n: u32, look: Look) {
 
 /// Лезвие: цвет и узор те же, что у руды. Сточенное короче.
 pub fn blade(pen: &Pen, at: Vec2, dir: Vec2, r: f32, ore: Ore, wear: f32, look: Look) {
+    let look = look.pure();
     let side = vec2(-dir.y, dir.x);
     let end = 1.0 - 1.1 * wear;
     let edge = [at - dir * r - side * r * 0.38, at - dir * r + side * r * 0.38];
@@ -1268,7 +1272,7 @@ pub fn sprout(pen: &Pen, at: Vec2, growth: f32, sway: f32, (place, bud): (Place,
     shoot(pen, at + vec2(0.0, 0.03), height, sway * growth, look);
     if growth > 0.6 {
         for (x, y) in [(-0.07, 0.72), (0.08, 0.86), (0.0, 1.04)] {
-            pen.dot(at + vec2(x + sway * growth * y, 0.03 + height * y), 0.035, look.paint(hue(bud)));
+            pen.dot(at + vec2(x + sway * growth * y, 0.03 + height * y), 0.035, look.pure().paint(hue(bud)));
         }
     }
 }
@@ -1280,6 +1284,7 @@ fn blades(pen: &Pen, at: Vec2, c: Color) {
 }
 
 fn blaze(pen: &Pen, at: Vec2, look: Look) {
+    let look = look.pure();
     let tongue = |k: f32| [vec2(-0.055, -0.06), vec2(0.055, -0.06), vec2(0.0, 0.085)].map(|p| at + p * k);
     pen.shape(&tongue(1.0), look.paint(Color::new(0.90, 0.32, 0.08, 1.0)));
     pen.shape(&tongue(0.55), look.paint(Color::new(1.0, 0.76, 0.25, 1.0)));

@@ -75,7 +75,12 @@ pub struct Look {
     pub warmth: f32,
     /// Синева прилива там, куда огонь едва достаёт.
     pub tide: f32,
+    /// Чистый цвет, без приглушения.
+    pub pure: bool,
 }
+
+/// На сколько приглушены краски мира: чистый цвет оставлен огню и тому, что по цвету узнают.
+const MUTE: f32 = 0.34;
 
 impl Look {
     fn of(world: &World, hex: Hex, tile: &Tile) -> Self {
@@ -84,14 +89,19 @@ impl Look {
                 let gloom = world.gloom();
                 // В затишье видно ровно до самой кромки, в прилив — только у огня.
                 let light = world.light(hex).powf(0.75 + 0.75 * gloom);
-                Self { brightness: 0.30 - 0.22 * gloom + 0.92 * light, warmth: 1.0, tide: gloom }
+                Self { brightness: 0.30 - 0.22 * gloom + 0.92 * light, warmth: 1.0, tide: gloom, pure: false }
             }
             Some(since) => {
                 let left = 1.0 - (world.now() - since) as f32 / world::MEMORY_TICKS as f32;
                 // Пока место помнят люди, его различает и игрок: тайного знания у них нет.
-                Self { brightness: 0.11 + 0.12 * left.clamp(0.0, 1.0), warmth: 0.0, tide: 0.0 }
+                Self { brightness: 0.11 + 0.12 * left.clamp(0.0, 1.0), warmth: 0.0, tide: 0.0, pure: false }
             }
         }
+    }
+
+    /// Для плодов, руды, лица и знаков беды: их цвет что-то значит.
+    pub fn pure(self) -> Self {
+        Self { pure: true, ..self }
     }
 
     /// Тушь контура при этом свете.
@@ -101,6 +111,7 @@ impl Look {
 
     /// Цвет всегда непрозрачный: полупрозрачный кадр платформы показывают по-разному.
     pub fn paint(self, c: Color) -> Color {
+        let c = if self.pure { c } else { muted(c) };
         let grey = (c.r + c.g + c.b) / 3.0;
         let mix = |v: f32, cold: f32, warm: f32, dark: f32| {
             let memory = grey * cold;
@@ -116,6 +127,13 @@ impl Look {
             1.0,
         )
     }
+}
+
+/// Тот же цвет, но спокойнее. Светлота прежняя.
+fn muted(c: Color) -> Color {
+    let luma = 0.30 * c.r + 0.59 * c.g + 0.11 * c.b;
+    let mix = |v: f32| v + (luma - v) * MUTE;
+    Color::new(mix(c.r), mix(c.g), mix(c.b), c.a)
 }
 
 struct Spark {
@@ -324,7 +342,7 @@ impl View {
                     (Some(a), Some(b)) => Look {
                         brightness: (look.brightness + a.brightness + b.brightness) / 3.0,
                         warmth: (look.warmth + a.warmth + b.warmth) / 3.0,
-                        tide: look.tide,
+                        ..look
                     },
                     _ => Look { brightness: 0.0, ..look },
                 };
@@ -1245,7 +1263,7 @@ impl View {
             _ => return,
         };
         // По дыму судят издали, поэтому на краю света его цвет не теряется в синеве.
-        let dim = look.paint(tone);
+        let dim = look.pure().paint(tone);
         let tone = Color::new((dim.r + tone.r) / 2.0, (dim.g + tone.g) / 2.0, (dim.b + tone.b) / 2.0, 1.0);
         for k in 0..puffs {
             let rise = (self.time * 0.20 + k as f32 / puffs as f32).fract();
@@ -1957,6 +1975,27 @@ mod tests {
         assert_eq!(eye_fire(0.6), 0.0, "слабая едва тлеет");
         assert!(eye_fire(1.0) < eye_fire(1.3) && eye_fire(1.3) < eye_fire(1.6));
         assert_eq!(eye_fire(2.0), 1.0);
+    }
+
+    #[test]
+    fn muted_paints_still_tell_things_apart() {
+        let look = Look { brightness: 1.0, warmth: 1.0, tide: 0.0, pure: false };
+        let far = |a: Color, b: Color| (a.to_vec() - b.to_vec()).length();
+        let apart = |name: &str, all: Vec<Color>| {
+            for (k, &a) in all.iter().enumerate() {
+                for &b in &all[k + 1..] {
+                    assert!(far(look.paint(a), look.paint(b)) > 0.08, "{name}: {}", far(look.paint(a), look.paint(b)));
+                }
+            }
+        };
+        apart("породы", Breed::all().map(produce::bark).to_vec());
+        apart("листва", Breed::all().into_iter().step_by(2).map(produce::foliage).collect());
+        apart("вода", (1..=DEEPEST).map(water).collect());
+        for matter in tlr_sim::Matter::ALL {
+            apart("почва", (0..3).map(|grade| soil::color(Cube { matter, grade })).collect());
+        }
+        let red = Color::new(0.9, 0.2, 0.2, 1.0);
+        assert!(far(look.pure().paint(red), look.paint(red)) > 0.1, "чистый цвет ярче");
     }
 
     #[test]

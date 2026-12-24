@@ -180,7 +180,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     }
     let paint = |c| look.paint(c);
     let face = face_of(s);
-    let skin = paint(face.skin);
+    let skin = look.pure().paint(face.skin);
     let shirt = paint(cloth(s, Wear::Shirt).unwrap_or(Color::new(0.74, 0.69, 0.60, 1.0)));
 
     let step = step(motion);
@@ -307,7 +307,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
 pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let face = face_of(s);
-    let (skin, hair) = (look.paint(face.skin), look.paint(face.hair));
+    let (skin, hair) = (look.pure().paint(face.skin), look.paint(face.hair));
     let ink = look.paint(INK);
     let mood = s.mood();
 
@@ -338,11 +338,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     pen.limb(vec2(0.075, -0.035), vec2(0.095, -0.062), 0.022, darker(skin, 0.70));
     if s.cold >= tlr_sim::cold::COUGH {
         // Простуженный: красный нос.
-        let red = look.paint(Color::new(0.90, 0.22, 0.20, 1.0)).with_alpha(0.6 + 0.4 * s.cold / 100.0);
+        let red = look.pure().paint(Color::new(0.90, 0.22, 0.20, 1.0)).with_alpha(0.6 + 0.4 * s.cold / 100.0);
         pen.dot(vec2(0.092, -0.058), 0.038, red);
     }
     if s.merry() {
-        let flush = look.paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha((s.tipsy / 60.0).min(0.75));
+        let flush = look.pure().paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha((s.tipsy / 60.0).min(0.75));
         pen.dot(vec2(0.145, -0.07), 0.045, flush);
         pen.dot(vec2(-0.09, -0.07), 0.045, flush);
         pen.dot(vec2(0.085, -0.045), 0.03, flush);
