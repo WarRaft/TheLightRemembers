@@ -256,6 +256,10 @@ pub struct Stats {
     pub proven: u32,
     pub wards: u32,
     pub floored: u32,
+    /// Сколько обычаев сложилось, сколько раз их сдержали и сколько забыли.
+    pub customs: u32,
+    pub kept: u32,
+    pub dropped: u32,
     /// Сколько раз заходили в воду с сухими ногами.
     pub fords: u32,
     /// Сколько раз тени входили в воду и сколько раз от них уходили через брод.
@@ -400,6 +404,9 @@ pub struct World {
     pub(crate) sea: Sea,
     /// До какого тика все званы к столу.
     pub(crate) table_until: u64,
+    /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
+    pub(crate) moment: Option<crate::custom::Moment>,
+    pub(crate) customs: Vec<(crate::custom::Occasion, crate::custom::Way)>,
     pub(crate) stats: Stats,
     next_id: u32,
     log: VecDeque<(u64, String)>,
@@ -509,6 +516,8 @@ impl World {
             regards: HashMap::new(),
             sea: Sea::new(seed),
             table_until: 0,
+            moment: None,
+            customs: Vec::new(),
             stats: Stats::default(),
             next_id: 0,
             log: VecDeque::new(),
@@ -593,6 +602,7 @@ impl World {
         self.air_out();
         self.spread();
         self.listen();
+        self.observe();
         self.haunt();
         self.haul();
         self.part();
@@ -963,6 +973,7 @@ impl World {
             self.spawn(hex);
             let name = self.settlers[people].name;
             self.log(format!("{name}: из тьмы на свет"));
+            self.mark(crate::custom::Occasion::Guest);
         }
     }
 

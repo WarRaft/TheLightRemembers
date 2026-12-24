@@ -343,6 +343,7 @@ impl World {
         if !self.fallen[k].mourned {
             self.fallen[k].mourned = true;
             self.log(format!("Поминки у огня: {}", self.fallen[k].name));
+            self.mark(crate::custom::Occasion::Wake);
         }
         for &other in &company {
             self.change_bond(me, other, 4.0);

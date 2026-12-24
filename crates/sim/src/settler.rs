@@ -772,6 +772,8 @@ pub struct Settler {
     /// Что помогает, когда тяжело, по своему опыту, и сколько тиков это пробовал.
     pub solace: [Option<f32>; 5],
     pub(crate) trials: [u32; 5],
+    /// Что по какому поводу привык делать вместе со всеми.
+    pub(crate) habits: Vec<crate::custom::Habit>,
     pub grudges: Vec<Grudge>,
     /// Что известно о чужих вкусах.
     pub palates: Vec<Palate>,
@@ -897,6 +899,7 @@ impl Settler {
             hush: 0.0,
             encore: None,
             solace: [None; 5],
+            habits: Vec::new(),
             trials: [0; 5],
             grudges: Vec::new(),
             palates: Vec::new(),

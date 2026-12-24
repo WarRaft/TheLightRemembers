@@ -555,7 +555,8 @@ impl Hud {
                     + s.song.is_some() as u32
                     + !world.sung_names(s).is_empty() as u32
                     + s.reckoning.burned as u32
-                    + s.superstitions().count() as u32;
+                    + s.superstitions().count() as u32
+                    + s.customs().count() as u32;
                 370.0
                     + 19.0 * lines as f32
                     + 21.0 * s.moodlets.len().min(SOUL_LINES) as f32
@@ -771,6 +772,11 @@ impl Hud {
         }
         for (verdict, what) in s.superstitions() {
             self.text(&self.clip(&format!("{verdict}: {what}"), 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        for (verdict, h) in s.customs() {
+            let line = format!("{verdict}: {} {}", h.occasion.label(), h.way.label());
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         y += 12.0;

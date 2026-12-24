@@ -81,6 +81,7 @@ impl World {
         }
         self.log(news.into());
         if ebbed {
+            self.mark(crate::custom::Occasion::Ebb);
             self.welcome();
         }
     }

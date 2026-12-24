@@ -831,14 +831,16 @@ impl World {
             }
             Action::Linger => {
                 *work += 1;
-                if self.tick < self.table_until {
+                if self.tick < self.table_until || self.sits_by_custom(i, *work) {
                     return Going;
                 }
                 let me = &self.settlers[i];
                 let together = |o: &Settler| o.id != me.id && !o.asleep() && o.pos.distance(me.pos) <= 3;
                 if *work > 100 && self.settlers.iter().any(together) {
                     let until = self.tick + FEELING_TICKS;
-                    self.settlers[i].feel(("посидели вместе", 9.0), until);
+                    let s = &mut self.settlers[i];
+                    s.loneliness = (s.loneliness - 20.0).max(0.0);
+                    s.feel(("посидели вместе", 9.0), until);
                 }
                 Done
             }

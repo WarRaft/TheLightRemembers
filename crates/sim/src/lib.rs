@@ -8,6 +8,7 @@ pub mod bridge;
 mod clay;
 pub mod cold;
 pub mod craft;
+pub mod custom;
 pub mod damp;
 mod drum;
 pub mod fruit;

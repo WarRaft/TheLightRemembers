@@ -1026,6 +1026,10 @@ impl World {
             self.stats.kills += 1;
             self.dark = (self.dark - self.law(Law::ShadeCost)).max(0.0);
             self.recover();
+            // В прилив не до того, а начатого повода новый не перебивает.
+            if !self.is_high() && self.moment.is_none() {
+                self.mark(crate::custom::Occasion::Slain);
+            }
             let Some(i) = holder else {
                 self.log("Тень растаяла на свету".into());
                 continue;

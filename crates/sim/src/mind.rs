@@ -372,6 +372,9 @@ impl World {
             let idea = ideas[self.whim(s, 37, ideas.len())] as u8;
             options.push((Goal::Pastime(idea), (s.boredom / 100.0).powf(1.3) * 0.7));
         }
+        if safe {
+            self.weigh_custom(i, &mut options);
+        }
         self.put_food_first(i, &mut options);
         options
     }
