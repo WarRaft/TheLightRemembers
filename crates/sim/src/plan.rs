@@ -99,6 +99,10 @@ pub enum Action {
     Kindle(Hex),
     /// Поселиться у другого костра.
     Settle(Hex),
+    /// Осмотреться там, куда звал дух.
+    Attend(Hex),
+    /// Положить дар духу.
+    Offer(Item, Hex),
     /// Открыть перебродившее.
     Broach(u8),
     /// Выпить кружку пенного.
@@ -482,6 +486,8 @@ impl Action {
             Action::Mould => vec![Fact::Holding(CLAY, POT_CLAY), by_fire],
             Action::Glean(hex) | Action::Kindle(hex) => vec![Fact::Near(hex, 1)],
             Action::Settle(fire) => vec![Fact::Near(fire, 2)],
+            Action::Attend(hex) => vec![Fact::Near(hex, 1)],
+            Action::Offer(item, hex) => vec![Fact::Holding(item, 1), Fact::Near(hex, 1)],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
             Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), by_fire],
@@ -522,7 +528,8 @@ impl Action {
         match self {
             Action::Go { .. } | Action::Approach(_) | Action::Linger | Action::Settle(_) => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
-            Action::Search(..) => Slots::LEGS.and(Slots::HEAD),
+            Action::Search(..) | Action::Attend(_) => Slots::LEGS.and(Slots::HEAD),
+            Action::Offer(..) => Slots::ALL,
             Action::Take(..) | Action::Arm | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Extract(..)
@@ -662,6 +669,8 @@ impl Action {
             Action::Glean(_) => "отламывать",
             Action::Kindle(_) => "разводить",
             Action::Settle(_) => "устроиться",
+            Action::Attend(_) => "осмотреть",
+            Action::Offer(..) => "положить",
             Action::Struggle => "вырываться",
             Action::Fan => "раздувать",
             Action::Shout => "кричать",
@@ -770,6 +779,8 @@ impl Action {
             Action::Glean(_) => "гнилушку".into(),
             Action::Kindle(_) => "костёр".into(),
             Action::Settle(_) => "у огня".into(),
+            Action::Attend(_) => "место, куда звали".into(),
+            Action::Offer(..) => "дар духу".into(),
             Action::Struggle => "из хватки".into(),
             Action::Shout => "«помогите!»".into(),
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
@@ -1041,6 +1052,12 @@ impl World {
                 let torch = (!self.lit_around(fire, u32::MAX).contains(&s.pos)).then_some(Fact::TorchLit);
                 torch.into_iter().chain([Fact::Near(fire, 2), Fact::Done(Action::Apologize(id))]).collect()
             }
+            Goal::Heed(hex) => {
+                let free = (self.is_safe(s.pos) && s.carry.is_some()).then_some(Fact::HandsFree);
+                let torch = (!self.is_safe(hex)).then_some(Fact::TorchLit);
+                free.into_iter().chain(torch).chain([Fact::Done(Action::Attend(hex))]).collect()
+            }
+            Goal::Offer(item, hex) => vec![Fact::Done(Action::Offer(item, hex))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
             Goal::Watch(post) => {
                 vec![Fact::HandsFree, Fact::Near(post, 0), Fact::Done(Action::Peer), Fact::Done(Action::Knock)]

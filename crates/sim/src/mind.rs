@@ -289,6 +289,7 @@ impl World {
             // Прилив застал в пути: искать дальше — безумие.
             options.push((Goal::Return, 1.0));
         }
+        self.weigh_summons(i, &mut options);
         self.weigh_help(i, &mut options);
         self.weigh_rescue(i, &mut options);
         self.weigh_bodies(i, &mut options);

@@ -95,7 +95,16 @@ async fn main() {
             follow = selected.is_some();
         }
         if on_world && is_mouse_button_pressed(MouseButton::Right) {
-            world.toggle_site(hovered);
+            // Дух берёт дар, зовёт выбранного человека, а если никто не выбран — просит свет для всех.
+            let person = selected.filter(|&id| world.person(id).is_some());
+            if world.accept(hovered) {
+                view.ripple(hovered);
+            } else if let Some(id) = person {
+                world.beckon(id, hovered);
+                view.ripple(hovered);
+            } else {
+                world.toggle_site(hovered);
+            }
         }
         for (key, chore) in [(KeyCode::Q, Chore::Dig), (KeyCode::E, Chore::Fill)] {
             if on_world && is_key_pressed(key) {

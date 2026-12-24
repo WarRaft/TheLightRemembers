@@ -364,6 +364,10 @@ pub enum Goal {
     Move(Hex),
     /// Прийти к чужому костру мириться с тем, кто от тебя ушёл.
     Visit(u32),
+    /// Пойти туда, куда зовёт дух.
+    Heed(Hex),
+    /// Оставить духу еду у кромки света.
+    Offer(Item, Hex),
     Build(Hex),
     /// Обзавестись мебелью.
     Furnish(Piece, Hex),
@@ -421,7 +425,7 @@ impl Goal {
     /// Куда ведёт дорога.
     pub(crate) fn destination(self) -> Option<Hex> {
         match self {
-            Goal::Explore(_, h) | Goal::Move(h) => Some(h),
+            Goal::Explore(_, h) | Goal::Move(h) | Goal::Heed(h) => Some(h),
             _ => self.target(),
         }
     }
@@ -613,6 +617,8 @@ impl Goal {
             Goal::Move(Hex::ORIGIN) => "вернуться к старому костру",
             Goal::Move(_) => "перебраться ко второму костру",
             Goal::Visit(_) => "пойти мириться к другому костру",
+            Goal::Heed(_) => "пойти на зов",
+            Goal::Offer(..) => "оставить дар духу",
             Goal::Tend(_) => "накормить костёр",
             Goal::Refuel(_) => "заправить лампу",
             Goal::Build(_) => "поставить свет",
@@ -674,6 +680,16 @@ pub struct Settler {
     pub left: Option<u32>,
     /// Пришёл мириться и живёт здесь гостем: до какого тика ждёт разговора.
     pub(crate) guest: Option<u64>,
+    /// Что думает о духе, от -1 до 1; `None` — ничего о нём не слышал.
+    pub esteem: Option<f32>,
+    /// Зов, на который пошёл.
+    pub summons: Option<crate::summons::Summons>,
+    /// Куда звали во сне: проснувшись, об этом вспомнят.
+    pub(crate) dreamt: Option<Hex>,
+    /// Насколько дух надоел: сколько раз звал за последнее время.
+    pub(crate) pestered: f32,
+    /// За что надо задобрить или поблагодарить духа.
+    pub owes: Option<crate::summons::Debt>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
     pub hunger: f32,
     pub fatigue: f32,
@@ -859,6 +875,11 @@ impl Settler {
             moved_at: 0,
             left: None,
             guest: None,
+            esteem: None,
+            summons: None,
+            dreamt: None,
+            pestered: 0.0,
+            owes: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),
             loneliness: 30.0 + 30.0 * roll(2),

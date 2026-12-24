@@ -308,6 +308,12 @@ pub struct Stats {
     pub camps: u32,
     /// Сколько раз расходились из-за обид и сколько раз потом сошлись снова.
     pub rifts: u32,
+    /// Зовы, на которые пошли, и чем они кончились; дары и сколько из них принял сам игрок.
+    pub heeded: u32,
+    pub blessed: u32,
+    pub cursed: u32,
+    pub offered: u32,
+    pub accepted: u32,
     pub reunions: u32,
     pub moves: u32,
     pub stews: u32,
@@ -398,6 +404,8 @@ pub struct World {
     /// О чём ссорятся снова и снова и насколько это накипело; и о чём уже договорились.
     pub(crate) sores: Vec<(crate::Deed, f32)>,
     pub(crate) rules: Vec<crate::Deed>,
+    /// Еда, оставленная духу у кромки.
+    pub(crate) offerings: Vec<crate::summons::Offering>,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
     pub(crate) moment: Option<crate::custom::Moment>,
     pub(crate) customs: Vec<(crate::custom::Occasion, crate::custom::Way)>,
@@ -498,6 +506,7 @@ impl World {
             sea: Sea::new(seed),
             sores: Vec::new(),
             rules: Vec::new(),
+            offerings: Vec::new(),
             moment: None,
             customs: Vec::new(),
             stats: Stats::default(),
@@ -591,6 +600,7 @@ impl World {
         self.listen();
         self.observe();
         self.tend_pacts();
+        self.tend_spirit();
         self.haunt();
         self.haul();
         self.part();
@@ -983,7 +993,7 @@ impl World {
         }
     }
 
-    // --- единственное вмешательство игрока ---
+    // --- просьбы игрока; зов духа — в `summons.rs` ---
 
     /// Просит поставить свет, отменяет просьбу или убирает то, что стоит. Пока не придумали лампу,
     /// людям остаётся воткнуть в землю факел, а он скоро прогорит.

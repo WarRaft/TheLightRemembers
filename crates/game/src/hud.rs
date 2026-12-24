@@ -48,9 +48,10 @@ const BUTTONS: f32 = 6.0 * (BUTTON + 6.0) + 10.0;
 /// Высота карточек с портретами.
 const CARD: f32 = 62.0;
 /// Чем управляет игрок.
-const KEYS: [(&str, &str); 10] = [
+const KEYS: [(&str, &str); 11] = [
     ("левая кнопка", "выбрать человека"),
-    ("правая кнопка", "попросить свет"),
+    ("правая кнопка", "позвать выбранного, взять дар"),
+    ("она же без выбора", "попросить свет"),
     ("Q", "попросить выкопать"),
     ("E", "попросить замостить"),
     ("WASD", "двигать карту"),
@@ -571,7 +572,8 @@ impl Hud {
                     + s.superstitions().count() as u32
                     + s.customs().count() as u32
                     + s.pacts().count() as u32
-                    + world.estranged(s).is_some() as u32;
+                    + world.estranged(s).is_some() as u32
+                    + s.view_of_spirit().is_some() as u32;
                 370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 468.0 + part(s.embers.len(), WOOD_ROW),
@@ -792,6 +794,10 @@ impl Hud {
         }
         for (verdict, rule) in s.pacts() {
             self.text(&self.clip(&format!("{verdict}: {rule}"), 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        if let Some(line) = s.view_of_spirit() {
+            self.text(line, x, y, 14.0, PALE);
             y += 19.0;
         }
         if let Some(name) = world.estranged(s) {

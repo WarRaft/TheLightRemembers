@@ -12,6 +12,7 @@ use tlr_sim::fruit::{Crop, Place as Grows, State};
 use tlr_sim::moat::Moat;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
+use tlr_sim::summons::Offering;
 use tlr_sim::wood::{Crown, Cut};
 use tlr_sim::{
     Action, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece, Settler,
@@ -28,6 +29,11 @@ use crate::soil;
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
 /// Путь выбранного человека и его шум; красным — когда шум мешает спать.
+/// Цвет духа: такого в мире больше нет ни у чего.
+const SPIRIT: Color = Color::new(0.62, 0.95, 0.90, 1.0);
+const SLAB: Color = Color::new(0.50, 0.49, 0.50, 1.0);
+/// Сколько секунд расходится круг.
+const RIPPLE: f32 = 0.9;
 const TRAIL: Color = Color::new(0.96, 0.90, 0.74, 1.0);
 const SOUND: Color = Color::new(0.72, 0.84, 0.98, 1.0);
 const HARSH: Color = Color::new(0.98, 0.40, 0.30, 1.0);
@@ -156,6 +162,8 @@ pub struct View {
     bodies: HashMap<u32, Body>,
     shades: HashMap<u32, Vec2>,
     sparks: Vec<Spark>,
+    /// Где дух только что дал о себе знать и сколько секунд назад.
+    ripples: Vec<(Hex, f32)>,
     /// Дворы у костров, какими они были в этот кадр.
     sides: Vec<Side>,
     /// Насколько пламя прижато к земле: примета близкого прилива.
@@ -176,6 +184,7 @@ impl View {
             shades: HashMap::new(),
             bodies: HashMap::new(),
             sparks: Vec::new(),
+            ripples: Vec::new(),
             sides: Vec::new(),
             hush: 0.0,
             dread: 0.0,
@@ -184,6 +193,43 @@ impl View {
             tear: Tear::new(),
             time: 0.0,
         }
+    }
+
+    /// Дух тронул это место.
+    pub fn ripple(&mut self, hex: Hex) {
+        self.ripples.push((hex, 0.0));
+    }
+
+    /// Огоньки там, куда зовёт дух, и круги от его прикосновения. Видно их и в полной черноте.
+    fn draw_spirit(&self, world: &World, camera: &Camera) {
+        let z = camera.zoom;
+        for &(hex, age) in &self.ripples {
+            let (at, k) = (camera.to_screen(hex.to_plane()), age / RIPPLE);
+            draw_circle_lines(at.x, at.y, z * (0.2 + 0.9 * k), 2.0, SPIRIT.with_alpha(0.8 * (1.0 - k)));
+        }
+        let calls = world.settlers().iter().filter_map(|s| s.summons.as_ref()).filter(|c| !c.arrived);
+        for call in calls {
+            let at = camera.to_screen(call.hex.to_plane());
+            draw_circle(at.x, at.y - z * 0.4, z * 0.5, SPIRIT.with_alpha(0.06));
+            for k in 0..3 {
+                let turn = self.time * 1.4 + k as f32 * 2.1;
+                let p = vec2(at.x + turn.cos() * z * 0.28, at.y - z * (0.4 + 0.12 * (turn * 1.7).sin()));
+                draw_circle(p.x, p.y, z * 0.10, SPIRIT.with_alpha(0.20));
+                draw_circle(p.x, p.y, z * 0.045, SPIRIT.with_alpha(0.9));
+            }
+        }
+    }
+
+    /// Дар лежит на плоском камне.
+    fn draw_offering(&self, p: Vec2, z: f32, gift: &Offering) {
+        let (look, pen) = (self.look(gift.hex), Pen::new(p, z));
+        shadow(p, z * 0.30);
+        pen.trace(look.ink(), |pen| {
+            pen.oval(vec2(0.0, 0.04), vec2(0.30, 0.13), look.paint(SLAB));
+            if let tlr_sim::Item::Fruit(f) = gift.item {
+                produce::fruit(pen, vec2(0.0, 0.22), produce::radius(f.size), f.kind, look);
+            }
+        });
     }
 
     pub fn body(&self, s: &Settler) -> Vec2 {
@@ -256,6 +302,8 @@ impl View {
             spark.speed.x += (self.time * 5.0 + spark.life * 40.0).sin() * dt * 1.5;
         }
         self.sparks.retain(|s| s.age < s.life);
+        self.ripples.iter_mut().for_each(|r| r.1 += dt);
+        self.ripples.retain(|r| r.1 < RIPPLE);
         self.sides = Side::all(world);
         for side in &self.sides {
             let sparks = match side.blaze {
@@ -313,6 +361,7 @@ impl View {
         self.draw_knocks(world, camera);
         self.draw_standing(world, camera, selected);
         self.draw_sips(world, camera);
+        self.draw_spirit(world, camera);
 
         for s in &self.sparks {
             let at = camera.to_screen(s.at);
@@ -639,6 +688,7 @@ impl View {
             Grave(Hex, &'a Fallen),
             Body(&'a tlr_sim::Body),
             Tablet(&'a Tablet),
+            Gift(&'a Offering),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -688,6 +738,9 @@ impl View {
         }
         for t in world.tablets() {
             things.push((t.pos.to_plane().into(), Thing::Tablet(t)));
+        }
+        for o in world.offerings() {
+            things.push((o.hex.to_plane().into(), Thing::Gift(o)));
         }
         // Притаившуюся не видно: её выдаёт только тень дерева, которая лежит не так.
         for s in world.shades().iter().filter(|s| !s.hidden()) {
@@ -753,6 +806,7 @@ impl View {
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Body(b) => self.draw_body(p, camera.zoom, b),
+                Thing::Gift(o) => self.draw_offering(p, camera.zoom, o),
                 Thing::Tablet(t) => self.draw_tablet(p, camera.zoom, t),
                 Thing::Shade(s) => self.draw_shade(world, p, camera.zoom, s),
                 Thing::Person(s) => self.draw_settler(world, p, camera.zoom, s, selected == Some(s.id)),

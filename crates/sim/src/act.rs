@@ -1178,6 +1178,28 @@ impl World {
                 }
                 if self.found(i, hex) { Done } else { Failed }
             }
+            Action::Attend(_) => {
+                if !labour(work, crate::summons::LOOK_TICKS) {
+                    return Going;
+                }
+                self.attend(i);
+                Done
+            }
+            Action::Offer(item, hex) => {
+                if *work == 0 {
+                    let fear = self.settlers[i].owes == Some(crate::summons::Debt::Fear);
+                    let line = if fear {
+                        "Возьми, только не трогай нас"
+                    } else {
+                        "Это тебе. Спасибо, дух"
+                    };
+                    self.settlers[i].speech = Some((line, self.tick + 60));
+                }
+                if !labour(work, crate::summons::OFFER_TICKS) {
+                    return Going;
+                }
+                if self.lay_offering(i, item, hex) { Done } else { Failed }
+            }
             Action::Settle(fire) => {
                 if self.arrive(i, fire) {
                     Done
@@ -1449,6 +1471,9 @@ impl World {
         }
         if talk.teasing && !good {
             self.deed(i, Deed::Tease, Some(id));
+        }
+        if good {
+            self.tell_of_spirit(i, j);
         }
         if good && talk.verb == "сплетничать" {
             self.tell_tales(i, j);

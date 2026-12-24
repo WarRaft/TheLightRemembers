@@ -112,6 +112,7 @@ impl World {
             self.bodies.push(Body { id: dead.id, name: dead.name, pos: dead.pos, bearer: None });
         }
         self.songs_lost(&dead);
+        self.blame_spirit(&dead);
         for i in 0..self.settlers.len() {
             let bond = self.bond(self.settlers[i].id, dead.id);
             // По близким горюют сильнее, но пусто становится всем.

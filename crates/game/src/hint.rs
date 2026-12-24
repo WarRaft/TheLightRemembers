@@ -9,6 +9,7 @@ use tlr_sim::fruit::State;
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::{HEARTH, filling};
+use tlr_sim::summons::Debt;
 use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
     Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
@@ -32,6 +33,17 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
     let hex = Hex::from_plane(at.x, at.y);
     let Some(tile) = world.tile(hex) else { return Lines::new() };
     let mut lines = standing(world, hex).unwrap_or_else(|| land(world, hex, tile));
+    if let Some(gift) = world.offerings().iter().find(|o| o.hex == hex) {
+        let who = world.name_of(gift.by).unwrap_or("кто-то");
+        let why = if gift.why == Debt::Fear {
+            "Чтобы дух не злился"
+        } else {
+            "В благодарность духу"
+        };
+        lines.push(format!("Дар духу: {}", gift.item.label()));
+        lines.push(format!("От кого: {who}"));
+        lines.push(format!("{why}. Правая кнопка — принять"));
+    }
     if world.sites().contains(&hex) {
         lines.push("Здесь просили поставить свет".into());
     }

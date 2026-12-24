@@ -49,6 +49,7 @@ pub mod sound;
 pub mod spirit;
 pub mod spoil;
 pub mod strain;
+pub mod summons;
 pub mod taste;
 pub mod terrain;
 pub mod tide;
