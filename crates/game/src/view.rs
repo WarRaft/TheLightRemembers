@@ -30,7 +30,7 @@ pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
 /// Путь выбранного человека и его шум; красным — когда шум мешает спать.
 /// Цвет духа: такого в мире больше нет ни у чего.
-const SPIRIT: Color = Color::new(0.62, 0.95, 0.90, 1.0);
+pub const SPIRIT: Color = Color::new(0.62, 0.95, 0.90, 1.0);
 const SLAB: Color = Color::new(0.50, 0.49, 0.50, 1.0);
 /// Сколько секунд расходится круг.
 const RIPPLE: f32 = 0.9;
@@ -1685,6 +1685,7 @@ impl View {
             Some(
                 Action::Talk(_, id)
                 | Action::Rouse(id)
+                | Action::Consult(id)
                 | Action::Confront(id)
                 | Action::Apologize(id)
                 | Action::Persuade(id, _)

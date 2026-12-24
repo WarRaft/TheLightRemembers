@@ -9,7 +9,7 @@ use tlr_sim::{Action, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spe
 use crate::pen::{LINE, Pen};
 use crate::produce;
 use crate::soil;
-use crate::view::Look;
+use crate::view::{Look, SPIRIT};
 
 pub const INK: Color = Color::new(0.13, 0.09, 0.09, 1.0);
 
@@ -278,6 +278,16 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
+    if s.revered {
+        // Знахаря видно по гнилушке на шнурке: светится цветом духа.
+        let cord = paint(Color::new(0.24, 0.17, 0.12, 1.0));
+        let bead = vec2(0.02, 0.77 + 0.006 * (t * 2.0).sin());
+        for side in [-0.11, 0.12] {
+            pen.limb(vec2(side, 1.0), bead, 0.022, cord);
+        }
+        pen.dot(bead, 0.075, cord);
+        pen.dot(bead, 0.052, SPIRIT);
+    }
     produce::belt(&pen.firm(vec2(0.0, 0.60)), s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);

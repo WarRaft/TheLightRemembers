@@ -73,6 +73,8 @@ pub enum Reply {
     /// Слишком часто зовут.
     Weary,
     Doubts,
+    /// Сперва спросит у знахаря.
+    Asks,
     /// Туда может звать только злой дух.
     Evil,
 }
@@ -122,7 +124,10 @@ impl World {
         }
         // Показать другое место тому, кто уже идёт, — тот же зов, а не новый.
         let going = s.summons.as_ref().is_some_and(|c| !c.arrived);
-        let reply = self.judge_call(s, hex);
+        let reply = match self.judge_call(s, hex) {
+            Reply::Doubts if self.would_ask(s, hex) => Reply::Asks,
+            reply => reply,
+        };
         let first = s.esteem.is_none();
         let line = match reply {
             Reply::Goes if first => "Кто-то зовёт… Схожу",
@@ -131,6 +136,7 @@ impl World {
             Reply::Weary => "Оставь меня, дух!",
             Reply::Doubts if first => "Кто здесь?.. Чудится",
             Reply::Doubts => "Не пойду. Мало ли кто зовёт",
+            Reply::Asks => "Спрошу сперва, что это значит",
             Reply::Evil => "Там погибель. Это злой дух!",
         };
         let takes = self.law(Law::CallTakes);
@@ -147,6 +153,10 @@ impl World {
                 s.summons = Some(Summons { hex, until: now + CALL_TICKS, arrived: false, found: false, health, heard });
                 s.given_up.retain(|g| !matches!(g.0, Goal::Heed(_)));
                 self.stats.heeded += 1;
+                self.rethink(i);
+            }
+            Reply::Asks => {
+                self.puzzle(i, hex, true);
                 self.rethink(i);
             }
             Reply::Evil => {
@@ -170,7 +180,7 @@ impl World {
     }
 
     /// Насколько опасно туда идти, если судить по тому, что видно человеку. От единицы — верная гибель.
-    fn peril(&self, s: &Settler, hex: Hex) -> f32 {
+    pub(crate) fn peril(&self, s: &Settler, hex: Hex) -> f32 {
         if self.is_safe(hex) {
             return 0.0;
         }
@@ -199,7 +209,7 @@ impl World {
     /// Идти ли на зов. Кубика здесь нет: только нрав, опыт и то, что вокруг.
     fn judge_call(&self, s: &Settler, hex: Hex) -> Reply {
         let peril = self.peril(s, hex);
-        let esteem = s.esteem.unwrap_or(0.0);
+        let esteem = s.esteem.unwrap_or(0.0) + self.word(s, hex);
         let weary = 0.2 * (s.pestered - 1.0).max(0.0);
         let trust = 0.15 + s.openness() + 0.8 * esteem;
         match () {
@@ -275,6 +285,8 @@ impl World {
     fn conclude(&mut self, i: usize, sign: f32) {
         let Some(call) = self.settlers[i].summons.take() else { return };
         let by = sign * self.law(Law::CallTakes);
+        self.wiser(i, sign.abs());
+        self.settle_readings(&[call.hex], sign > 0.0);
         let until = self.tick + FEELING_TICKS;
         let s = &mut self.settlers[i];
         s.think_of_spirit(by);
@@ -301,6 +313,7 @@ impl World {
     /// Ушёл на зов и не вернулся.
     pub(crate) fn blame_spirit(&mut self, dead: &Settler) {
         let Some(call) = &dead.summons else { return };
+        self.settle_readings(&[call.hex], false);
         let (by, until) = (-1.5 * self.law(Law::CallTakes), self.tick + 2 * FEELING_TICKS);
         for s in self.settlers.iter_mut().filter(|s| call.heard.contains(&s.id)) {
             s.think_of_spirit(by);
@@ -344,6 +357,7 @@ impl World {
         let near = |s: &Settler| s.id == gift.by || (!s.asleep() && s.pos.distance(gift.hex) <= IN_SIGHT);
         for s in self.settlers.iter_mut().filter(|s| near(s)) {
             s.think_of_spirit(if s.id == gift.by { by } else { 0.5 * by });
+            s.insight += if s.id == gift.by { 0.5 } else { 0.0 };
             s.feel((label, value), until);
             if by > 0.0 {
                 s.pestered = 0.0;

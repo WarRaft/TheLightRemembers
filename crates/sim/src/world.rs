@@ -315,6 +315,12 @@ pub struct Stats {
     pub offered: u32,
     /// Исполненные знаки духа.
     pub granted: u32,
+    /// Сколько раз кого-то признавали знахарем, сколько было вопросов, толкований, сбывшихся толкований и споров.
+    pub seers: u32,
+    pub consulted: u32,
+    pub readings: u32,
+    pub came_true: u32,
+    pub disputes: u32,
     pub accepted: u32,
     pub reunions: u32,
     pub moves: u32,
@@ -409,6 +415,8 @@ pub struct World {
     /// Знаки духа и место, где по знаку только что зажгли свет, с тем, что было освещено до того.
     pub(crate) wishes: Vec<crate::wish::Wish>,
     pub(crate) unveiled: crate::wish::Unveiled,
+    /// Как знаки растолковали.
+    pub(crate) readings: Vec<crate::seer::Reading>,
     /// Еда, оставленная духу у кромки.
     pub(crate) offerings: Vec<crate::summons::Offering>,
     /// Повод, по которому сейчас могут собраться, и обычаи, которые уже держатся.
@@ -513,6 +521,7 @@ impl World {
             rules: Vec::new(),
             wishes: Vec::new(),
             unveiled: None,
+            readings: Vec::new(),
             offerings: Vec::new(),
             moment: None,
             customs: Vec::new(),
@@ -609,6 +618,7 @@ impl World {
         self.tend_pacts();
         self.tend_spirit();
         self.tend_wishes();
+        self.tend_seers();
         self.haunt();
         self.haul();
         self.part();

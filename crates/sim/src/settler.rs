@@ -366,6 +366,8 @@ pub enum Goal {
     Visit(u32),
     /// Пойти туда, куда зовёт дух.
     Heed(Hex),
+    /// Спросить знахаря, что значит знак.
+    Consult(u32),
     /// Оставить духу еду у кромки света.
     Offer(Item, Hex),
     Build(Hex),
@@ -618,6 +620,7 @@ impl Goal {
             Goal::Move(_) => "перебраться ко второму костру",
             Goal::Visit(_) => "пойти мириться к другому костру",
             Goal::Heed(_) => "пойти на зов",
+            Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",
             Goal::Tend(_) => "накормить костёр",
             Goal::Refuel(_) => "заправить лампу",
@@ -690,6 +693,14 @@ pub struct Settler {
     pub(crate) pestered: f32,
     /// Исполнил знак духа и ждёт, чем это обернётся.
     pub(crate) watching: Option<crate::wish::Watching>,
+    /// Насколько понимает духа: сколько дел с ним имел сам и сколько раз верно толковал.
+    pub(crate) insight: f32,
+    /// У кого спрашивает, чего хочет дух.
+    pub seer: Option<u32>,
+    /// Спрашивают ли у него самого.
+    pub revered: bool,
+    /// О чём хочет спросить.
+    pub(crate) riddle: Option<crate::seer::Riddle>,
     /// За что надо задобрить или поблагодарить духа.
     pub owes: Option<crate::summons::Debt>,
     /// Нужды: 0 — всё хорошо, 100 — предел.
@@ -882,6 +893,10 @@ impl Settler {
             dreamt: None,
             pestered: 0.0,
             watching: None,
+            insight: 0.0,
+            seer: None,
+            revered: false,
+            riddle: None,
             owes: None,
             hunger: 10.0 + 30.0 * roll(0),
             fatigue: 40.0 * roll(1),

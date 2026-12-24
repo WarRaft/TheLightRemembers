@@ -386,7 +386,7 @@ impl World {
     // --- ссора и мир ---
 
     /// Можно ли сейчас с этим человеком объясниться.
-    fn within_call(&self, s: &Settler, id: u32) -> bool {
+    pub(crate) fn within_call(&self, s: &Settler, id: u32) -> bool {
         self.person(id).is_some_and(|o| {
             !o.asleep()
                 && o.spell.is_none()

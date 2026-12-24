@@ -573,7 +573,8 @@ impl Hud {
                     + s.customs().count() as u32
                     + s.pacts().count() as u32
                     + world.estranged(s).is_some() as u32
-                    + s.view_of_spirit().is_some() as u32;
+                    + s.view_of_spirit().is_some() as u32
+                    + (s.revered || s.seer.is_some()) as u32;
                 370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
             Tab::Things => 468.0 + part(s.embers.len(), WOOD_ROW),
@@ -798,6 +799,14 @@ impl Hud {
         }
         if let Some(line) = s.view_of_spirit() {
             self.text(line, x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        if s.revered {
+            let line = format!("Толкует волю духа, спрашивают: {}", world.asked_by(s.id));
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        } else if let Some(name) = s.seer.and_then(|id| world.name_of(id)) {
+            self.text(&self.clip(&format!("О духе спрашивает: {name}"), 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         if let Some(name) = world.estranged(s) {

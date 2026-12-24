@@ -1185,6 +1185,18 @@ impl World {
                 self.attend(i);
                 Done
             }
+            Action::Consult(id) => {
+                let Some(j) = self.listener(i, id) else { return Failed };
+                if *work == 0 {
+                    let (me, until) = (self.settlers[i].id, self.tick + crate::seer::CONSULT_TICKS as u64 + 2);
+                    self.settlers[i].speech = Some(("Скажи, чего хочет дух?", self.tick + 30));
+                    self.settlers[j].listening = Some((me, until));
+                }
+                if !labour(work, crate::seer::CONSULT_TICKS) {
+                    return Going;
+                }
+                if self.consult(i, id) { Done } else { Failed }
+            }
             Action::Offer(item, hex) => {
                 if *work == 0 {
                     let fear = self.settlers[i].owes == Some(crate::summons::Debt::Fear);

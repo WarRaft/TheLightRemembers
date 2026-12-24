@@ -22,6 +22,8 @@ const WATCH_TICKS: u64 = 8_000;
 const NUISANCE: f32 = 0.4;
 /// Насколько хватает взгляда вокруг нового света.
 const REVEALED: u32 = 6;
+/// Сколько понимает о духе тот, кто был за, но сам не делал.
+const ONLOOKER: f32 = 0.25;
 const FEELING_TICKS: u64 = 1_500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub enum Mind {
     Weary,
     /// Не доверяет духу.
     Wary,
+    /// Сперва спросит у знахаря.
+    Asking,
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +57,9 @@ pub struct Wish {
 /// Человек исполнил знак или поддержал его и ждёт, чем это обернётся.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Watching {
+    hex: Hex,
+    /// Исполнил сам, а не только был за.
+    doer: bool,
     health: f32,
     /// Сколько приливов уже было.
     tides: u32,
@@ -64,6 +71,7 @@ impl World {
     pub(crate) fn make_wish(&mut self, hex: Hex, want: Want) {
         let until = self.tick + self.law(Law::WishWaits) as u64;
         self.wishes.retain(|w| w.hex != hex);
+        self.readings.retain(|r| r.hex != hex);
         self.wishes.push(Wish { hex, want, minds: Vec::new(), until });
     }
 
@@ -82,16 +90,21 @@ impl World {
         self.settlers.iter().any(|s| self.wills(s, hex))
     }
 
-    /// Кто за и кто против: для подсказки.
-    pub fn opinions(&self, hex: Hex) -> (Vec<&'static str>, Vec<&'static str>) {
-        let minds = self.wishes.iter().filter(|w| w.hex == hex).flat_map(|w| &w.minds);
-        let (yes, no): (Vec<_>, Vec<_>) = minds.partition(|m| m.1 == Mind::Willing);
-        let names = |v: Vec<&(u32, Mind, u64)>| v.iter().filter_map(|m| self.person(m.0)).map(|p| p.name).collect();
-        (names(yes), names(no))
+    /// Кто за, кто против и кто ещё хочет спросить у знахаря: для подсказки.
+    pub fn opinions(&self, hex: Hex) -> [Vec<&'static str>; 3] {
+        let minds = || self.wishes.iter().filter(|w| w.hex == hex).flat_map(|w| &w.minds);
+        let names = |fits: fn(Mind) -> bool| {
+            minds().filter(|m| fits(m.1)).filter_map(|m| self.person(m.0)).map(|p| p.name).collect()
+        };
+        [
+            names(|m| m == Mind::Willing),
+            names(|m| !matches!(m, Mind::Willing | Mind::Asking)),
+            names(|m| m == Mind::Asking),
+        ]
     }
 
     /// Какой толк в просьбе с виду: от минуса до плюса.
-    fn merit(&self, wish: &Wish) -> f32 {
+    pub(crate) fn merit(&self, wish: &Wish) -> f32 {
         let hex = wish.hex;
         match wish.want {
             // Дрова на исходе — не до лишних огней, а у костра и без того светло.
@@ -107,8 +120,9 @@ impl World {
     }
 
     /// Кубика здесь нет, как и в ответе на зов. Но просят о деле на свету, поэтому доверия нужно меньше.
-    fn judge_wish(&self, s: &Settler, wish: &Wish) -> Mind {
-        let esteem = s.esteem.unwrap_or(0.0);
+    /// `word` — что добавило к мнению услышанное толкование.
+    pub(crate) fn judge_wish(&self, s: &Settler, wish: &Wish, word: f32) -> Mind {
+        let esteem = s.esteem.unwrap_or(0.0) + word;
         let trust = 0.45 + s.openness() + 0.8 * esteem;
         let weary = 0.2 * (s.pestered - 1.0).max(0.0);
         let worth = self.merit(wish);
@@ -152,16 +166,38 @@ impl World {
 
     fn notice(&mut self, i: usize, wish: &mut Wish) {
         let s = &self.settlers[i];
+        let told = self.told_at(s.id, wish.hex);
         let before = wish.minds.iter().position(|m| m.0 == s.id);
         let settled = before.is_some_and(|k| {
             let (_, mind, at) = wish.minds[k];
-            mind == Mind::Willing || self.tick < at + RETHINK_TICKS
+            match mind {
+                // Услышал толкование — подумает ещё раз.
+                _ if told.is_some_and(|t| t > at) => false,
+                Mind::Asking => s.riddle.is_some_and(|r| r.hex == wish.hex),
+                Mind::Willing => true,
+                _ => self.tick < at + RETHINK_TICKS,
+            }
         });
         let sees = !s.asleep() && s.spell.is_none() && s.outburst.is_none() && s.pos.distance(wish.hex) <= SEEN;
         if settled || !sees {
             return;
         }
-        let mind = self.judge_wish(s, wish);
+        if s.revered {
+            self.proclaim(i, wish.hex, Some(wish));
+        }
+        let s = &self.settlers[i];
+        let ask = before.is_none() && s.riddle.is_none() && self.would_ask(s, wish.hex);
+        let mind = match self.own_reading(s.id, wish.hex) {
+            // Своего слова знахарь держится сам.
+            Some(true) => Mind::Willing,
+            Some(false) => Mind::Wary,
+            None if ask => Mind::Asking,
+            None => self.judge_wish(s, wish, self.word(s, wish.hex)),
+        };
+        if ask {
+            self.puzzle(i, wish.hex, false);
+        }
+        let s = &self.settlers[i];
         let entry = (s.id, mind, self.tick);
         // Вслух говорит первый, кто заметил, и всякий, кто решил иначе, чем все до него.
         let news = before.is_none() && wish.minds.iter().all(|m| m.1 != mind);
@@ -175,6 +211,7 @@ impl World {
             (Mind::Willing, Want::Soil(Chore::Fill)) => "Дух хочет ровной земли. Ладно",
             (Mind::Useless, _) => "И зачем это духу? Без меня",
             (Mind::Weary, _) => "Опять знак… Хватит уже",
+            (Mind::Asking, _) => "Знак… Спрошу, к чему он",
             (Mind::Wary, _) => "Не трогайте! Знак недобрый",
         };
         let now = self.tick;
@@ -197,7 +234,7 @@ impl World {
         let (tides, until) = (self.sea.count, self.tick + WATCH_TICKS);
         let willing = |id: u32| id == me || wish.minds.iter().any(|m| m.0 == id && m.1 == Mind::Willing);
         for s in self.settlers.iter_mut().filter(|s| willing(s.id)) {
-            s.watching = Some(Watching { health: s.health, tides, until });
+            s.watching = Some(Watching { hex, doer: s.id == me, health: s.health, tides, until });
         }
         match wish.want {
             Want::Light => self.unveiled = Some((hex, self.safe.clone())),
@@ -244,8 +281,11 @@ impl World {
     /// Послушались не зря.
     fn bless(&mut self, why: &'static str) {
         let (by, until) = (0.5 * self.law(Law::CallTakes), self.tick + FEELING_TICKS);
-        for s in self.settlers.iter_mut().filter(|s| s.watching.is_some()) {
-            s.watching = None;
+        let mut places = Vec::new();
+        for s in self.settlers.iter_mut() {
+            let Some(w) = s.watching.take() else { continue };
+            places.push(w.hex);
+            s.insight += if w.doer { 1.0 } else { ONLOOKER };
             s.think_of_spirit(by);
             s.feel((why, 4.0), until);
             // За малое дело благодарят, только если уже верят.
@@ -253,6 +293,7 @@ impl World {
                 s.owes = Some(Debt::Thanks);
             }
         }
+        self.settle_readings(&places, true);
         self.stats.blessed += 1;
         self.log(format!("Послушали духа: {why}"));
     }
@@ -261,13 +302,15 @@ impl World {
     fn curse(&mut self, i: usize) {
         let (by, until) = (-0.5 * self.law(Law::CallTakes), self.tick + FEELING_TICKS);
         let s = &mut self.settlers[i];
-        s.watching = None;
+        let Some(w) = s.watching.take() else { return };
+        s.insight += if w.doer { 1.0 } else { ONLOOKER };
         s.think_of_spirit(by);
         s.feel(("знак духа привёл беду", -5.0), until);
         if s.esteem.is_some_and(|e| e <= -SURE) {
             s.owes = Some(Debt::Fear);
         }
         let name = s.name;
+        self.settle_readings(&[w.hex], false);
         self.stats.cursed += 1;
         self.log(format!("{name}: знак духа привёл беду"));
     }
@@ -323,7 +366,7 @@ mod tests {
         assert!(!wants_light(&world, 0), "знака ещё никто не заметил");
         look(&mut world);
         assert!(wants_light(&world, 0) && !wants_light(&world, 1));
-        let (yes, no) = world.opinions(RIM);
+        let [yes, no, _] = world.opinions(RIM);
         assert!(yes.contains(&world.settlers[0].name) && no == [world.settlers[1].name]);
     }
 
@@ -335,7 +378,7 @@ mod tests {
         world.yard.woodpile = Default::default();
         assert!(world.fire_is_dying());
         let wish = Wish { hex: RIM, want: Want::Light, minds: Vec::new(), until: 0 };
-        assert_ne!(world.judge_wish(&world.settlers[0], &wish), Mind::Willing);
+        assert_ne!(world.judge_wish(&world.settlers[0], &wish, 0.0), Mind::Willing);
     }
 
     #[test]
