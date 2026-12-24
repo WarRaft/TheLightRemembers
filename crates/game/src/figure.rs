@@ -38,8 +38,9 @@ const BODY: f32 = 1.2;
 const SKULL: f32 = 0.70;
 /// Где голова над телом, в мерках тела.
 const NECK: f32 = 1.19;
-/// Насколько сидящий ниже стоящего.
+/// Насколько ниже стоящего тот, кто сидит на лавке, и тот, кто сидит на земле, поджав ноги.
 const SIT: f32 = 0.14;
+const SQUAT: f32 = 0.42;
 
 struct Face {
     skin: Color,
@@ -124,11 +125,30 @@ fn seated(s: &Settler, motion: Motion) -> bool {
     motion.rest == Rest::Bench || s.drumming().is_some() || brooding
 }
 
+/// Сидит ли прямо на земле: лавки под ним нет.
+fn grounded(s: &Settler, motion: Motion) -> bool {
+    seated(s, motion) && motion.rest != Rest::Bench
+}
+
+/// Насколько тело опущено, в мерках тела.
+fn drop(s: &Settler, motion: Motion) -> f32 {
+    match seated(s, motion) {
+        _ if grounded(s, motion) => SQUAT,
+        true => SIT,
+        false => 0.0,
+    }
+}
+
+/// То же в гексах: на столько ниже и голова, и огонь в руке.
+pub fn sunk(s: &Settler, motion: Motion) -> f32 {
+    if s.asleep() { 0.0 } else { drop(s, motion) * BODY }
+}
+
 /// Тень человека, которую кладёт огонь: `along` — вся её длина от ног до макушки, `side` — единица ширины.
 /// Одна на всю фигуру: ноги шагают, плащ делает её шире, шапка длиннее.
 pub fn cast(p: Vec2, along: Vec2, side: Vec2, s: &Settler, motion: Motion, c: Color) {
     let seated = seated(s, motion);
-    let sits = if seated { SIT * BODY / TALL } else { 0.0 };
+    let sits = drop(s, motion) * BODY / TALL;
     let at = |h: f32, x: f32| p + along * (h / TALL - sits).max(0.0) + side * x;
     let quad = |[a, b, c1, d]: [Vec2; 4]| {
         draw_triangle(a, b, c1, c);
@@ -165,8 +185,8 @@ fn outline(cloak: bool, hat: bool) -> Vec<(f32, f32)> {
 const HEAD: Vec2 = vec2(0.04, NECK * BODY);
 const PILLOW: Vec2 = vec2(-0.40, 0.19);
 
-pub fn head(s: &Settler) -> Vec2 {
-    if s.asleep() { PILLOW } else { HEAD }
+pub fn head(s: &Settler, motion: Motion) -> Vec2 {
+    if s.asleep() { PILLOW } else { HEAD - vec2(0.0, sunk(s, motion)) }
 }
 
 /// Рисует человека в тушевом контуре и отдаёт перо, которым нарисована голова.
@@ -196,7 +216,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let sway = sway + if s.merry() { (t * 1.7).sin() * 0.0011 * s.tipsy.min(60.0) } else { 0.0 };
     let shiver = if s.chill > 60.0 || s.fear > 20 { (time * 50.0).sin() * 0.012 } else { 0.0 };
     let seated = seated(s, motion);
-    let drop = if seated { SIT } else { 0.0 };
+    let (drop, grounded) = (drop(s, motion), grounded(s, motion));
     let pen = Pen { stretch: BODY, ..pen };
     let pen = Pen { at: pen.to_screen(vec2(sway + shiver, hop - drop)), ..pen };
 
@@ -204,7 +224,12 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     let cloak = cloth(s, Wear::Cloak).map(paint);
     if let Some(c) = cloak {
         let wave = (t * 2.5).sin() * 0.02 - 0.12 * motion.pace;
-        let hang = if seated { 0.22 } else { 0.0 };
+        // У сидящего на земле плащ ложится вокруг.
+        let hang = match seated {
+            _ if grounded => 0.27,
+            true => 0.22,
+            false => 0.0,
+        };
         let hem = [
             vec2(-0.17, 1.00),
             vec2(0.17, 1.00),
@@ -219,7 +244,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     // Ноги.
     let trousers = paint(Color::new(0.30, 0.26, 0.25, 1.0));
     let boots = cloth(s, Wear::Boots).map(paint);
-    for (side, swing) in [(-1.0, -step), (1.0, step)] {
+    let standing = [(-1.0, -step), (1.0, step)];
+    for &(side, swing) in standing.iter().filter(|_| !grounded) {
         let hip = vec2(side * 0.08, 0.54);
         let cloth = if side < 0.0 { darker(trousers, 0.85) } else { trousers };
         let foot = if seated {
@@ -291,10 +317,13 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.dot(bead, 0.075, cord);
         pen.dot(bead, 0.052, SPIRIT);
     }
+    if grounded {
+        crossed(&pen, trousers, skin, boots);
+    }
     produce::belt(&pen.firm(vec2(0.0, 0.60)), s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
-    held(&pen, s, look, hands.1, motion.pace < 0.2, t);
+    held(&pen, s, look, hands.1, motion, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_) | Action::Brood));
     let bowed = grieving
@@ -524,6 +553,20 @@ fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build:
     pen.dot(hand, 0.055, skin);
 }
 
+/// Ноги сидящего на земле: колени врозь, ступни накрест. Рисуются поверх подола.
+fn crossed(pen: &Pen, trousers: Color, skin: Color, boots: Option<Color>) {
+    for side in [-1.0, 1.0] {
+        let cloth = if side < 0.0 { darker(trousers, 0.85) } else { trousers };
+        let (knee, foot) = (vec2(side * 0.31, SQUAT + 0.11), vec2(side * -0.13, SQUAT + 0.045));
+        pen.limb(vec2(side * 0.10, SQUAT + 0.10), knee, 0.13, cloth);
+        pen.limb(knee, foot, 0.115, cloth);
+        if let Some(b) = boots {
+            pen.limb(foot.lerp(knee, 0.28), foot, 0.125, b);
+        }
+        pen.oval(foot - vec2(side * 0.03, 0.0), vec2(0.085, 0.05), boots.unwrap_or(skin));
+    }
+}
+
 /// Насколько подняты руки: та, что бьёт глухо, и та, что звонко.
 fn blows(s: &Settler) -> (f32, f32) {
     let Some((_, beats, _)) = s.drumming() else { return (0.5, 0.5) };
@@ -538,7 +581,11 @@ fn blows(s: &Settler) -> (f32, f32) {
 /// Где сейчас кисти: дальняя и ближняя.
 fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let swing = (motion.stride * 4.2).sin() * 0.16 * motion.pace;
-    let idle = (vec2(-0.25 + swing, 0.52), vec2(0.25 - swing, 0.52));
+    let idle = match grounded(s, motion) {
+        // Ладони на коленях.
+        true => (vec2(-0.27, SQUAT + 0.17), vec2(0.27, SQUAT + 0.17)),
+        false => (vec2(-0.25 + swing, 0.52), vec2(0.25 - swing, 0.52)),
+    };
     let torch = s.torch > 0;
     let working = s.work > 0;
     // Срыв рук не занимает, но видно его по ним.
@@ -638,8 +685,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
                 let gap = (t * 6.0).sin().abs() * 0.16;
                 (vec2(0.20 - gap, 0.84), vec2(0.24 + gap, 0.84))
             }
-            // Ладони на коленях.
-            Way::Circle => (vec2(0.14, 0.60), vec2(0.30, 0.60)),
+            Way::Circle => idle,
             // Поют, подняв открытые ладони.
             _ => {
                 let lift = (t * 1.6).sin() * 0.05;
@@ -681,7 +727,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         }
         Some(Action::Drum(_)) if working => {
             let (low, high) = blows(s);
-            (vec2(0.20, 0.46 + 0.26 * high), vec2(0.36, 0.44 + 0.30 * low))
+            let up = drop(s, motion) - SIT;
+            (vec2(0.20, 0.46 + up + 0.26 * high), vec2(0.36, 0.44 + up + 0.30 * low))
         }
         Some(Action::Quaff(_)) if working => {
             let sip = (t * 1.6).sin().max(0.0);
@@ -803,13 +850,13 @@ const TORCH_HAND: Vec2 = vec2(0.36, 0.92);
 const HAND_LAMP: Vec2 = vec2(0.37, 1.01);
 
 /// Откуда бьёт пламя факела или лампы в руке.
-pub fn flame_at(lamp: bool) -> Vec2 {
+pub fn flame_at(lamp: bool, sunk: f32) -> Vec2 {
     let tip = if lamp { HAND_LAMP + produce::wick() * 0.11 } else { vec2(0.42, 1.16) };
-    tip + vec2(0.0, TORCH_HAND.y * (BODY - 1.0))
+    tip + vec2(0.0, TORCH_HAND.y * (BODY - 1.0) - sunk)
 }
 
 /// Инструмент по делу: его видно в ближней руке.
-fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
+fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) {
     let wood = look.paint(Color::new(0.46, 0.30, 0.17, 1.0));
     let flint = look.paint(Color::new(0.58, 0.58, 0.64, 1.0));
     // То, что в самой кисти, не вытягивается вместе с телом.
@@ -836,38 +883,41 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, still: bool, t: f32) {
         grip.limb(hand - vec2(0.02, 0.08), tip, 0.05, wood);
         grip.dot(tip, 0.045 + 0.015 * (t * 5.0).sin(), Color::new(1.0, 0.42 + 0.25 * (t * 5.0).sin(), 0.12, 1.0));
     }
-    if let Some(p) = s.dabbling().filter(|_| still) {
+    if let Some(p) = s.dabbling().filter(|_| motion.pace < 0.2) {
         return trinket(pen, p, look, hand, t);
     }
     if s.work == 0 {
         return;
     }
     match s.doing(Slots::HANDS) {
-        // То, по чему стучат, лежит перед стучащим.
-        Some(Action::Drum(surface)) if s.work > 0 => match surface {
-            Surface::Log => {
-                let ends = (vec2(0.08, 0.30), vec2(0.56, 0.30));
-                produce::timber(pen, ends, 0.22, Cut::Log, Color::new(0.45, 0.30, 0.19, 1.0), look);
-            }
-            // Горшок и барабан те самые, от костра: их рисует мир.
-            Surface::Pot | Surface::Drum => {}
-            Surface::Cane => {
-                for k in 0..3 {
-                    let y = 0.25 + 0.06 * k as f32;
-                    produce::cane(pen, vec2(0.06 + 0.03 * k as f32, y), vec2(0.54, y), 0.08, 1.0, look);
+        // То, по чему стучат, лежит на земле перед стучащим, как бы низко он ни сидел.
+        Some(Action::Drum(surface)) if s.work > 0 => {
+            let pen = &Pen { at: pen.to_screen(vec2(0.0, drop(s, motion) - SIT)), ..*pen };
+            match surface {
+                Surface::Log => {
+                    let ends = (vec2(0.08, 0.30), vec2(0.56, 0.30));
+                    produce::timber(pen, ends, 0.22, Cut::Log, Color::new(0.45, 0.30, 0.19, 1.0), look);
+                }
+                // Горшок и барабан те самые, от костра: их рисует мир.
+                Surface::Pot | Surface::Drum => {}
+                Surface::Cane => {
+                    for k in 0..3 {
+                        let y = 0.25 + 0.06 * k as f32;
+                        produce::cane(pen, vec2(0.06 + 0.03 * k as f32, y), vec2(0.54, y), 0.08, 1.0, look);
+                    }
+                }
+                Surface::Stone => {
+                    for (x, y, r) in [(0.18, 0.28, 0.11), (0.42, 0.28, 0.13)] {
+                        pen.oval(vec2(x, y), vec2(1.0, 0.8) * r, look.paint(Color::new(0.42, 0.40, 0.43, 1.0)));
+                        pen.oval(
+                            vec2(x - 0.02, y + 0.03),
+                            vec2(0.7, 0.5) * r,
+                            look.paint(Color::new(0.56, 0.54, 0.57, 1.0)),
+                        );
+                    }
                 }
             }
-            Surface::Stone => {
-                for (x, y, r) in [(0.18, 0.28, 0.11), (0.42, 0.28, 0.13)] {
-                    pen.oval(vec2(x, y), vec2(1.0, 0.8) * r, look.paint(Color::new(0.42, 0.40, 0.43, 1.0)));
-                    pen.oval(
-                        vec2(x - 0.02, y + 0.03),
-                        vec2(0.7, 0.5) * r,
-                        look.paint(Color::new(0.56, 0.54, 0.57, 1.0)),
-                    );
-                }
-            }
-        },
+        }
         Some(Action::Quaff(kind)) => {
             let sip = (t * 1.6).sin().max(0.0);
             produce::cup(grip, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);

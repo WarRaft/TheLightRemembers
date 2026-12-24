@@ -249,6 +249,12 @@ impl View {
         self.bodies.get(&s.id).map_or_else(|| stand(s.id, s.pos), |b| b.at)
     }
 
+    /// Над чем висят слова человека: у сидящего голова ниже.
+    pub fn crown(&self, s: &Settler) -> Vec2 {
+        let sunk = self.bodies.get(&s.id).map_or(0.0, |b| figure::sunk(s, b.motion));
+        self.body(s) - vec2(0.0, 1.84 - sunk)
+    }
+
     pub fn shade(&self, s: &Shade) -> Vec2 {
         self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into())
     }
@@ -1644,7 +1650,7 @@ impl View {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
-        self.tear.begin(&pen, figure::head(s), melt.torn, noise::hash01(s.face, 0, 0, 5));
+        self.tear.begin(&pen, figure::head(s, motion), melt.torn, noise::hash01(s.face, 0, 0, 5));
         let head = figure::draw(pen, s, look, motion, self.time);
         self.tear.end();
         if melt.torn > 0.0 {
@@ -1675,7 +1681,11 @@ impl View {
         }
         if s.torch > 0 && !s.asleep() {
             let size = if s.lamp.is_some() { 0.14 } else { 0.24 };
-            self.flame(pen.to_screen(figure::flame_at(s.lamp.is_some())), z * size, s.id as f32);
+            self.flame(
+                pen.to_screen(figure::flame_at(s.lamp.is_some(), figure::sunk(s, motion))),
+                z * size,
+                s.id as f32,
+            );
         }
         if s.asleep() {
             for k in 0..3 {
