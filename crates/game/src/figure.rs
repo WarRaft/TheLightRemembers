@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 use tlr_sim::rhythm::{STEPS, Surface};
 use tlr_sim::{Action, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
-use crate::pen::Pen;
+use crate::pen::{LINE, Pen};
 use crate::produce;
 use crate::soil;
 use crate::view::Look;
@@ -156,7 +156,7 @@ pub fn head(s: &Settler) -> Vec2 {
 
 /// Рисует человека в тушевом контуре и отдаёт перо, которым нарисована голова.
 pub fn draw(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
-    fill(pen.inked(look.paint(INK)), s, look, motion, time);
+    fill(pen.inked(look.paint(INK), LINE), s, look, motion, time);
     fill(pen, s, look, motion, time)
 }
 

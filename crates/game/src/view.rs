@@ -94,6 +94,11 @@ impl Look {
         }
     }
 
+    /// Тушь контура при этом свете.
+    fn ink(self) -> Color {
+        self.paint(figure::INK)
+    }
+
     /// Цвет всегда непрозрачный: полупрозрачный кадр платформы показывают по-разному.
     pub fn paint(self, c: Color) -> Color {
         let grey = (c.r + c.g + c.b) / 3.0;
@@ -689,23 +694,23 @@ impl View {
                     self.draw_fire(p, camera.zoom, (world.blaze(), level), world.sweltering(), world.hearth());
                     self.draw_crockery(world, p, camera.zoom);
                     // Палки стоят вокруг огня и склоняются к нему.
-                    let pen = Pen::new(p, camera.zoom);
+                    let (pen, look) = (Pen::new(p, camera.zoom), self.look(Hex::ORIGIN));
                     for vat in world.vats() {
                         // У тёплого бока, в самых углях или поодаль, в тени.
                         let far = [1.16, 0.40, 1.62][vat.ways[1] as usize % 3];
                         let x = if vat.slot == 0 { far } else { -far };
                         let y = if vat.ways[1] == 1 { -0.34 } else { -0.30 };
-                        produce::vat(&pen, vec2(x, y), vat, self.time, self.look(Hex::ORIGIN));
+                        pen.trace(look.ink(), |pen| produce::vat(pen, vec2(x, y), vat, self.time, look));
                     }
                     for rack in world.racks() {
                         let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];
                         let y = if rack.slot < 2 { 0.02 } else { -0.50 };
-                        produce::rack(&pen, vec2(x, y), -x.signum(), rack, self.look(Hex::ORIGIN));
+                        pen.trace(look.ink(), |pen| produce::rack(pen, vec2(x, y), -x.signum(), rack, look));
                     }
                     for a in world.airing() {
                         let x = [-0.92, 0.92, -0.66, 0.66][a.slot as usize % 4];
                         let y = if a.slot < 2 { 0.02 } else { -0.50 };
-                        produce::airing(&pen, vec2(x, y), -x.signum(), a, self.time, self.look(Hex::ORIGIN));
+                        pen.trace(look.ink(), |pen| produce::airing(pen, vec2(x, y), -x.signum(), a, self.time, look));
                     }
                 }
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
@@ -794,12 +799,16 @@ impl View {
     /// Мост — настил от одной стороны гекса до противоположной: доски поперёк
     /// или стволы бамбука вдоль, перехваченные верёвкой.
     fn draw_bridge(&self, camera: &Camera, hex: Hex, bridge: Bridge) {
-        let axis = bridge.axis;
         let at = camera.to_screen(hex.to_plane());
         if !camera.sees(at) {
             return;
         }
-        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
+        let look = self.look(hex);
+        Pen::new(at, camera.zoom).trace(look.ink(), |pen| self.lay_bridge(pen, hex, bridge, look));
+    }
+
+    fn lay_bridge(&self, pen: &Pen, hex: Hex, bridge: Bridge, look: Look) {
+        let axis = bridge.axis;
         // `a`, `b` — сторона у ближнего к костру берега: там у подъёмного моста петли.
         let inner = |k: usize| hex.neighbors()[k % 6].distance(Hex::ORIGIN);
         let near = if inner(axis as usize + 3) < inner(axis as usize) { axis as usize + 3 } else { axis as usize };
@@ -808,7 +817,7 @@ impl View {
         // Края настила чуть внутри углов гекса, чтобы было видно воду по бокам.
         let (a, b, c, d) = (a.lerp(b, 0.08), b.lerp(a, 0.08), c.lerp(d, 0.08), d.lerp(c, 0.08));
         let Some(up) = bridge.lift else {
-            self.lay_deck(&pen, [a, b, c, d], bridge.deck, look);
+            self.lay_deck(pen, [a, b, c, d], bridge.deck, look);
             return;
         };
         // Поднятый стоит у петель, чуть откинувшись к воде, и под ним снова вода.
@@ -819,9 +828,9 @@ impl View {
             pen.limb(p, p + vec2(0.0, 0.62), 0.07, look.paint(darker(PLANK, 0.5)));
         }
         if up {
-            self.lay_deck(&pen, [a, b, far[0], far[1]], bridge.deck, look);
+            self.lay_deck(pen, [a, b, far[0], far[1]], bridge.deck, look);
         } else {
-            self.lay_deck(&pen, [a, b, c, d], bridge.deck, look);
+            self.lay_deck(pen, [a, b, c, d], bridge.deck, look);
         }
         // Верёвки от столбов к дальнему краю настила.
         pen.limb(posts[0] + vec2(0.0, 0.60), far[1], 0.022, look.paint(ROPE));
@@ -963,13 +972,13 @@ impl View {
         }
         if !tile.heap.is_empty() {
             let pen = Pen::new(self.camera.to_screen(hex.to_plane()), z);
-            soil::stack(&pen, vec2(0.0, -0.10), 0.20, &tile.heap, look);
+            pen.trace(look.ink(), |pen| soil::stack(pen, vec2(0.0, -0.10), 0.20, &tile.heap, look));
         }
         for k in 0..tile.logs {
             let pen = Pen::new(p, z);
             let (x, y) = [(-0.05, -0.16), (0.06, 0.04), (0.0, 0.20)][k as usize % 3];
             let ends = (vec2(x - 0.48, y - 0.05), vec2(x + 0.46, y + 0.05));
-            produce::timber(&pen, ends, 0.24, Cut::Log, produce::bark(tile.breed), look);
+            pen.trace(look.ink(), |pen| produce::timber(pen, ends, 0.24, Cut::Log, produce::bark(tile.breed), look));
         }
         if let Some(crop) = tile.harvest() {
             self.draw_crop(p, z, sway, crop, look);
@@ -1018,8 +1027,8 @@ impl View {
         }
     }
 
-    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
-        let pen = Pen::new(p, z);
+    /// Камни вокруг костра и дрова в нём.
+    fn lay_hearth(&self, pen: &Pen, blaze: Blaze, hearth: &[Cube]) {
         let around = tlr_sim::soil::HEARTH;
         for k in 0..around {
             // Дальние первыми, чтобы ближние их закрывали.
@@ -1029,7 +1038,7 @@ impl View {
             let at = vec2(a.cos() * 0.62, a.sin() * 0.44);
             // Камни по одному уступают место кирпичам, начиная с ближних.
             match hearth.get(around - 1 - k) {
-                Some(&brick) => soil::cube(&pen, at, 0.17, brick, self.look(Hex::ORIGIN)),
+                Some(&brick) => soil::cube(pen, at, 0.17, brick, self.look(Hex::ORIGIN)),
                 None => pen.dot(at, 0.13, Color::new(0.42, 0.34, 0.30, 1.0)),
             }
         }
@@ -1050,6 +1059,11 @@ impl View {
             let long = if blaze <= Blaze::Embers { 0.26 } else { 0.40 };
             pen.limb(vec2(-long, (-0.11 * side) + up), vec2(long, (0.11 * side) + up), 0.14, wood);
         }
+    }
+
+    fn draw_fire(&self, p: Vec2, z: f32, (blaze, level): (Blaze, f32), sweltering: bool, hearth: &[Cube]) {
+        let pen = Pen::new(p, z);
+        pen.trace(figure::INK, |pen| self.lay_hearth(pen, blaze, hearth));
         if blaze == Blaze::Embers {
             // Головешки: пламени нет, угли то разгораются, то темнеют.
             for k in 0..9 {
@@ -1102,24 +1116,26 @@ impl View {
         let inside = world.baking() && world.forge_place() != Hex::ORIGIN;
         if let Some(dryness) = world.drying().filter(|_| !inside) {
             let at = if world.baking() { vec2(0.0, -0.22) } else { vec2(0.72, -0.12) };
-            produce::crock(&pen, at, 0.24, produce::raw_clay(dryness, raw), look);
+            pen.trace(look.ink(), |pen| produce::crock(pen, at, 0.24, produce::raw_clay(dryness, raw), look));
         }
         if world.shards() {
-            produce::shards(&pen, vec2(0.42, -0.50), 0.13, look);
+            pen.trace(look.ink(), |pen| produce::shards(pen, vec2(0.42, -0.50), 0.13, look));
         }
         // Горшок, по которому стучат, на коленях у стучащего.
         let taken = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Pot, ..))));
         if let Some(wear) = world.crock().filter(|_| !taken) {
-            produce::old_crock(&pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look);
+            pen.trace(look.ink(), |pen| {
+                produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, world.glazed()), world.pot(), look)
+            });
         }
         // Второй горшок и барабан стоят поодаль от огня.
         let aside = vec2(0.10, -0.86);
         if let Some((grade, glazed)) = world.second_crock() {
-            produce::old_crock(&pen, aside, 0.22, (0.0, grade, glazed), None, look);
+            pen.trace(look.ink(), |pen| produce::old_crock(pen, aside, 0.22, (0.0, grade, glazed), None, look));
         }
         let played = world.settlers().iter().any(|s| matches!(s.drumming(), Some((Surface::Drum, ..))));
         if let Some(drum) = world.drum().filter(|_| !played) {
-            produce::drum(&pen, aside, 0.26, drum, look);
+            pen.trace(look.ink(), |pen| produce::drum(pen, aside, 0.26, drum, look));
         }
     }
 
@@ -1149,16 +1165,18 @@ impl View {
         shadow(p, z * 0.20);
         if !lamp.oil {
             let top = vec2(0.03, 0.30 + 0.55 * (lamp.fuel / lamp.capacity()).clamp(0.0, 1.0));
-            pen.limb(vec2(0.0, -0.02), top, 0.07, wood);
+            pen.trace(look.ink(), |pen| pen.limb(vec2(0.0, -0.02), top, 0.07, wood));
             self.flame(pen.to_screen(top), z * 0.26, i as f32);
             return;
         }
-        pen.limb(vec2(0.0, -0.02), vec2(0.0, 0.62), 0.10, wood);
-        for side in [-1.0, 1.0] {
-            pen.limb(vec2(0.0, 0.42), vec2(side * 0.18, 0.66), 0.06, wood);
-        }
         let (at, r) = (vec2(0.0, 0.80), 0.22);
-        produce::lamp(&pen, at, r, look);
+        pen.trace(look.ink(), |pen| {
+            pen.limb(vec2(0.0, -0.02), vec2(0.0, 0.62), 0.10, wood);
+            for side in [-1.0, 1.0] {
+                pen.limb(vec2(0.0, 0.42), vec2(side * 0.18, 0.66), 0.06, wood);
+            }
+            produce::lamp(pen, at, r, look);
+        });
         if lamp.fuel > 0.0 {
             self.flame(pen.to_screen(at + produce::wick() * r), z * 0.20, i as f32);
         }
@@ -1172,7 +1190,8 @@ impl View {
             true => Color::new(1.0, 0.84 + 0.12 * beat, 0.50, 1.0),
             false => Color::new(1.0, 0.42 + 0.14 * beat, 0.10, 1.0),
         });
-        produce::kiln(&pen, &kiln.bricks, kiln.done, glow, self.look(kiln.pos));
+        let look = self.look(kiln.pos);
+        pen.trace(look.ink(), |pen| produce::kiln(pen, &kiln.bricks, kiln.done, glow, look));
         if kiln.done && kiln.lit() {
             // Огонь гудит внутри, наружу вырываются лишь язычок да дым.
             self.flame(pen.to_screen(vec2(0.0, 0.92)), z * 0.14, 3.0);
@@ -1194,10 +1213,12 @@ impl View {
         let breed = |k: usize| produce::bark(breeds[k % breeds.len().max(1)]);
         if smoke == Smoke::Bare && !breeds.is_empty() {
             // Дрова стоят шатром.
-            for (k, x) in [-0.46, 0.46, -0.24, 0.24, 0.0].into_iter().enumerate() {
-                let ends = (vec2(x, 0.0), vec2(x * 0.16, 0.66));
-                produce::timber(&pen, ends, 0.15, mound.cut, breed(k), look);
-            }
+            pen.trace(look.ink(), |pen| {
+                for (k, x) in [-0.46, 0.46, -0.24, 0.24, 0.0].into_iter().enumerate() {
+                    let ends = (vec2(x, 0.0), vec2(x * 0.16, 0.66));
+                    produce::timber(pen, ends, 0.15, mound.cut, breed(k), look);
+                }
+            });
             return;
         }
         let Some(&cube) = mound.cover.first() else { return };
@@ -1206,16 +1227,18 @@ impl View {
             let arc = (0..=10).map(|i| std::f32::consts::PI * i as f32 / 10.0);
             arc.map(|a| vec2(a.cos() * 0.66, a.sin() * 0.70 - 0.04)).collect()
         };
-        pen.oval(vec2(0.0, -0.03), vec2(0.70, 0.24), figure::darker(earth, 0.62));
-        pen.shape(&dome, figure::darker(earth, 0.78));
-        pen.oval(vec2(-0.10, 0.30), vec2(0.44, 0.28), earth);
-        for k in 0..9 {
-            let own = |salt: i64| noise::hash01(743, k, salt, 0);
-            let at = vec2((own(0) - 0.5) * 0.95, 0.05 + 0.40 * own(1));
-            pen.oval(at, vec2(0.07, 0.04), figure::darker(earth, 0.66));
-        }
-        // Отдушина.
-        pen.oval(vec2(0.0, 0.64), vec2(0.11, 0.05), look.paint(Color::new(0.10, 0.08, 0.08, 1.0)));
+        pen.trace(look.ink(), |pen| {
+            pen.oval(vec2(0.0, -0.03), vec2(0.70, 0.24), figure::darker(earth, 0.62));
+            pen.shape(&dome, figure::darker(earth, 0.78));
+            pen.oval(vec2(-0.10, 0.30), vec2(0.44, 0.28), earth);
+            for k in 0..9 {
+                let own = |salt: i64| noise::hash01(743, k, salt, 0);
+                let at = vec2((own(0) - 0.5) * 0.95, 0.05 + 0.40 * own(1));
+                pen.oval(at, vec2(0.07, 0.04), figure::darker(earth, 0.66));
+            }
+            // Отдушина.
+            pen.oval(vec2(0.0, 0.64), vec2(0.11, 0.05), look.paint(Color::new(0.10, 0.08, 0.08, 1.0)));
+        });
         let (tone, puffs, thick) = match smoke {
             Smoke::White => (Color::new(0.94, 0.93, 0.90, 1.0), 8, 0.60),
             Smoke::Blue => (Color::new(0.34, 0.52, 0.95, 1.0), 5, 0.55),
@@ -1234,15 +1257,25 @@ impl View {
 
     fn draw_furniture(&self, world: &World, p: Vec2, z: f32, f: &Furniture) {
         let look = self.look(f.pos);
+        match f.piece {
+            Piece::Bench => shadow(p, z * 0.42),
+            Piece::Table => shadow(p, z * 0.85),
+            // Охапка травы лежит прямо на земле.
+            Piece::Bed if f.make == Make::Grass => {}
+            Piece::Bed => shadow(p, z * 0.80),
+        }
+        Pen::new(p, z).trace(look.ink(), |pen| self.lay_furniture(world, pen, f, look));
+    }
+
+    fn lay_furniture(&self, world: &World, pen: &Pen, f: &Furniture, look: Look) {
         let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
         let (board, plank, leg) = (paint(0.60, 0.42, 0.25), paint(0.50, 0.34, 0.20), paint(0.33, 0.21, 0.13));
-        let pen = Pen::new(p, z);
         let slab = |x: f32, bottom: f32, top: f32, c: Color| {
             let lean = x * 0.94;
             pen.shape(&[vec2(-x, bottom), vec2(x, bottom), vec2(lean, top), vec2(-lean, top)], c);
         };
         // Бамбук вяжут жердями: свежий зелен, старый желтеет и сереет.
-        let cane = |a: Vec2, b: Vec2, r: f32| produce::cane(&pen, a, b, r, f.state, look);
+        let cane = |a: Vec2, b: Vec2, r: f32| produce::cane(pen, a, b, r, f.state, look);
         let rods = |x: f32, rows: &[f32], r: f32| {
             for (k, &y) in rows.iter().enumerate() {
                 let lean = 0.02 * (k % 2) as f32;
@@ -1256,20 +1289,18 @@ impl View {
         };
         match f.piece {
             Piece::Bench if f.make == Make::Cane => {
-                shadow(p, z * 0.42);
                 for x in [-0.30, 0.30] {
                     cane(vec2(x, 0.22), vec2(x * 1.08, 0.02), 0.06);
                 }
                 rods(0.40, &[0.36, 0.30, 0.24], 0.07);
             }
             Piece::Table if f.make == Make::Cane => {
-                shadow(p, z * 0.85);
                 for x in [-0.60, 0.60] {
                     cane(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.14), 0.07);
                     cane(vec2(x, 0.36), vec2(x * 1.04, -0.10), 0.08);
                 }
                 rods(0.78, &[0.72, 0.65, 0.58, 0.51, 0.44, 0.37], 0.08);
-                self.lay_table(world, pen, look, f.pos);
+                self.lay_table(world, *pen, look, f.pos);
             }
             Piece::Bed if f.make == Make::Grass => {
                 // Охапка травы прямо на земле: свежая зелёная, потом солома, потом труха.
@@ -1285,10 +1316,9 @@ impl View {
                     let tip = root + vec2(0.26 * own(403) - 0.13, puff + 0.10 * own(404));
                     pen.limb(root, tip, 0.028, straw(0.75 + 0.5 * own(405)));
                 }
-                self.lay_blanket(world, &pen, f, look);
+                self.lay_blanket(world, pen, f, look);
             }
             Piece::Bed if f.make == Make::Cane => {
-                shadow(p, z * 0.80);
                 for x in [-0.72, 0.72] {
                     cane(vec2(x, 0.14), vec2(x * 1.02, -0.08), 0.07);
                 }
@@ -1296,10 +1326,9 @@ impl View {
                 slab(0.70, 0.09, 0.35, paint(0.66, 0.66, 0.34));
                 cane(vec2(-0.77, 0.02), vec2(-0.75, 0.52), 0.08);
                 cane(vec2(-0.75, 0.50), vec2(-0.72, 0.30), 0.06);
-                self.lay_blanket(world, &pen, f, look);
+                self.lay_blanket(world, pen, f, look);
             }
             Piece::Bench => {
-                shadow(p, z * 0.42);
                 for x in [-0.32, 0.32] {
                     pen.limb(vec2(x, 0.24), vec2(x * 1.08, 0.02), 0.07, leg);
                 }
@@ -1307,7 +1336,6 @@ impl View {
                 slab(0.42, 0.25, 0.36, board);
             }
             Piece::Table => {
-                shadow(p, z * 0.85);
                 for x in [-0.60, 0.60] {
                     pen.limb(vec2(x * 0.9, 0.40), vec2(x * 0.9, 0.16), 0.08, darker(leg, 0.8));
                     pen.limb(vec2(x, 0.36), vec2(x * 1.04, -0.10), 0.10, leg);
@@ -1317,10 +1345,9 @@ impl View {
                 for y in [0.49, 0.61] {
                     pen.limb(vec2(-0.74, y), vec2(0.74, y), 0.012, plank);
                 }
-                self.lay_table(world, pen, look, f.pos);
+                self.lay_table(world, *pen, look, f.pos);
             }
             Piece::Bed => {
-                shadow(p, z * 0.80);
                 for x in [-0.74, 0.70] {
                     pen.limb(vec2(x, 0.14), vec2(x, -0.08), 0.08, leg);
                 }
@@ -1333,7 +1360,7 @@ impl View {
                     let x = -0.66 + 0.22 * k as f32;
                     pen.limb(vec2(x, 0.10), vec2(x + 0.05, 0.03), 0.025, straw);
                 }
-                self.lay_blanket(world, &pen, f, look);
+                self.lay_blanket(world, pen, f, look);
             }
         }
     }
@@ -1361,9 +1388,11 @@ impl View {
         let lift = if body.bearer.is_some() { vec2(0.22, 0.45) } else { vec2(0.0, 0.0) };
         let pen = Pen::new(p, z);
         shadow(p, z * 0.34);
-        pen.oval(lift + vec2(0.0, 0.08), vec2(0.34, 0.10), paint(0.36, 0.30, 0.26));
-        pen.oval(lift + vec2(0.02, 0.12), vec2(0.26, 0.06), paint(0.46, 0.39, 0.33));
-        pen.dot(lift + vec2(-0.36, 0.11), 0.09, paint(0.78, 0.66, 0.56));
+        pen.trace(look.ink(), |pen| {
+            pen.oval(lift + vec2(0.0, 0.08), vec2(0.34, 0.10), paint(0.36, 0.30, 0.26));
+            pen.oval(lift + vec2(0.02, 0.12), vec2(0.26, 0.06), paint(0.46, 0.39, 0.33));
+            pen.dot(lift + vec2(-0.36, 0.11), 0.09, paint(0.78, 0.66, 0.56));
+        });
     }
 
     fn draw_grave(&self, p: Vec2, z: f32, hex: Hex, fallen: &Fallen) {
@@ -1373,22 +1402,24 @@ impl View {
         let (wood, lit, dark) = (paint(0.42, 0.32, 0.23), paint(0.56, 0.43, 0.30), paint(0.24, 0.18, 0.15));
         let pen = Pen::new(p, z);
         shadow(p, z * 0.42);
-        // Камни у подножия.
-        for (x, y, r) in [(-0.27, 0.02, 0.10), (-0.10, -0.06, 0.12), (0.12, -0.05, 0.11), (0.28, 0.03, 0.09)] {
-            pen.oval(vec2(x, y), vec2(r, r * 0.7), paint(0.36, 0.35, 0.38));
-            pen.oval(vec2(x - 0.01, y + 0.02), vec2(r * 0.75, r * 0.45), paint(0.48, 0.47, 0.49));
-        }
-        // Столб в две плоскости: светлая и теневая.
-        pen.shape(&[vec2(-0.11, 0.0), vec2(0.03, 0.0), vec2(0.03, 1.02), vec2(-0.11, 1.02)], lit);
-        pen.shape(&[vec2(0.03, 0.0), vec2(0.12, 0.03), vec2(0.12, 1.02), vec2(0.03, 1.02)], wood);
-        // Зарубки вместо букв: у каждого имени свой узор.
-        for k in 0..5u64 {
-            let tilt = noise::hash01(83, fallen.id as i64, k as i64, 0) * 0.10 - 0.05;
-            let y = 0.28 + 0.085 * k as f32;
-            pen.limb(vec2(-0.085, y - tilt), vec2(0.005, y + tilt), 0.022, dark);
-        }
-        pen.shape(&[vec2(-0.32, 0.92), vec2(-0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], lit);
-        pen.shape(&[vec2(0.32, 0.92), vec2(0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], wood);
+        pen.trace(look.ink(), |pen| {
+            // Камни у подножия.
+            for (x, y, r) in [(-0.27, 0.02, 0.10), (-0.10, -0.06, 0.12), (0.12, -0.05, 0.11), (0.28, 0.03, 0.09)] {
+                pen.oval(vec2(x, y), vec2(r, r * 0.7), paint(0.36, 0.35, 0.38));
+                pen.oval(vec2(x - 0.01, y + 0.02), vec2(r * 0.75, r * 0.45), paint(0.48, 0.47, 0.49));
+            }
+            // Столб в две плоскости: светлая и теневая.
+            pen.shape(&[vec2(-0.11, 0.0), vec2(0.03, 0.0), vec2(0.03, 1.02), vec2(-0.11, 1.02)], lit);
+            pen.shape(&[vec2(0.03, 0.0), vec2(0.12, 0.03), vec2(0.12, 1.02), vec2(0.03, 1.02)], wood);
+            // Зарубки вместо букв: у каждого имени свой узор.
+            for k in 0..5u64 {
+                let tilt = noise::hash01(83, fallen.id as i64, k as i64, 0) * 0.10 - 0.05;
+                let y = 0.28 + 0.085 * k as f32;
+                pen.limb(vec2(-0.085, y - tilt), vec2(0.005, y + tilt), 0.022, dark);
+            }
+            pen.shape(&[vec2(-0.32, 0.92), vec2(-0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], lit);
+            pen.shape(&[vec2(0.32, 0.92), vec2(0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], wood);
+        });
         // Поминки зажигают огонёк.
         if fallen.mourned {
             let at = pen.to_screen(vec2(-0.04, 0.80));
@@ -1408,17 +1439,19 @@ impl View {
         shadow(p, z * 0.55);
         const ROW: f32 = 0.235;
         let top = 0.34 + ROW * (record::SIGNS / 2) as f32;
-        for x in [-0.60, 0.0, 0.60] {
-            pen.limb(vec2(x, 0.0), vec2(x, top), 0.07, post);
-            pen.limb(vec2(x + 0.02, 0.0), vec2(x + 0.02, top), 0.03, dark);
-        }
-        for (k, sign) in tablet.signs.iter().enumerate() {
-            let at = vec2(if k % 2 == 0 { -0.30 } else { 0.30 }, top - ROW * ((k / 2) as f32 + 0.5));
-            let frame = |w: f32, h: f32| [vec2(-w, -h), vec2(w, -h), vec2(w, h), vec2(-w, h)].map(|c| at + c);
-            pen.shape(&frame(0.29, 0.108), dark);
-            pen.shape(&frame(0.28, 0.098), board);
-            produce::sign(&pen, at, &sign.note, look);
-        }
+        pen.trace(look.ink(), |pen| {
+            for x in [-0.60, 0.0, 0.60] {
+                pen.limb(vec2(x, 0.0), vec2(x, top), 0.07, post);
+                pen.limb(vec2(x + 0.02, 0.0), vec2(x + 0.02, top), 0.03, dark);
+            }
+            for (k, sign) in tablet.signs.iter().enumerate() {
+                let at = vec2(if k % 2 == 0 { -0.30 } else { 0.30 }, top - ROW * ((k / 2) as f32 + 0.5));
+                let frame = |w: f32, h: f32| [vec2(-w, -h), vec2(w, -h), vec2(w, h), vec2(-w, h)].map(|c| at + c);
+                pen.shape(&frame(0.29, 0.108), dark);
+                pen.shape(&frame(0.28, 0.098), board);
+                produce::sign(pen, at, &sign.note, look);
+            }
+        });
     }
 
     /// Что стоит на столе: перед каждым — то, чем он занят.
@@ -1514,11 +1547,11 @@ impl View {
             self.lap(p, z, deep, sink, 0.30, under);
         }
         if let (Some((Surface::Drum, ..)), Some(drum)) = (s.drumming(), world.drum()) {
-            produce::drum(&pen, vec2(0.30, 0.08), 0.24, drum, look);
+            pen.trace(look.ink(), |pen| produce::drum(pen, vec2(0.30, 0.08), 0.24, drum, look));
         }
         if let (Some((Surface::Pot, ..)), Some(wear)) = (s.drumming(), world.crock()) {
             let ware = (wear, world.crock_grades()[1], world.glazed());
-            produce::old_crock(&pen, vec2(0.30, 0.10), 0.21, ware, None, look);
+            pen.trace(look.ink(), |pen| produce::old_crock(pen, vec2(0.30, 0.10), 0.21, ware, None, look));
         }
         // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
         let flakes = (melt.torn * melt.eyes * 26.0) as usize;

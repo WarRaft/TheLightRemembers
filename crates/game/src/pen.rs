@@ -10,12 +10,13 @@ pub struct Pen {
     /// 1 — смотрит вправо, -1 — влево.
     pub flip: f32,
     pub turn: f32,
-    /// Обводка: всё рисуется этой тушью и чуть шире, чем на самом деле.
-    pub ink: Option<Color>,
+    /// Обводка: всё рисуется этой тушью и на столько шире, чем на самом деле.
+    pub ink: Option<(Color, f32)>,
 }
 
-/// Толщина контура в радиусах гекса.
-const LINE: f32 = 0.024;
+/// Толщина контура в радиусах гекса: у людей и, тоньше, у вещей, чтобы люди выделялись.
+pub const LINE: f32 = 0.024;
+const THIN: f32 = 0.015;
 
 impl Pen {
     pub fn new(at: Vec2, scale: f32) -> Self {
@@ -24,16 +25,22 @@ impl Pen {
 
     /// То же перо, но для контура. Рисунок обводят целиком, а потом кладут поверх обычным пером:
     /// остаётся одна линия по краю, без линий внутри.
-    pub fn inked(self, ink: Color) -> Self {
-        Self { ink: Some(ink), ..self }
+    pub fn inked(self, ink: Color, line: f32) -> Self {
+        Self { ink: Some((ink, line)), ..self }
+    }
+
+    /// Рисует вещь в контуре. Рисунок пройдёт дважды, поэтому пламени и теням на земле внутри не место.
+    pub fn trace(self, ink: Color, draw: impl Fn(&Pen)) {
+        draw(&self.inked(ink, THIN));
+        draw(&self);
     }
 
     /// Каким цветом и насколько шире рисовать. Прозрачное — румянец, капли — не обводят.
     fn dip(&self, c: Color) -> Option<(Color, f32)> {
         match self.ink {
             None => Some((c, 0.0)),
-            // Издалека линия не тоньше точки экрана.
-            Some(ink) => (c.a >= 1.0).then(|| (ink, LINE.max(1.0 / self.scale))),
+            // Издалека линия человека не тоньше точки экрана.
+            Some((ink, line)) => (c.a >= 1.0).then(|| (ink, line.max(line / LINE / self.scale))),
         }
     }
 
@@ -89,8 +96,9 @@ mod tests {
     fn the_outline_is_never_thinner_than_a_pixel_and_skips_what_shows_through() {
         let (near, far) = (Pen::new(Vec2::ZERO, 100.0), Pen::new(Vec2::ZERO, 10.0));
         assert_eq!(near.dip(RED), Some((RED, 0.0)), "обычное перо рисует как есть");
-        assert_eq!(near.inked(BLACK).dip(RED), Some((BLACK, LINE)));
-        assert_eq!(far.inked(BLACK).dip(RED).unwrap().1 * far.scale, 1.0);
-        assert_eq!(near.inked(BLACK).dip(RED.with_alpha(0.5)), None);
+        assert_eq!(near.inked(BLACK, LINE).dip(RED), Some((BLACK, LINE)));
+        assert_eq!(far.inked(BLACK, LINE).dip(RED).unwrap().1 * far.scale, 1.0);
+        assert!(far.inked(BLACK, THIN).dip(RED).unwrap().1 < far.inked(BLACK, LINE).dip(RED).unwrap().1);
+        assert_eq!(near.inked(BLACK, LINE).dip(RED.with_alpha(0.5)), None);
     }
 }

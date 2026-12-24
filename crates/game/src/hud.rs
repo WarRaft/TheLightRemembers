@@ -19,7 +19,7 @@ use tlr_sim::{
 
 use crate::figure;
 use crate::hint;
-use crate::pen::Pen;
+use crate::pen::{LINE, Pen};
 use crate::produce;
 use crate::soil;
 use crate::view::{Camera, FLAME, Look, View};
@@ -1186,7 +1186,7 @@ fn portrait(s: &Settler, center: Vec2, size: f32) {
     draw_circle(center.x, center.y, size * 0.42, Color::new(0.24, 0.17, 0.15, 1.0));
     let pen = Pen::new(center + vec2(-1.0, size * 0.03), size * 1.25);
     let t = figure::clock(s, get_time() as f32);
-    for pen in [pen.inked(BRIGHT.paint(figure::INK)), pen] {
+    for pen in [pen.inked(BRIGHT.paint(figure::INK), LINE), pen] {
         figure::draw_head(pen, s, BRIGHT, t);
     }
 }
