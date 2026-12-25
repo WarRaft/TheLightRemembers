@@ -12,8 +12,8 @@ use tlr_sim::soil::{HEARTH, filling};
 use tlr_sim::summons::Debt;
 use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
-    Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Hex, Ilk, Item, Make, Matter, Ore, Piece, Settler, Shade, Smoke,
-    Terrain, Tile, Truth, World,
+    Ail, Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Herb, Hex, Ilk, Item, Make, Matter, Ore, Piece, Remedy, Settler,
+    Shade, Smoke, Terrain, Tile, Truth, World,
 };
 
 use crate::view::View;
@@ -351,6 +351,10 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
             lines.extend(facts(world, &[Truth::Foxfire]));
         }
     }
+    if let Some(herb) = tile.herb() {
+        lines.push(capital(herb.label()));
+        lines.extend(remedy(world, herb));
+    }
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());
     }
@@ -425,6 +429,12 @@ pub fn taste(world: &World, food: Food) -> Lines {
     }
 }
 
+/// Чем люди считают эту траву. Правы ли они, игрок знает не больше их.
+fn remedy(world: &World, herb: Herb) -> Lines {
+    let trusts = |ail: Ail| world.settlers().iter().any(|s| s.cures().any(|c| (c.1, c.2) == (Remedy::Herb(herb), ail)));
+    Ail::ALL.into_iter().filter(|&a| trusts(a)).map(|a| format!("Говорят, помогает {}", a.against())).collect()
+}
+
 /// Запас: что это и на что годится, насколько это уже известно.
 pub fn stocked(world: &World, item: Item) -> Lines {
     let mut lines = vec![capital(&item.label())];
@@ -470,6 +480,10 @@ pub fn stocked(world: &World, item: Item) -> Lines {
             lines = vec![if knows(world, Truth::Foams) { "Брага" } else { "Запенившаяся похлёбка" }.into()];
             lines.push(format!("Из такого: {} плод", kind.label()));
             &[Truth::Foams, Truth::Brew]
+        }
+        Item::Herb(h) => {
+            lines.extend(remedy(world, h));
+            &[]
         }
         Item::Fruit(_) | Item::Stew(_) | Item::Water => &[],
     };

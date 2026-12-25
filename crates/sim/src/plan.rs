@@ -21,7 +21,9 @@ use crate::settler::{FEAR_MAX, TORCH_TICKS, Wear};
 use crate::social::{PASTIMES, Place, TALKS};
 use crate::soil::Matter;
 use crate::world::{STEADY, STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Aid, Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Settler, Slots, Smoke, Spell, World};
+use crate::{
+    Aid, Ail, Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Quest, Remedy, Settler, Slots, Smoke, Spell, World,
+};
 
 /// Столько дров закладывают в печь за раз.
 const FIREBOX_LOAD: f32 = 5.0;
@@ -208,6 +210,10 @@ pub enum Action {
     Comfort(u32),
     /// Зачерпнуть кипячёной, чтобы отнести.
     Ladle,
+    /// Сорвать приметную траву.
+    Cull(Hex),
+    /// Лечить этим средством от этой болезни.
+    Cure(u32, Ail, Remedy),
     /// Помочь больному.
     Nurse(u32, Aid),
     /// Отдать еду из рук в руки.
@@ -359,6 +365,7 @@ impl Sketch<'_> {
             Action::Inscribe(_) => self.spend(1),
             Action::Scoop(..) | Action::Ladle => self.carry = Some((Item::Water, 1)),
             Action::Nurse(_, Aid::Drink(_) | Aid::Wash(_)) => self.carry = None,
+            Action::Cure(..) => self.carry = None,
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
@@ -456,7 +463,8 @@ impl Action {
             }
             Action::Give(id) | Action::Nurse(id, Aid::Drink(_) | Aid::Wash(_)) => vec![Fact::Beside(Who::Person(id))],
             // Насколько близко подсесть, решает цель.
-            Action::Nurse(_, Aid::Sit) => vec![],
+            Action::Nurse(_, Aid::Sit) | Action::Cure(..) => vec![],
+            Action::Cull(hex) => vec![Fact::HandsFree, Fact::Near(hex, 0)],
             Action::Ladle => vec![Fact::HandsFree, by_fire],
             Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, by_fire],
@@ -604,6 +612,7 @@ impl Action {
             | Action::Boil
             | Action::Sip
             | Action::Ladle
+            | Action::Cull(_)
             | Action::Wash(_)
             | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
@@ -615,7 +624,9 @@ impl Action {
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             // Сидя с больным, можно и поболтать, и поесть.
             Action::Nurse(_, Aid::Sit) => Slots::LEGS,
-            Action::Comfort(_) | Action::Nurse(..) | Action::Give(_) | Action::Break(_) => Slots::ALL,
+            Action::Comfort(_) | Action::Nurse(..) | Action::Cure(..) | Action::Give(_) | Action::Break(_) => {
+                Slots::ALL
+            }
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) => Slots::HEAD.and(Slots::LEGS),
@@ -722,6 +733,9 @@ impl Action {
             Action::Apologize(_) => "просить",
             Action::Persuade(..) => "уговаривать",
             Action::Comfort(_) => "обнять",
+            Action::Cull(_) => "сорвать",
+            Action::Cure(_, _, Remedy::Chant) => "отпевать",
+            Action::Cure(..) => "лечить",
             Action::Ladle => "зачерпнуть",
             Action::Nurse(_, Aid::Drink(_)) => "поить",
             Action::Nurse(_, Aid::Wash(_)) => "промывать",
@@ -842,6 +856,8 @@ impl Action {
             | Action::Encore(id)
             | Action::Chant(id)
             | Action::Lull(id) => name(id),
+            Action::Cull(_) => "приметную траву".into(),
+            Action::Cure(id, _, _) => name(id),
             Action::Ladle => "кипячёной воды".into(),
             Action::Nurse(id, Aid::Wash(_)) => format!("рану: {}", name(id)),
             Action::Nurse(id, _) => name(id),
@@ -978,7 +994,9 @@ impl World {
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Cube(Matter::Brick) => return None,
-                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char | Item::Water => return None,
+                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char | Item::Water | Item::Herb(_) => {
+                    return None;
+                }
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
@@ -1147,6 +1165,17 @@ impl World {
             Goal::Amend(id) => vec![Fact::Done(Action::Apologize(id))],
             Goal::Mediate(id, other) => vec![Fact::Done(Action::Persuade(id, other))],
             Goal::Comfort(id) => vec![Fact::Done(Action::Comfort(id))],
+            Goal::Cure(id, ail, remedy) => {
+                let get = match remedy {
+                    Remedy::Chant => Fact::HandsFree,
+                    Remedy::Herb(h) if self.stock(Item::Herb(h)) + s.carried(Item::Herb(h)) > 0 => {
+                        Fact::Holding(Item::Herb(h), 1)
+                    }
+                    Remedy::Herb(h) => Fact::Done(Action::Cull(self.herb_near(s, h)?)),
+                };
+                let by = (id != s.id).then_some(Fact::Beside(Who::Person(id)));
+                [get].into_iter().chain(by).chain([Fact::Done(Action::Cure(id, ail, remedy))]).collect()
+            }
             Goal::Nurse(id, aid) => {
                 let help = Fact::Done(Action::Nurse(id, aid));
                 match aid.source() {

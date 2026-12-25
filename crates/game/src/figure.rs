@@ -5,7 +5,9 @@ use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
 use tlr_sim::custom::Way;
 use tlr_sim::rhythm::{STEPS, Surface};
-use tlr_sim::{Action, Aid, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{
+    Action, Aid, Ail, Cut, Garment, Item, Outburst, Pursuit, Remedy, Settler, Slots, Spell, Thing, Tool, Wear, strain,
+};
 
 use crate::pen::{LINE, Pen};
 use crate::produce;
@@ -749,6 +751,25 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             }
         },
         // Еду протягивают на вытянутых руках.
+        Some(Action::Cull(_)) if working => {
+            let pull = (t * 4.0).sin() * 0.05;
+            (vec2(0.28, 0.40 + pull), vec2(0.38, 0.36 + pull))
+        }
+        // Поют над больным, подняв ладони.
+        Some(Action::Cure(_, _, Remedy::Chant)) if working => {
+            let lift = (t * 1.6).sin() * 0.05;
+            (vec2(0.30, 0.98 + lift), vec2(0.46, 0.96 - lift))
+        }
+        Some(Action::Cure(_, Ail::Wound, _)) if working => {
+            let press = (t * 2.5).sin() * 0.03;
+            (vec2(0.30, 0.70 + press), vec2(0.40, 0.72))
+        }
+        // Себе траву несут ко рту, другому — протягивают.
+        Some(Action::Cure(id, ..)) if working && id == s.id => {
+            let chew = (t * 2.2).sin().max(0.0) * 0.10;
+            (vec2(0.14, 0.66), vec2(0.24, 0.94 + chew))
+        }
+        Some(Action::Cure(..)) if working => (vec2(0.34, 0.78), vec2(0.46, 0.84)),
         // Кружку подносят к чужим губам и понемногу наклоняют.
         Some(Action::Nurse(_, Aid::Drink(_))) if working => {
             let tilt = (t * 1.8).sin().max(0.0) * 0.05;
@@ -859,6 +880,11 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
             let given = s.work > 0 && matches!(s.plan.front(), Some(Action::Nurse(..)));
             let (at, size) = if given { (vec2(0.46, 0.92), 0.10) } else { (vec2(0.22, 0.72), 0.13) };
             produce::pail(pen, at, size, look)
+        }
+        Some((Item::Herb(h), _)) => {
+            let given = s.work > 0 && matches!(s.plan.front(), Some(Action::Cure(id, ..)) if *id != s.id);
+            let at = if given { vec2(0.46, 0.84) } else { vec2(0.24, 0.72) };
+            produce::herb(pen, at, 0.34, h, 0.0, look)
         }
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),

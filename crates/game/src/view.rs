@@ -741,6 +741,7 @@ impl View {
             }
             if !tile.terrain.open() && tile.terrain != Terrain::Water
                 || tile.crop.is_some()
+                || tile.herb().is_some()
                 || tile.pelts > 0
                 || tile.logs > 0
                 || !tile.heap.is_empty()
@@ -1138,6 +1139,9 @@ impl View {
                 }
             }
             _ => {}
+        }
+        if let Some(herb) = tile.herb() {
+            produce::herb(&Pen::new(p, z), vec2(0.0, -0.20), 0.62, herb, sway / z, look);
         }
         if !tile.heap.is_empty() {
             let pen = Pen::new(self.camera.to_screen(hex.to_plane()), z);
@@ -1788,6 +1792,7 @@ impl View {
                 | Action::Persuade(id, _)
                 | Action::Comfort(id)
                 | Action::Nurse(id, _)
+                | Action::Cure(id, ..)
                 | Action::Give(id),
             ) if s.work > 0 => Some(*id),
             _ => s.listening.map(|l| l.0),
@@ -1805,6 +1810,7 @@ impl View {
             | Action::Drink(h)
             | Action::Scoop(_, h)
             | Action::Wash(Some(h))
+            | Action::Cull(h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)

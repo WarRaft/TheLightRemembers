@@ -44,7 +44,7 @@ impl World {
     pub(crate) fn ail(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
         let warm = self.is_safe(pos) && self.to_fire(pos) <= 3;
-        let (now, nursed) = (self.tick, self.nursed(i));
+        let (now, nursed) = (self.tick, self.eases(i, crate::Ail::Cough));
         let s = &mut self.settlers[i];
         if s.cold <= 0.0 {
             return;

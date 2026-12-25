@@ -13,7 +13,7 @@ use crate::soil::{LAYER, Matter, Pile};
 use crate::song::Song;
 use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
-use crate::{Action, Aid, Hex, Make, Outburst, Piece, Slots, Spell, noise};
+use crate::{Action, Aid, Ail, Herb, Hex, Make, Outburst, Piece, Remedy, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit, Trust};
 
 /// Палка горит быстро, и в руке, и воткнутая в землю.
@@ -45,10 +45,12 @@ pub enum Item {
     Char,
     /// Вода в туеске, как зачерпнули. В запас её не кладут: только в горшок.
     Water,
+    /// Стебли приметной травы.
+    Herb(Herb),
 }
 
 impl Item {
-    const PLAIN: usize = Cut::ALL.len() + 9;
+    const PLAIN: usize = Cut::ALL.len() + 9 + Herb::ALL.len();
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS + 1;
     /// Три размера в четырёх состояниях, похлёбка и брага.
     const FOODS: usize = 14;
@@ -67,6 +69,7 @@ impl Item {
             Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
             Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 13,
             Item::Water => Self::COUNT - 1,
+            Item::Herb(h) => Self::PLAIN - 5 - h as usize,
         }
     }
 
@@ -98,7 +101,7 @@ impl Item {
             // Охапку зажимают и под мышкой.
             Item::Wood(cut) => cut.fits(hands),
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
-            Item::Cane | Item::Char => 4 * hands,
+            Item::Cane | Item::Char | Item::Herb(_) => 4 * hands,
             // Высохшее легче и меньше.
             Item::Fruit(f) if f.state == State::Dried => 2 * f.size.fits(hands),
             Item::Fruit(f) => f.size.fits(hands),
@@ -130,6 +133,7 @@ impl Item {
             Item::Lamp => "лампа".into(),
             Item::Char => "древесный уголь".into(),
             Item::Water => "вода".into(),
+            Item::Herb(h) => h.label().into(),
         }
     }
 }
@@ -430,6 +434,8 @@ pub enum Goal {
     Feed(u32),
     /// Помочь больному: попить, промыть рану, посидеть рядом.
     Nurse(u32, Aid),
+    /// Полечить от этой болезни этим средством; себя тоже.
+    Cure(u32, Ail, Remedy),
     /// Угостить просто так.
     Treat(u32),
     Break(Outburst),
@@ -481,6 +487,7 @@ impl Goal {
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) | (Goal::Wash(_), Goal::Wash(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
+            (Goal::Cure(a, x, _), Goal::Cure(b, y, _)) => a == b && x == y,
             (Goal::Nurse(a, x), Goal::Nurse(b, y)) => a == b && x.same_kind(y),
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
@@ -672,6 +679,8 @@ impl Goal {
             Goal::Mediate(..) => "помирить других",
             Goal::Comfort(_) => "побыть рядом",
             Goal::Feed(_) => "накормить",
+            Goal::Cure(_, _, Remedy::Chant) => "отпеть болезнь",
+            Goal::Cure(..) => "полечить травой",
             Goal::Nurse(_, Aid::Drink(_)) => "напоить больного",
             Goal::Nurse(_, Aid::Wash(_)) => "промыть чужую рану",
             Goal::Nurse(_, Aid::Sit) => "посидеть с больным",
@@ -773,6 +782,8 @@ pub struct Settler {
     pub scars: u8,
     /// Как о нём заботятся, пока он болен.
     pub care: crate::care::Care,
+    /// Чем лечится и во что верит.
+    pub physic: crate::herb::Physic,
     /// Растёт понемногу у всех, быстрее от сушёного, похмелья и больного живота.
     pub thirst: f32,
     pub health: f32,
@@ -968,6 +979,7 @@ impl Settler {
             wound: None,
             scars: 0,
             care: Default::default(),
+            physic: Default::default(),
             thirst: 0.0,
             health: 100.0,
             fear: 0,

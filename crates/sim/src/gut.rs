@@ -147,7 +147,7 @@ impl World {
             return;
         }
         let warm = self.is_safe(self.settlers[i].pos) && self.to_fire(self.settlers[i].pos) <= 3;
-        let nursed = self.nursed(i);
+        let nursed = self.eases(i, crate::Ail::Belly);
         let s = &mut self.settlers[i];
         let rate = nursed * (MEND + if s.asleep() || warm { MEND_RESTING } else { 0.0 });
         s.gut = (s.gut - if s.thirst > PARCHED { 0.5 * rate } else { rate }).max(0.0);

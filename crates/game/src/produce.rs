@@ -6,8 +6,8 @@ use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
-    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool, Truth,
-    Vat, Wear,
+    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool,
+    Truth, Vat, Wear,
 };
 
 use crate::figure::darker;
@@ -1481,6 +1481,64 @@ pub fn thicket(pen: &Pen, growth: f32, sway: f32, roll: impl Fn(u64) -> f32, alp
             let tip = from + vec2(side * (0.30 + sway), -0.10) * (0.6 + 0.4 * growth);
             let middle = from.lerp(tip, 0.45);
             pen.shape(&[from, middle + vec2(0.0, 0.055), tip, middle - vec2(0.0, 0.035)], tone(light * 1.25));
+        }
+    }
+}
+
+/// Приметная трава: `at` — корень, `size` — высота. Узнают её по листьям.
+pub fn herb(pen: &Pen, at: Vec2, size: f32, herb: Herb, sway: f32, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    let point = |x: f32, y: f32| at + vec2(x + sway * y * y, y) * size;
+    match herb {
+        // Блестящие круглые листья на коротких черешках.
+        Herb::Round => {
+            for (x, y, r) in [(-0.30, 0.42, 0.17), (0.32, 0.50, 0.18), (-0.10, 0.78, 0.19), (0.16, 0.24, 0.13)] {
+                pen.limb(point(0.0, 0.0), point(x, y), 0.05 * size, paint(0.24, 0.42, 0.24));
+                pen.dot(point(x, y), r * size, paint(0.16, 0.48, 0.36));
+                pen.dot(point(x - 0.04, y + 0.05), 0.45 * r * size, paint(0.34, 0.68, 0.52));
+            }
+        }
+        // Перо: один стебель и частые листочки.
+        Herb::Feather => {
+            for (lean, top) in [(-0.34, 0.80), (0.30, 0.95)] {
+                let along = |k: f32| point(lean * k * k, top * k);
+                pen.limb(at, along(0.5), 0.05 * size, paint(0.45, 0.55, 0.18));
+                pen.limb(along(0.5), along(1.0), 0.045 * size, paint(0.45, 0.55, 0.18));
+                for k in 1..=5 {
+                    let from = along(0.18 + 0.16 * k as f32);
+                    let long = 0.20 - 0.025 * k as f32;
+                    for side in [-1.0, 1.0] {
+                        let tip = from + vec2(side * long, 0.09) * size;
+                        pen.limb(from, tip, 0.055 * size, paint(0.72, 0.80, 0.26));
+                    }
+                }
+            }
+        }
+        // Серебристые стебли с мягкими кистями.
+        Herb::Fuzzy => {
+            for (x, y) in [(-0.28, 0.70), (0.02, 0.95), (0.28, 0.62)] {
+                pen.limb(at, point(x, y), 0.055 * size, paint(0.52, 0.60, 0.52));
+                for k in 0..4 {
+                    let c = point(x * (1.0 - 0.12 * k as f32), y - 0.11 * k as f32);
+                    pen.dot(c, (0.085 + 0.012 * k as f32) * size, paint(0.80, 0.84, 0.80));
+                }
+                pen.dot(point(x, y), 0.05 * size, paint(0.95, 0.95, 0.92));
+            }
+        }
+        // Острые листья и лиловая звезда.
+        Herb::Star => {
+            for side in [-1.0, 1.0] {
+                pen.limb(at, point(0.34 * side, 0.30), 0.08 * size, paint(0.28, 0.50, 0.28));
+            }
+            for (x, y, r) in [(-0.20, 0.62, 0.17), (0.18, 0.86, 0.21)] {
+                pen.limb(at, point(x, y), 0.05 * size, paint(0.28, 0.50, 0.28));
+                for k in 0..5 {
+                    let turn = std::f32::consts::TAU * k as f32 / 5.0 + 0.3;
+                    let c = point(x, y);
+                    pen.limb(c, c + vec2(turn.cos(), turn.sin()) * r * size, 0.075 * size, paint(0.72, 0.52, 0.90));
+                }
+                pen.dot(point(x, y), 0.055 * size, paint(0.98, 0.86, 0.40));
+            }
         }
     }
 }

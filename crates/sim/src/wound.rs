@@ -260,7 +260,7 @@ impl World {
         let pos = self.settlers[i].pos;
         let resting = self.settlers[i].asleep() || self.is_safe(pos) && self.to_fire(pos) <= 3;
         let rest = if resting { 1.0 } else { 0.0 };
-        let nursed = self.nursed(i);
+        let nursed = self.eases(i, crate::Ail::Wound);
         if w.sore() {
             // Пока внутри грязь, жар спадает нехотя.
             w.fester = (w.fester - nursed * (COOL + rest * COOL_RESTING) * (1.0 - 0.6 * w.dirt)).max(0.0);

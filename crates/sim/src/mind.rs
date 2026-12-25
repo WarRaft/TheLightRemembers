@@ -385,6 +385,7 @@ impl World {
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             self.weigh_nursing(i, &mut options);
+            self.weigh_cures(i, &mut options);
             self.weigh_treat(i, &mut options);
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> = (0..PASTIMES.len())
@@ -1107,6 +1108,7 @@ impl World {
                             || self.ember_for(s, o).is_some()
                             || self.assay_for(s, o).is_some()
                             || self.trifle_for(s, o).is_some()
+                            || self.cure_for(s, o).is_some()
                             || self.artisan_for(s, o).is_some()
                     }
                     Some(Lore::Ask) => self.puzzled(s),

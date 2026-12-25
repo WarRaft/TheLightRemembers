@@ -275,7 +275,7 @@ impl Fuel {
             Item::Cube(Matter::Brick) => Some(Fuel::Brick),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Lamp | Item::Brew(_) | Item::Water => None,
+            Item::Lamp | Item::Brew(_) | Item::Water | Item::Herb(_) => None,
         }
     }
 

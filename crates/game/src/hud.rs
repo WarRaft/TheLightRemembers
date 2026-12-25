@@ -293,8 +293,9 @@ impl Hud {
         let soft: Vec<(Item, u32)> = [Item::Fiber, Item::Cane, Item::Pelt, Item::Char, Item::Oil, Item::Lamp]
             .map(|i| (i, world.stock(i)))
             .to_vec();
+        let herbs = tlr_sim::Herb::ALL.map(|h| (Item::Herb(h), world.stock(Item::Herb(h))));
         let brews = tlr_sim::Kind::all().map(|k| (Item::Brew(k), world.stock(Item::Brew(k))));
-        let soft: Vec<_> = soft.into_iter().chain(brews).collect();
+        let soft: Vec<_> = soft.into_iter().chain(herbs).chain(brews).collect();
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
         let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
@@ -366,6 +367,7 @@ impl Hud {
         for (item, n) in soft {
             let pen = Pen::new(vec2(x + 4.0, y - 5.0), 1.0);
             match item {
+                Item::Herb(h) => produce::herb(&pen, vec2(0.0, -11.0), 20.0, h, 0.0, BRIGHT),
                 Item::Oil => produce::oil(&pen, vec2(0.0, -2.0), 10.0, BRIGHT),
                 Item::Brew(kind) => produce::cup(&pen, vec2(0.0, 0.0), 10.0, kind, BRIGHT),
                 Item::Lamp => produce::lamp(&pen, vec2(0.0, -4.0), 10.0, BRIGHT),
@@ -565,7 +567,10 @@ impl Hud {
         let height = match self.tab {
             Tab::Now => {
                 let ills = (s.cold >= tlr_sim::cold::COUGH) as u32 + (s.gut >= tlr_sim::gut::GRIPE) as u32;
-                let ills = ills + (s.wound.is_some() || s.scars > 0) as u32 + helpers(world, s).is_some() as u32;
+                let ills = ills
+                    + (s.wound.is_some() || s.scars > 0) as u32
+                    + helpers(world, s).is_some() as u32
+                    + s.treated().is_some() as u32;
                 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32 + 21.0 * ills as f32
             }
             Tab::Soul => {
@@ -586,6 +591,7 @@ impl Hud {
                     + world.at_odds(s).is_some() as u32
                     + s.view_of_spirit().is_some() as u32
                     + s.rites().count() as u32
+                    + s.cures().count() as u32
                     + (s.revered || s.seer.is_some()) as u32;
                 370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
@@ -752,6 +758,10 @@ impl Hud {
             self.text(&line, x, y + 4.0, 15.0, PALE);
             y += 20.0;
         }
+        if let Some(remedy) = s.treated() {
+            self.text(&format!("Лечение: {}", remedy.label()), x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
         if let Some(line) = helpers(world, s) {
             let size = if self.width(&line, 15.0) > width { 12.0 } else { 15.0 };
             self.text(&line, x, y + 4.0, size, FLAME);
@@ -852,6 +862,11 @@ impl Hud {
         }
         for (verdict, way) in s.rites() {
             let line = format!("{verdict}: дух добр, когда {}", way.label());
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        for (verdict, remedy, ail) in s.cures() {
+            let line = format!("{verdict}: {} помогает {}", remedy.label(), ail.against());
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }

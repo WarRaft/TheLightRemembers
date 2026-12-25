@@ -221,6 +221,7 @@ impl Settler {
         let (clock, lead, loud) = match self.plan.front() {
             Some(&Action::Chant(lead)) if self.work > 0 => (self.work, Some(lead), 1.0),
             Some(&Action::Lull(_)) if self.work > 0 => (self.work, None, 0.35),
+            Some(&Action::Cure(_, _, crate::Remedy::Chant)) if self.work > 0 => (self.work, None, 0.6),
             Some(&Action::Remember(_)) if self.hum > 0 => (self.hum, None, 0.8),
             Some(&Action::Unearth(_)) if self.watch_song().is_some() => (self.watch_song().unwrap_or(1), None, 0.7),
             _ if self.hum > 0 => (self.hum, None, 0.5),

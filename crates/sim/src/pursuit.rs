@@ -82,7 +82,9 @@ impl Pursuit {
             | Goal::Refit(..)
             | Goal::Span(..) => Pursuit::Making,
             Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
-            Goal::Talk(..) | Goal::Gathering | Goal::Quaff | Goal::Treat(_) | Goal::Nurse(..) => Pursuit::Company,
+            Goal::Talk(..) | Goal::Gathering | Goal::Quaff | Goal::Treat(_) | Goal::Nurse(..) | Goal::Cure(..) => {
+                Pursuit::Company
+            }
             Goal::Pastime(_) | Goal::Drum | Goal::Join(_) | Goal::Chant(_) | Goal::Recall(_) => Pursuit::Leisure,
             Goal::Explore(..) => Pursuit::Roaming,
             _ => return None,

@@ -1182,6 +1182,17 @@ impl World {
                 self.settlers[i].carry = Some((Item::Water, 1));
                 Done
             }
+            Action::Cull(hex) => {
+                if !labour(work, crate::herb::CULL_TICKS) {
+                    return Going;
+                }
+                if self.cull(i, hex) { Done } else { Failed }
+            }
+            Action::Cure(id, ail, remedy) => match self.administer(i, id, ail, remedy, work) {
+                None => Failed,
+                Some(false) => Going,
+                Some(true) => Done,
+            },
             Action::Nurse(id, aid) => match self.nurse(i, id, aid, work) {
                 None => Failed,
                 Some(false) => Going,
@@ -1552,6 +1563,7 @@ impl World {
         let truth = self.truth_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let ember = self.ember_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let trifle = self.trifle_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
+        let cure = self.cure_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let assay = self.assay_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let knack = self.knack_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
         let artisan = self.artisan_for(&self.settlers[i], &self.settlers[j]).filter(|_| talk.lore == Some(Lore::Tell));
@@ -1563,6 +1575,8 @@ impl World {
             self.teach_wood(i, j, ember);
         } else if let Some(assay) = assay.filter(|_| good) {
             self.teach_ore(i, j, assay);
+        } else if let Some(cure) = cure.filter(|_| good) {
+            self.teach_cure(i, j, cure);
         } else if let Some(truth) = trifle.filter(|_| good) {
             self.teach_truth(i, j, truth);
         } else if let Some(aspect) = knack.filter(|_| good) {
@@ -1588,7 +1602,14 @@ impl World {
         }
         self.stats.talks += 1;
         let (a, b) = (self.settlers[i].name, self.settlers[j].name);
-        if (lesson.is_none() && ember.is_none() && assay.is_none() && trifle.is_none() && knack.is_none()) || !good {
+        if (lesson.is_none()
+            && cure.is_none()
+            && ember.is_none()
+            && assay.is_none()
+            && trifle.is_none()
+            && knack.is_none())
+            || !good
+        {
             self.log(format!("{a} и {b}: {}", talk.event));
         }
         Done

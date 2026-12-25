@@ -74,6 +74,8 @@ pub struct Tile {
     pub(crate) crossings: u32,
     /// Лежащее бревно истлело и светится в темноте.
     pub(crate) foxfire: bool,
+    /// Приметная трава, которая поднимается здесь вместе с обычной.
+    pub(crate) sprig: Option<crate::Herb>,
 }
 
 /// Ветвистость у каждого дерева своя.
@@ -297,6 +299,9 @@ pub struct Stats {
     pub nursed: u32,
     pub sat_by: u32,
     pub recovered: u32,
+    /// Сколько раз лечились средством и сколько раз после него полегчало в срок.
+    pub cures: u32,
+    pub cured: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -488,6 +493,7 @@ impl World {
                 bridge: None,
                 crossings: 0,
                 foxfire: false,
+                sprig: None,
             };
             tile.surface();
             tiles.insert(h, tile);
@@ -633,6 +639,7 @@ impl World {
             self.digest(i);
             self.knit(i);
             self.convalesce(i);
+            self.judge_cures(i);
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
@@ -819,6 +826,7 @@ impl World {
                     bridge: None,
                     crossings: 0,
                     foxfire,
+                    sprig: crate::herb::sprout(seed, roll),
                 };
                 if open {
                     tile.surface();
@@ -6309,5 +6317,121 @@ mod tests {
         assert_eq!(world.bedside(&world.settlers[1], &world.settlers[0]), 2);
         world.settlers[0].cold = 0.0;
         until(&mut world, 4_000, "уход за больным", |w| w.stats.nursed + w.stats.sat_by > 0);
+    }
+
+    /// Лечат снова и снова одним и тем же и смотрят, во что верят в конце.
+    fn faith_after(seed: u64, remedy: crate::Remedy, rounds: u32) -> (f32, u32) {
+        let mut world = ward();
+        world.seed = seed;
+        let (id, ail) = (world.settlers[0].id, crate::Ail::Belly);
+        let mut ticks = 0;
+        for _ in 0..rounds {
+            world.settlers[0].gut = 45.0;
+            while world.settlers[0].gut >= crate::gut::GRIPE {
+                if world.settlers[0].physic.cure.is_none() {
+                    if let crate::Remedy::Herb(h) = remedy {
+                        world.settlers[0].carry = Some((Item::Herb(h), 1));
+                    }
+                    let mut work = 0;
+                    while world.administer(0, id, ail, remedy, &mut work) == Some(false) {}
+                }
+                (ticks, world.tick) = (ticks + 1, world.tick + 1);
+                world.digest(0);
+                world.judge_cures(0);
+            }
+            world.settlers[0].gut = 0.0;
+        }
+        (world.settlers[0].credits(remedy, ail), ticks / rounds)
+    }
+
+    #[test]
+    fn the_right_herb_shortens_the_illness_and_earns_more_faith() {
+        use crate::{Ail, Herb, Remedy};
+        let (mut right, mut wrong) = ((0.0, 0), (0.0, 0));
+        let mut fooled = 0;
+        for seed in 0..24 {
+            let mut world = still_world();
+            world.seed = seed;
+            let true_one = world.healing(Ail::Belly);
+            let false_one = Herb::ALL.into_iter().find(|&h| h != true_one).unwrap();
+            let (a, b) = (faith_after(seed, Remedy::Herb(true_one), 6), faith_after(seed, Remedy::Herb(false_one), 6));
+            right = (right.0 + a.0 / 24.0, right.1 + a.1 / 24);
+            wrong = (wrong.0 + b.0 / 24.0, wrong.1 + b.1 / 24);
+            fooled += (b.0 >= crate::herb::HUNCH) as u32;
+        }
+        assert!(2 * right.1 < wrong.1, "{right:?} {wrong:?}");
+        // Веру мерят сразу после выздоровления, когда и пустой траве верят крепче всего.
+        assert!(right.0 > 0.7 && wrong.0 < right.0 - 0.3, "{right:?} {wrong:?}");
+        // Но и пустая трава обманывает: болезнь ведь проходит сама.
+        assert!(fooled > 0);
+    }
+
+    #[test]
+    fn the_sick_try_a_herb_and_treat_others_only_with_what_they_trust() {
+        use crate::{Ail, Herb, Remedy};
+        let offers = |world: &World, i: usize| {
+            let mut options = Vec::new();
+            world.weigh_cures(i, &mut options);
+            options.first().map(|o| o.0)
+        };
+        let mut world = ward();
+        world.settlers[0].gut = 60.0;
+        assert_eq!(offers(&world, 0), None, "травы рядом нет");
+        let spot = Hex::new(1, 1);
+        let tile = world.tiles.get_mut(&spot).unwrap();
+        (tile.sprig, tile.growth) = (Some(Herb::Star), GROWTH_MAX);
+        tile.soils = vec![crate::soil::Cube { matter: Matter::Turf, grade: 1 }];
+        let (id, trial) = (world.settlers[0].id, Remedy::Herb(Herb::Star));
+        assert_eq!(offers(&world, 0), Some(Goal::Cure(id, Ail::Belly, trial)));
+        assert_eq!(offers(&world, 1), None, "на другом не пробуют");
+        world.teach_cure(0, 1, (trial, Ail::Belly));
+        assert_eq!(offers(&world, 1), None, "пустым словам не верят");
+        world.settlers[1].physic.credos[0].faith = 0.6;
+        assert_eq!(offers(&world, 1), Some(Goal::Cure(id, Ail::Belly, trial)));
+        // Знание расходится в разговоре, но слабее.
+        let news = world.cure_for(&world.settlers[1], &world.settlers[0]).unwrap();
+        world.teach_cure(1, 0, news);
+        assert!((world.settlers[0].credits(trial, Ail::Belly) - 0.36).abs() < 0.01);
+        until(&mut world, 3_000, "лечение травой", |w| w.stats.cures > 0);
+        assert!(world.tiles[&spot].herb().is_none(), "траву сорвали");
+        until(&mut world, 3_000, "остаток в запасе", |w| w.stock(Item::Herb(Herb::Star)) > 0);
+    }
+
+    #[test]
+    fn those_who_trust_a_chant_sing_over_the_sick_and_it_heals_nothing() {
+        use crate::{Ail, Remedy};
+        let mut world = ward();
+        world.settlers[0].gut = 60.0;
+        let plain = world.eases(0, Ail::Belly);
+        with_song(&mut world.settlers[1]);
+        world.believe(1, Remedy::Chant, Ail::Belly, true);
+        world.settlers[1].physic.credos[0].faith = 0.6;
+        until(&mut world, 3_000, "напев над больным", |w| {
+            w.settlers[0].treated() == Some(Remedy::Chant)
+        });
+        world.settlers[0].care = Default::default();
+        assert_eq!(world.eases(0, Ail::Belly), plain);
+    }
+
+    #[test]
+    fn a_song_may_get_the_credit_for_a_cold_that_passed_by_itself() {
+        use crate::{Ail, Remedy};
+        let thanked = |sung: bool| {
+            let mut world = World::new(4);
+            let mut n = 0;
+            for k in 1..=60u64 {
+                world.tick = 2_000 * k;
+                let s = &mut world.settlers[0];
+                (s.cold, s.physic) = (40.0, Default::default());
+                world.judge_cures(0);
+                world.settlers[0].physic.sung_at = sung.then_some(world.tick);
+                world.settlers[0].cold = 0.0;
+                world.judge_cures(0);
+                n += (world.settlers[0].credits(Remedy::Chant, Ail::Cough) > 0.0) as u32;
+            }
+            n
+        };
+        assert_eq!(thanked(false), 0);
+        assert!((3..60).contains(&thanked(true)));
     }
 }
