@@ -295,7 +295,8 @@ impl Hud {
             .to_vec();
         let herbs = tlr_sim::Herb::ALL.map(|h| (Item::Herb(h), world.stock(Item::Herb(h))));
         let brews = tlr_sim::Kind::all().map(|k| (Item::Brew(k), world.stock(Item::Brew(k))));
-        let soft: Vec<_> = soft.into_iter().chain(herbs).chain(brews).collect();
+        let sheaves = tlr_sim::Herb::ALL.map(|h| (Item::Sheaf(h), world.stock(Item::Sheaf(h))));
+        let soft: Vec<_> = soft.into_iter().chain(herbs).chain(sheaves).chain(brews).collect();
         let soft: Vec<_> = soft.into_iter().filter(|s| s.1 > 0).collect();
         let total: f32 = soft.iter().map(|s| self.width(&s.1.to_string(), 16.0) + 42.0).sum();
         // Еду показывают такой, какая она есть. Названий у неё нет.
@@ -368,6 +369,7 @@ impl Hud {
             let pen = Pen::new(vec2(x + 4.0, y - 5.0), 1.0);
             match item {
                 Item::Herb(h) => produce::herb(&pen, vec2(0.0, -11.0), 20.0, h, 0.0, BRIGHT),
+                Item::Sheaf(h) => produce::sheaf(&pen, vec2(0.0, 9.0), 20.0, h, 1.0, BRIGHT),
                 Item::Oil => produce::oil(&pen, vec2(0.0, -2.0), 10.0, BRIGHT),
                 Item::Brew(kind) => produce::cup(&pen, vec2(0.0, 0.0), 10.0, kind, BRIGHT),
                 Item::Lamp => produce::lamp(&pen, vec2(0.0, -4.0), 10.0, BRIGHT),

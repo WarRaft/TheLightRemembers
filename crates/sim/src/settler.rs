@@ -47,11 +47,13 @@ pub enum Item {
     Water,
     /// Стебли приметной травы.
     Herb(Herb),
+    /// Они же, высушенные у огня.
+    Sheaf(Herb),
 }
 
 impl Item {
     const PLAIN: usize = Cut::ALL.len() + 9 + Herb::ALL.len();
-    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS + 1;
+    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS + 1 + Herb::ALL.len();
     /// Три размера в четырёх состояниях, похлёбка и брага.
     const FOODS: usize = 14;
 
@@ -68,7 +70,8 @@ impl Item {
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * Self::FOODS + f.state as usize * 3 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
             Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 13,
-            Item::Water => Self::COUNT - 1,
+            Item::Water => Self::PLAIN + Kind::COUNT * Self::FOODS,
+            Item::Sheaf(h) => Self::COUNT - 1 - h as usize,
             Item::Herb(h) => Self::PLAIN - 5 - h as usize,
         }
     }
@@ -101,7 +104,7 @@ impl Item {
             // Охапку зажимают и под мышкой.
             Item::Wood(cut) => cut.fits(hands),
             Item::Fiber | Item::Pelt => 4 + 4 * hands,
-            Item::Cane | Item::Char | Item::Herb(_) => 4 * hands,
+            Item::Cane | Item::Char | Item::Herb(_) | Item::Sheaf(_) => 4 * hands,
             // Высохшее легче и меньше.
             Item::Fruit(f) if f.state == State::Dried => 2 * f.size.fits(hands),
             Item::Fruit(f) => f.size.fits(hands),
@@ -134,6 +137,7 @@ impl Item {
             Item::Char => "древесный уголь".into(),
             Item::Water => "вода".into(),
             Item::Herb(h) => h.label().into(),
+            Item::Sheaf(h) => format!("сушёная {}", h.label()),
         }
     }
 }
@@ -386,6 +390,12 @@ pub enum Goal {
     Consult(u32),
     /// Пойти к лекарю и рассказать, что болит.
     Complain(u32),
+    /// Собрать траву впрок.
+    PutBy(Herb),
+    /// Повесить траву сушиться у огня.
+    Hang(Herb),
+    /// Показать человеку траву и сказать, от чего она.
+    Show(u32, Herb, crate::Ail),
     /// Оставить духу еду у кромки света.
     Offer(Item, Hex),
     Build(Hex),
@@ -535,6 +545,8 @@ impl Goal {
                 | Goal::Char(_)
                 | Goal::Dry
                 | Goal::TakeDown(_)
+                | Goal::PutBy(_)
+                | Goal::Hang(_)
                 | Goal::Dump(_)
                 | Goal::Ferment
                 | Goal::Broach(_)
@@ -649,6 +661,9 @@ impl Goal {
             Goal::Heed(_) => "пойти на зов",
             Goal::Plead(_) => "просить духа",
             Goal::Complain(_) => "спросить, чем лечиться",
+            Goal::PutBy(_) => "собрать травы впрок",
+            Goal::Hang(_) => "засушить траву",
+            Goal::Show(..) => "показать, чем лечить",
             Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",
             Goal::Tend(_) => "накормить костёр",

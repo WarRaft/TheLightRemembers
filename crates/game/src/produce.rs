@@ -1198,6 +1198,12 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             queasy(pen, at + vec2(left + 0.118, 0.0), false, look);
             queasy(pen, at + vec2(right, 0.0), false, look);
         }
+        // Свежий пучок, огонь — и сухой.
+        Note::Truth(Truth::HerbsKeep) => {
+            herb(pen, at + vec2(left, -0.06), 0.13, Herb::Round, 0.0, look);
+            blaze(pen, at, look);
+            sheaf(pen, at + vec2(right, 0.07), 0.13, Herb::Round, 1.0, look);
+        }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {
             let c = at + vec2(left, 0.0);
@@ -1487,7 +1493,16 @@ pub fn thicket(pen: &Pen, growth: f32, sway: f32, roll: impl Fn(u64) -> f32, alp
 
 /// Приметная трава: `at` — корень, `size` — высота. Узнают её по листьям.
 pub fn herb(pen: &Pen, at: Vec2, size: f32, herb: Herb, sway: f32, look: Look) {
-    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    sprig(pen, at, size, herb, sway, 0.0, look);
+}
+
+/// Стебель с листьями; `dry` — насколько он пожух: краски выгорают до соломенной.
+fn sprig(pen: &Pen, at: Vec2, size: f32, herb: Herb, sway: f32, dry: f32, look: Look) {
+    let paint = |r: f32, g: f32, b: f32| {
+        let shade = 0.55 + 0.60 * (r + g + b) / 3.0;
+        let straw = Color::new(0.80 * shade, 0.66 * shade, 0.38 * shade, 1.0);
+        look.paint(blend(Color::new(r, g, b, 1.0), straw, 0.65 * dry))
+    };
     let point = |x: f32, y: f32| at + vec2(x + sway * y * y, y) * size;
     match herb {
         // Блестящие круглые листья на коротких черешках.
@@ -1540,6 +1555,31 @@ pub fn herb(pen: &Pen, at: Vec2, size: f32, herb: Herb, sway: f32, look: Look) {
                 pen.dot(point(x, y), 0.055 * size, paint(0.98, 0.86, 0.40));
             }
         }
+    }
+}
+
+/// Пучок висит вниз головой: `at` — где связан. Сохнет — и бледнеет, но листья те же.
+pub fn sheaf(pen: &Pen, at: Vec2, size: f32, kind: Herb, dry: f32, look: Look) {
+    let hung = Pen { at: pen.to_screen(at), turn: pen.turn + std::f32::consts::PI, ..*pen };
+    sprig(&hung, Vec2::ZERO, size * (1.0 - 0.12 * dry), kind, 0.0, dry, look);
+    pen.dot(at - vec2(0.0, 0.06 * size), 0.09 * size, look.paint(Color::new(0.72, 0.60, 0.38, 1.0)));
+}
+
+/// Жердь на двух рогатинах, а на ней пучки. `at` — земля посередине.
+pub fn line(pen: &Pen, at: Vec2, bunches: &[(Herb, f32)], look: Look) {
+    let wood = look.paint(Color::new(0.45, 0.28, 0.17, 1.0));
+    let (wide, high) = (0.78, 0.92);
+    for x in [-wide, wide] {
+        let fork = at + vec2(x, high);
+        pen.limb(at + vec2(x * 1.04, 0.0), fork, 0.045, wood);
+        for side in [-1.0, 1.0] {
+            pen.limb(fork, fork + vec2(0.07 * side, 0.10), 0.035, wood);
+        }
+    }
+    pen.limb(at + vec2(-wide - 0.10, high + 0.02), at + vec2(wide + 0.10, high + 0.02), 0.04, wood);
+    // Сперва вешают по краям: над самым огнём пучок сгорит.
+    for (&(kind, dry), x) in bunches.iter().zip([-0.62, 0.62, -0.40, 0.40, -0.18, 0.18]) {
+        sheaf(pen, at + vec2(x, high), 0.36, kind, dry, look);
     }
 }
 

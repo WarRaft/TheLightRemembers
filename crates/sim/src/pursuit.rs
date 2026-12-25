@@ -55,7 +55,7 @@ impl Pursuit {
         Some(match goal {
             Goal::Gather(Item::Wood(Cut::Bark), _) | Goal::Inscribe(_) | Goal::Read(_) => Pursuit::Records,
             Goal::Gather(Item::Wood(_), _) | Goal::Fell(_) | Goal::Stoke | Goal::Kindle(_) => Pursuit::Wood,
-            Goal::Gather(..) | Goal::Sow(_) => Pursuit::Forage,
+            Goal::Gather(..) | Goal::Sow(_) | Goal::PutBy(_) => Pursuit::Forage,
             Goal::Cook | Goal::Boil(_) => Pursuit::Cooking,
             Goal::Furnish(..)
             | Goal::Twist
@@ -66,6 +66,7 @@ impl Pursuit {
             | Goal::Raise(_)
             | Goal::Dry
             | Goal::TakeDown(_)
+            | Goal::Hang(_)
             | Goal::Dump(_)
             | Goal::Ferment
             | Goal::Broach(_)
@@ -88,7 +89,8 @@ impl Pursuit {
             | Goal::Treat(_)
             | Goal::Nurse(..)
             | Goal::Cure(..)
-            | Goal::Complain(_) => Pursuit::Company,
+            | Goal::Complain(_)
+            | Goal::Show(..) => Pursuit::Company,
             Goal::Pastime(_) | Goal::Drum | Goal::Join(_) | Goal::Chant(_) | Goal::Recall(_) => Pursuit::Leisure,
             Goal::Explore(..) => Pursuit::Roaming,
             _ => return None,

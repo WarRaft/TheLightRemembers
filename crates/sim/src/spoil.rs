@@ -67,6 +67,7 @@ impl World {
             Item::Stew(kind) => Some(0.6 * fresh(kind)),
             // Выдохнется и уйдёт в уксус.
             Item::Brew(_) => Some(15_000.0),
+            Item::Herb(_) => Some(self.law(crate::odds::Law::HerbKeeps)),
             _ => None,
         }
     }
@@ -83,16 +84,18 @@ impl World {
         for rack in self.yard.racks.iter_mut().filter(|_| lit) {
             rack.done = (rack.done + 1.0 / span).min(1.0);
         }
+        self.cure_sheaves();
         if !self.tick.is_multiple_of(CHECK) {
             return;
         }
         let taint = if self.rotten() > 0 { TAINT } else { 1.0 };
-        let mut rotted = false;
-        for item in Item::foods().chain(Kind::all().map(Item::Brew)) {
+        let (mut rotted, mut withered) = (false, 0);
+        let herbs = crate::Herb::ALL.map(Item::Herb);
+        for item in Item::foods().chain(Kind::all().map(Item::Brew)).chain(herbs) {
             let have = self.stock(item);
             let Some(life) = self.keeps(item).filter(|_| have > 0) else { continue };
             // Гнилому хуже уже не станет, и само оно рассыпается своим чередом.
-            let taint = if item.state() == State::Rotten { 1.0 } else { taint };
+            let taint = if item.state() == State::Rotten || matches!(item, Item::Herb(_)) { 1.0 } else { taint };
             let odds = taint * CHECK as f32 / life;
             let roll = |k: u32| noise::hash01(self.seed ^ 379, self.tick as i64, item.index() as i64, k as i64);
             let gone = (0..have).filter(|&k| roll(k) < odds).count() as u32;
@@ -110,8 +113,12 @@ impl World {
                     rotted = true;
                 }
                 Item::Stew(kind) => self.turn(kind, gone),
+                Item::Herb(_) => withered += gone,
                 _ => {}
             }
+        }
+        if withered > 0 {
+            self.herbs_withered(withered);
         }
         let near = |s: &Settler| s.pos.distance(self.yard.pos) <= SIGHT && !s.asleep();
         let seer = self.settlers.iter().position(|s| near(s) && !s.holds(Truth::Rots));

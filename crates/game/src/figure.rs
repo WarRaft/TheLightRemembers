@@ -771,10 +771,12 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             }
         },
         // Еду протягивают на вытянутых руках.
-        Some(Action::Cull(_)) if working => {
+        Some(Action::Cull(..)) if working => {
             let pull = (t * 4.0).sin() * 0.05;
             (vec2(0.28, 0.40 + pull), vec2(0.38, 0.36 + pull))
         }
+        // Траву держат на виду, чтобы разглядели.
+        Some(Action::Show(..)) if working => (vec2(0.30, 0.74), vec2(0.42, 1.08 + (t * 2.0).sin() * 0.02)),
         // Поют над больным, подняв ладони.
         Some(Action::Cure(_, _, Remedy::Chant)) if working => {
             let lift = (t * 1.6).sin() * 0.05;
@@ -902,9 +904,20 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
             produce::pail(pen, at, size, look)
         }
         Some((Item::Herb(h), _)) => {
-            let given = s.work > 0 && matches!(s.plan.front(), Some(Action::Cure(id, ..)) if *id != s.id);
+            let given = s.work > 0
+                && matches!(s.plan.front(), Some(Action::Cure(id, ..) | Action::Show(id, ..)) if *id != s.id);
             let at = if given { vec2(0.46, 0.84) } else { vec2(0.24, 0.72) };
             produce::herb(pen, at, 0.34, h, 0.0, look)
+        }
+        // Пучок держат за перевязку.
+        Some((Item::Sheaf(h), _)) => {
+            let at = match s.plan.front() {
+                Some(Action::Show(..)) if s.work > 0 => vec2(0.45, 1.09),
+                Some(Action::Cure(id, ..)) if s.work > 0 && *id != s.id => vec2(0.47, 0.86),
+                Some(Action::Cure(..)) if s.work > 0 => vec2(0.25, 1.00),
+                _ => vec2(0.24, 0.78),
+            };
+            produce::sheaf(pen, at, 0.32, h, 1.0, look)
         }
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),

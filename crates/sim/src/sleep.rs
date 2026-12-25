@@ -75,6 +75,7 @@ impl Action {
             Action::Plead(crate::custom::Way::Song | crate::custom::Way::Dance) => 3,
             Action::Consult(_)
             | Action::Complain(_)
+            | Action::Show(..)
             | Action::Extract(..)
             | Action::Cook
             | Action::Boil

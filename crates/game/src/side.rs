@@ -27,6 +27,8 @@ pub struct Side {
     pub vats: Vec<Vat>,
     pub racks: Vec<Rack>,
     pub airing: Vec<Airing>,
+    /// Пучки травы на жерди и насколько они высохли.
+    pub hanging: Vec<(tlr_sim::Herb, f32)>,
     pub smoke: Smoke,
     pub coaled: bool,
 }
@@ -54,6 +56,7 @@ impl Side {
             vats: world.vats().to_vec(),
             racks: world.racks().to_vec(),
             airing: world.airing().to_vec(),
+            hanging: world.hanging(),
             smoke: world.smoke(),
             coaled: world.coaled(),
         }

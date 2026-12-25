@@ -42,6 +42,8 @@ pub struct Yard {
     pub mound: Option<Mound>,
     /// Палки с плодами у костра.
     pub racks: Vec<Rack>,
+    /// Пучки травы, которые сохнут на жерди.
+    pub(crate) sheaves: Vec<crate::Sheaf>,
     pub airing: Vec<Airing>,
     pub vats: Vec<Vat>,
     pub(crate) drum: Option<crate::drum::Drum>,
@@ -72,6 +74,7 @@ impl Yard {
             kiln: None,
             mound: None,
             racks: Vec::new(),
+            sheaves: Vec::new(),
             airing: Vec::new(),
             vats: Vec::new(),
             drum: None,

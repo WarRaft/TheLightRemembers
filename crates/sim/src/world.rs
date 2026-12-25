@@ -306,6 +306,10 @@ pub struct Stats {
     pub healers: u32,
     pub pleas: u32,
     pub doctored: u32,
+    /// Сколько стеблей завяло в запасе, сколько пучков повесили сушиться и сколько раз показали, чем лечить.
+    pub withered: u32,
+    pub hung: u32,
+    pub shown: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -6536,5 +6540,116 @@ mod tests {
         let mut own = Vec::new();
         world.weigh_cures(0, &mut own);
         assert!(own.is_empty(), "пока ждёт лекаря, сам не пробует");
+    }
+
+    /// Палата, где второй прослыл лекарем и верит в круглолистную траву от живота.
+    fn practice() -> World {
+        use crate::{Ail, Herb, Remedy};
+        let mut world = ward();
+        world.settlers[1].heals = true;
+        world.believe(1, Remedy::Herb(Herb::Round), Ail::Belly, true);
+        world.settlers[1].physic.credos[0].faith = 0.8;
+        world
+    }
+
+    fn days(world: &World, i: usize) -> Vec<Goal> {
+        let mut options = Vec::new();
+        world.weigh_days(i, &mut options);
+        options.into_iter().map(|o| o.0).collect()
+    }
+
+    #[test]
+    fn a_healer_puts_herbs_by_and_hangs_them_only_after_learning_how() {
+        use crate::Herb;
+        for wise in [false, true] {
+            let mut world = practice();
+            // Вешать сушить догадываются не сразу, поэтому в первом случае догадку не ждут.
+            if wise {
+                world.settlers[1].realize(Truth::HerbsKeep, Source::Seen);
+            }
+            assert!(days(&world, 1).is_empty(), "травы рядом нет");
+            let spot = Hex::new(1, 1);
+            let tile = world.tiles.get_mut(&spot).unwrap();
+            (tile.sprig, tile.growth) = (Some(Herb::Round), GROWTH_MAX);
+            tile.soils = vec![crate::soil::Cube { matter: Matter::Turf, grade: 1 }];
+            assert!(days(&world, 0).is_empty(), "готовится только лекарь");
+            assert_eq!(days(&world, 1), [Goal::PutBy(Herb::Round)]);
+            world.settlers[1].goal = Goal::PutBy(Herb::Round);
+            let plan = world.plan(&world.settlers[1], Goal::PutBy(Herb::Round)).unwrap();
+            let place = if wise { crate::plan::Into::Line } else { crate::plan::Into::Stock };
+            assert!(
+                matches!(plan.back(), Some(Action::Put(Item::Herb(Herb::Round), _, to)) if *to == place),
+                "{plan:?}"
+            );
+            until(&mut world, 3_000, "трава дома", |w| w.herbs(Herb::Round) > 0 || !w.sheaves().is_empty());
+            assert_eq!(world.stats.hung > 0, wise);
+        }
+    }
+
+    #[test]
+    fn a_hung_bunch_dries_by_the_fire_and_never_withers() {
+        use crate::{Ail, Herb, Remedy};
+        let mut world = practice();
+        world.lamps[0].fuel = 0.0;
+        assert!(!world.hang_herb(1, Herb::Round, 2), "без огня не сушат");
+        world.lamps[0].fuel = 25.0;
+        assert!(world.hang_herb(1, Herb::Round, 2));
+        *world.stock_mut(Item::Herb(Herb::Star)) = 20;
+        for _ in 0..60_000 {
+            world.tick += 1;
+            world.spoil();
+        }
+        assert!(world.sheaves().is_empty());
+        assert_eq!((world.stock(Item::Sheaf(Herb::Round)), world.stock(Item::Herb(Herb::Star))), (2, 0));
+        assert_eq!((world.stats.withered, world.hanging().len()), (20, 1));
+        // Сушёная лечит, как свежая.
+        world.settlers[0].gut = 60.0;
+        world.settlers[1].goal = Goal::Idle;
+        until(&mut world, 3_000, "лечение сушёной травой", |w| {
+            w.settlers[0].treated() == Some(Remedy::Herb(Herb::Round))
+        });
+        assert!(world.settlers[0].physic.cure.is_some_and(|c| c.ail == Ail::Belly));
+        assert_eq!(world.stock(Item::Herb(Herb::Round)), 0);
+    }
+
+    #[test]
+    fn withered_herbs_teach_those_who_needed_them() {
+        let mut world = practice();
+        world.settlers[0].pos = Hex::new(9, 0);
+        world.settlers[1].pos = Hex::new(1, 0);
+        world.settlers[1].realize(Truth::Dries, Source::Seen);
+        world.herbs_withered(1);
+        assert!(world.settlers[1].holds(Truth::HerbsKeep), "кто сушил плоды, догадается сразу");
+        let mut world = practice();
+        for s in &mut world.settlers {
+            s.pos = Hex::new(1, 0);
+        }
+        let mut n = 0;
+        while !world.settlers[1].holds(Truth::HerbsKeep) {
+            world.tick += 50;
+            world.herbs_withered(1);
+            n += 1;
+            assert!(n < 60);
+        }
+        let mut world = ward();
+        (0..60).for_each(|_| world.herbs_withered(1));
+        assert!(!world.settlers.iter().any(|s| s.holds(Truth::HerbsKeep)), "кому трава не нужна, тому всё равно");
+    }
+
+    #[test]
+    fn a_healer_shows_the_herb_to_someone_who_never_heard_of_it() {
+        use crate::{Ail, Herb, Remedy};
+        let mut world = practice();
+        let remedy = Remedy::Herb(Herb::Round);
+        assert!(days(&world, 1).is_empty(), "показать нечего");
+        *world.stock_mut(Item::Sheaf(Herb::Round)) = 4;
+        world.settlers[1].realize(Truth::HerbsKeep, Source::Seen);
+        let id = world.settlers[0].id;
+        assert_eq!(days(&world, 1), [Goal::Show(id, Herb::Round, Ail::Belly)]);
+        until(&mut world, 6_000, "урок", |w| w.stats.shown > 0);
+        // Показанному верят больше, чем рассказанному.
+        assert!((world.settlers[0].credits(remedy, Ail::Belly) - 0.64).abs() < 0.01);
+        assert!(world.settlers[0].holds(Truth::HerbsKeep));
+        assert!(!days(&world, 1).iter().any(|g| matches!(g, Goal::Show(..))), "второй раз не учат");
     }
 }

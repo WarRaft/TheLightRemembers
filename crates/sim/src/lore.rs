@@ -275,7 +275,7 @@ impl Fuel {
             Item::Cube(Matter::Brick) => Some(Fuel::Brick),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Lamp | Item::Brew(_) | Item::Water | Item::Herb(_) => None,
+            Item::Lamp | Item::Brew(_) | Item::Water | Item::Herb(_) | Item::Sheaf(_) => None,
         }
     }
 
@@ -376,6 +376,8 @@ pub enum Truth {
     TiredCuts,
     /// О ком заботятся, тот выздоравливает скорее.
     CareHeals,
+    /// Пучок травы, высохший у огня, не вянет.
+    HerbsKeep,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -398,7 +400,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 66] = [
+    pub const VITAL: [Truth; 67] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -457,6 +459,7 @@ impl Truth {
         Truth::WashHeals,
         Truth::TiredCuts,
         Truth::CareHeals,
+        Truth::HerbsKeep,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -576,6 +579,7 @@ impl Truth {
             Truth::DirtFesters => ("грязная рана", "краснеет и горит"),
             Truth::WashHeals => ("промытая рана", "заживает чисто"),
             Truth::TiredCuts => ("усталая рука", "срывается и режется"),
+            Truth::HerbsKeep => ("пучок травы у огня", "сохнет и не вянет"),
             Truth::CareHeals => ("больной под присмотром", "выздоравливает скорее"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),

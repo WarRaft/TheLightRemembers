@@ -387,6 +387,7 @@ impl World {
             self.weigh_nursing(i, &mut options);
             self.weigh_cures(i, &mut options);
             self.weigh_plea(i, &mut options);
+            self.weigh_days(i, &mut options);
             self.weigh_treat(i, &mut options);
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> = (0..PASTIMES.len())

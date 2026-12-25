@@ -130,6 +130,8 @@ pub struct Physic {
     pub(crate) plea: Option<crate::healer::Plea>,
     /// Прослыл ли лекарем хоть раз.
     pub(crate) famed: bool,
+    /// Когда в последний раз показывал кому-то траву.
+    pub(crate) shown_at: Option<u64>,
 }
 
 impl Credo {
@@ -172,6 +174,17 @@ impl Settler {
         self.credo(remedy, ail).map_or(0.0, |c| c.faith)
     }
 
+    /// Есть ли у него своё мнение об этом средстве.
+    pub(crate) fn has_view(&self, remedy: Remedy, ail: Ail) -> bool {
+        self.credo(remedy, ail).is_some()
+    }
+
+    /// Какой траве верит от этой болезни крепче всего, есть она под рукой или нет.
+    pub(crate) fn best_herb(&self, ail: Ail) -> Option<Herb> {
+        let known = self.physic.credos.iter().filter(|c| c.ail == ail && c.faith >= HUNCH && c.herb().is_some());
+        known.max_by(|a, b| a.faith.total_cmp(&b.faith)).and_then(|c| c.herb())
+    }
+
     /// Что от чего помогает, по мнению этого человека.
     pub fn cures(&self) -> impl Iterator<Item = (&'static str, Remedy, Ail)> + '_ {
         let known = self.physic.credos.iter().filter(|c| c.faith >= HUNCH);
@@ -212,7 +225,7 @@ impl World {
     /// Под рукой ли это средство.
     fn at_hand(&self, s: &Settler, remedy: Remedy) -> bool {
         match remedy {
-            Remedy::Herb(h) => self.stock(Item::Herb(h)) > 0 || self.herb_near(s, h).is_some(),
+            Remedy::Herb(h) => self.herbs(h) > 0 || self.herb_near(s, h).is_some(),
             Remedy::Chant => s.song.is_some(),
         }
     }
@@ -238,7 +251,7 @@ impl World {
     /// Какую траву попробовать: ту, что пробовали меньше всего, а из них ближнюю.
     pub(crate) fn untried(&self, s: &Settler, ail: Ail) -> Option<Herb> {
         let reach = |h: Herb| {
-            if self.stock(Item::Herb(h)) > 0 { Some(0) } else { self.herb_near(s, h).map(|at| at.distance(s.pos)) }
+            if self.herbs(h) > 0 { Some(0) } else { self.herb_near(s, h).map(|at| at.distance(s.pos)) }
         };
         let tries = |h: Herb| s.credo(Remedy::Herb(h), ail).map_or(0, |c| c.tries);
         let near = Herb::ALL.into_iter().filter_map(|h| reach(h).map(|d| (h, d)));
@@ -306,7 +319,9 @@ impl World {
             return None;
         }
         let ticks = match remedy {
-            Remedy::Herb(h) if self.settlers[i].carried(Item::Herb(h)) == 0 => return None,
+            Remedy::Herb(h) if ![Item::Herb(h), Item::Sheaf(h)].iter().any(|&k| self.settlers[i].carried(k) > 0) => {
+                return None;
+            }
             Remedy::Herb(_) => DOSE_TICKS,
             Remedy::Chant if self.settlers[i].song.is_none() => return None,
             Remedy::Chant => CHANT_TICKS,
@@ -428,8 +443,13 @@ impl World {
         best.map(|c| (c.remedy, c.ail))
     }
 
-    pub(crate) fn teach_cure(&mut self, from: usize, to: usize, (remedy, ail): (Remedy, Ail)) {
-        let faith = HEARSAY * self.settlers[from].credits(remedy, ail);
+    pub(crate) fn teach_cure(&mut self, from: usize, to: usize, cure: (Remedy, Ail)) {
+        self.pass_cure(from, to, cure, HEARSAY);
+    }
+
+    /// Передать знание о средстве; `share` — какая доля веры дойдёт.
+    pub(crate) fn pass_cure(&mut self, from: usize, to: usize, (remedy, ail): (Remedy, Ail), share: f32) {
+        let faith = share * self.settlers[from].credits(remedy, ail);
         self.settlers[to].physic.credos.push(Credo { remedy, ail, faith, tries: 0 });
         self.stats.taught += 1;
         let (name, pupil) = (self.settlers[from].name, self.settlers[to].name);

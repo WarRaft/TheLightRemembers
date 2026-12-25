@@ -222,6 +222,17 @@ fn fire(world: &World, hex: Hex) -> Lines {
         0 => lines.push("На палках сохнут плоды".into()),
         _ => lines.push("На палках плоды, их пора снимать".into()),
     }
+    if !world.hanging().is_empty() {
+        let drying = !world.sheaves().is_empty();
+        lines.push(
+            if drying {
+                "На жерди сохнет трава"
+            } else {
+                "На жерди висит сушёная трава"
+            }
+            .into(),
+        );
+    }
     for vat in world.vats() {
         lines.push(
             if vat.done < 1.0 {
@@ -482,9 +493,9 @@ pub fn stocked(world: &World, item: Item) -> Lines {
             lines.push(format!("Из такого: {} плод", kind.label()));
             &[Truth::Foams, Truth::Brew]
         }
-        Item::Herb(h) => {
+        Item::Herb(h) | Item::Sheaf(h) => {
             lines.extend(remedy(world, h));
-            &[]
+            &[Truth::HerbsKeep]
         }
         Item::Fruit(_) | Item::Stew(_) | Item::Water => &[],
     };

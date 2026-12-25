@@ -830,10 +830,14 @@ impl View {
                     self.draw_plant(p, camera.zoom, hex, tile, light);
                 }
                 Thing::Fire(side, level) => {
+                    let (pen, look) = (Pen::new(p, camera.zoom), self.look(side.pos));
+                    // Жердь с травой стоит за огнём.
+                    if !side.hanging.is_empty() {
+                        pen.trace(look.ink(), |pen| produce::line(pen, vec2(0.0, 0.42), &side.hanging, look));
+                    }
                     self.draw_fire(p, camera.zoom, level, side);
                     self.draw_crockery(world, p, camera.zoom, side);
                     // Палки стоят вокруг огня и склоняются к нему.
-                    let (pen, look) = (Pen::new(p, camera.zoom), self.look(side.pos));
                     for vat in &side.vats {
                         // У тёплого бока, в самых углях или поодаль, в тени.
                         let far = [1.16, 0.40, 1.62][vat.ways[1] as usize % 3];
@@ -1788,6 +1792,7 @@ impl View {
                 | Action::Rouse(id)
                 | Action::Consult(id)
                 | Action::Complain(id)
+                | Action::Show(id, ..)
                 | Action::Confront(id)
                 | Action::Apologize(id)
                 | Action::Persuade(id, _)
@@ -1811,7 +1816,7 @@ impl View {
             | Action::Drink(h)
             | Action::Scoop(_, h)
             | Action::Wash(Some(h))
-            | Action::Cull(h)
+            | Action::Cull(_, h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)

@@ -41,6 +41,8 @@ pub enum Into {
     Mound(Hex),
     /// На палку у костра.
     Rack,
+    /// На жердь у костра, пучком.
+    Line,
     /// В бамбук, бродить.
     Vat,
     /// Гнилое в землю.
@@ -109,6 +111,8 @@ pub enum Action {
     Consult(u32),
     /// Рассказать лекарю, что болит.
     Complain(u32),
+    /// Показать траву и сказать, от чего она.
+    Show(u32, crate::Herb, Ail),
     /// Положить дар духу.
     Offer(Item, Hex),
     /// Открыть перебродившее.
@@ -213,7 +217,7 @@ pub enum Action {
     /// Зачерпнуть кипячёной, чтобы отнести.
     Ladle,
     /// Сорвать приметную траву.
-    Cull(Hex),
+    Cull(crate::Herb, Hex),
     /// Лечить этим средством от этой болезни.
     Cure(u32, Ail, Remedy),
     /// Помочь больному.
@@ -368,6 +372,7 @@ impl Sketch<'_> {
             Action::Scoop(..) | Action::Ladle => self.carry = Some((Item::Water, 1)),
             Action::Nurse(_, Aid::Drink(_) | Aid::Wash(_)) => self.carry = None,
             Action::Cure(..) => self.carry = None,
+            Action::Cull(herb, _) => self.carry = Some((Item::Herb(herb), crate::herb::SPRIGS)),
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
@@ -461,13 +466,14 @@ impl Action {
             | Action::Persuade(id, _)
             | Action::Consult(id)
             | Action::Complain(id)
+            | Action::Show(id, ..)
             | Action::Comfort(id) => {
                 vec![Fact::Beside(Who::Person(id))]
             }
             Action::Give(id) | Action::Nurse(id, Aid::Drink(_) | Aid::Wash(_)) => vec![Fact::Beside(Who::Person(id))],
             // Насколько близко подсесть, решает цель.
             Action::Nurse(_, Aid::Sit) | Action::Cure(..) => vec![],
-            Action::Cull(hex) => vec![Fact::HandsFree, Fact::Near(hex, 0)],
+            Action::Cull(_, hex) => vec![Fact::HandsFree, Fact::Near(hex, 0)],
             Action::Ladle => vec![Fact::HandsFree, by_fire],
             Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, by_fire],
@@ -566,7 +572,9 @@ impl Action {
             Action::Go { .. } | Action::Approach(_) | Action::Linger | Action::Settle(_) => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) | Action::Attend(_) => Slots::LEGS.and(Slots::HEAD),
-            Action::Offer(..) | Action::Consult(_) | Action::Complain(_) | Action::Plead(_) => Slots::ALL,
+            Action::Offer(..) | Action::Consult(_) | Action::Complain(_) | Action::Show(..) | Action::Plead(_) => {
+                Slots::ALL
+            }
             Action::Take(..) | Action::Arm | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Extract(..)
@@ -615,7 +623,7 @@ impl Action {
             | Action::Boil
             | Action::Sip
             | Action::Ladle
-            | Action::Cull(_)
+            | Action::Cull(..)
             | Action::Wash(_)
             | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
@@ -722,6 +730,7 @@ impl Action {
             Action::Attend(_) => "осмотреть",
             Action::Consult(_) => "спросить о духе:",
             Action::Complain(_) => "просить лечения:",
+            Action::Show(..) => "показать траву:",
             Action::Plead(_) => "просить",
             Action::Offer(..) => "положить",
             Action::Struggle => "вырываться",
@@ -737,7 +746,7 @@ impl Action {
             Action::Apologize(_) => "просить",
             Action::Persuade(..) => "уговаривать",
             Action::Comfort(_) => "обнять",
-            Action::Cull(_) => "сорвать",
+            Action::Cull(..) => "сорвать",
             Action::Cure(_, _, Remedy::Chant) => "отпевать",
             Action::Cure(..) => "лечить",
             Action::Ladle => "зачерпнуть",
@@ -771,6 +780,7 @@ impl Action {
                     Into::Kiln(_) => "печь",
                     Into::Mound(_) => "кучу",
                     Into::Rack => "палку у костра",
+                    Into::Line => "жердь у костра",
                     Into::Vat => "бамбук",
                     Into::Soil(_) => "землю",
                     Into::Hearth => "кладку у костра",
@@ -829,7 +839,8 @@ impl Action {
             | Action::Talk(_, id)
             | Action::Rouse(id)
             | Action::Consult(id)
-            | Action::Complain(id) => name(id),
+            | Action::Complain(id)
+            | Action::Show(id, ..) => name(id),
             Action::Approach(Who::Shade(_)) | Action::Strike(_) | Action::Seize(_) => "тень".into(),
             Action::PickUp(_) => "мех".into(),
             Action::Sew(wear) | Action::PutOn(wear) | Action::Air(wear) => wear.label().into(),
@@ -862,7 +873,7 @@ impl Action {
             | Action::Encore(id)
             | Action::Chant(id)
             | Action::Lull(id) => name(id),
-            Action::Cull(_) => "приметную траву".into(),
+            Action::Cull(..) => "приметную траву".into(),
             Action::Cure(id, _, _) => name(id),
             Action::Ladle => "кипячёной воды".into(),
             Action::Nurse(id, Aid::Wash(_)) => format!("рану: {}", name(id)),
@@ -1000,7 +1011,14 @@ impl World {
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Cube(Matter::Brick) => return None,
-                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char | Item::Water | Item::Herb(_) => {
+                Item::Stew(_)
+                | Item::Brew(_)
+                | Item::Oil
+                | Item::Lamp
+                | Item::Char
+                | Item::Water
+                | Item::Herb(_)
+                | Item::Sheaf(_) => {
                     return None;
                 }
             })],
@@ -1145,6 +1163,20 @@ impl World {
             }
             Goal::Plead(way) => vec![Fact::Done(Action::Plead(way))],
             Goal::Complain(id) => vec![Fact::Done(Action::Complain(id))],
+            Goal::PutBy(herb) => {
+                let held = s.carried(Item::Herb(herb));
+                let cull = if held > 0 { None } else { Some(Action::Cull(herb, self.herb_near(s, herb)?)) };
+                let n = if held > 0 { held } else { crate::herb::SPRIGS };
+                let put = Action::Put(Item::Herb(herb), n, self.herb_place(s));
+                cull.into_iter().chain([put]).map(Fact::Done).collect()
+            }
+            Goal::Hang(herb) => {
+                let n = (self.stock(Item::Herb(herb)) + s.carried(Item::Herb(herb))).min(crate::herb::SPRIGS);
+                vec![Fact::Done(Action::Put(Item::Herb(herb), n, Into::Line))]
+            }
+            Goal::Show(id, herb, ail) => {
+                vec![Fact::Holding(self.herb_item(s, herb)?, 1), Fact::Done(Action::Show(id, herb, ail))]
+            }
             Goal::Consult(id) => vec![Fact::Done(Action::Consult(id))],
             Goal::Offer(item, hex) => vec![Fact::Done(Action::Offer(item, hex))],
             Goal::Shout => vec![Fact::Done(Action::Shout)],
@@ -1175,10 +1207,10 @@ impl World {
             Goal::Cure(id, ail, remedy) => {
                 let get = match remedy {
                     Remedy::Chant => Fact::HandsFree,
-                    Remedy::Herb(h) if self.stock(Item::Herb(h)) + s.carried(Item::Herb(h)) > 0 => {
-                        Fact::Holding(Item::Herb(h), 1)
-                    }
-                    Remedy::Herb(h) => Fact::Done(Action::Cull(self.herb_near(s, h)?)),
+                    Remedy::Herb(h) => match self.herb_item(s, h) {
+                        Some(item) => Fact::Holding(item, 1),
+                        None => Fact::Done(Action::Cull(h, self.herb_near(s, h)?)),
+                    },
                 };
                 let by = (id != s.id).then_some(Fact::Beside(Who::Person(id)));
                 [get].into_iter().chain(by).chain([Fact::Done(Action::Cure(id, ail, remedy))]).collect()

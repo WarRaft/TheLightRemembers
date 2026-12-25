@@ -252,7 +252,7 @@ impl World {
                 if trying && !labour(work, WATCH_FIRE_TICKS) {
                     return Going;
                 }
-                if matches!(into, Into::Rack | Into::Vat) && !labour(work, SLICE_TICKS) {
+                if matches!(into, Into::Rack | Into::Line | Into::Vat) && !labour(work, SLICE_TICKS) {
                     return Going;
                 }
                 let progress = self.put(i, item, n, into);
@@ -1182,7 +1182,7 @@ impl World {
                 self.settlers[i].carry = Some((Item::Water, 1));
                 Done
             }
-            Action::Cull(hex) => {
+            Action::Cull(_, hex) => {
                 if !labour(work, crate::herb::CULL_TICKS) {
                     return Going;
                 }
@@ -1287,6 +1287,18 @@ impl World {
                     return Going;
                 }
                 if self.complain(i, id) { Done } else { Failed }
+            }
+            Action::Show(id, herb, ail) => {
+                let Some(j) = self.listener(i, id) else { return Failed };
+                if *work == 0 {
+                    let (me, until) = (self.settlers[i].id, self.tick + crate::sheaf::SHOW_TICKS as u64 + 2);
+                    self.settlers[i].speech = Some(("Смотри, вот эта помогает", self.tick + 45));
+                    self.settlers[j].listening = Some((me, until));
+                }
+                if !labour(work, crate::sheaf::SHOW_TICKS) {
+                    return Going;
+                }
+                if self.show_herb(i, j, herb, ail) { Done } else { Failed }
             }
             Action::Consult(id) => {
                 let Some(j) = self.listener(i, id) else { return Failed };
@@ -1691,6 +1703,12 @@ impl World {
             Into::Rack => {
                 let Item::Fruit(f) = item else { return Failed };
                 if !self.hang(i, f, n) {
+                    return Failed;
+                }
+            }
+            Into::Line => {
+                let Item::Herb(h) = item else { return Failed };
+                if !self.hang_herb(i, h, n) {
                     return Failed;
                 }
             }
