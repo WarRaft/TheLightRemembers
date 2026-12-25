@@ -772,6 +772,8 @@ pub struct Settler {
     pub(crate) dark_seen: Option<(f32, usize, f32, u32)>,
     /// Какой густой помнит черноту у кромки и сколько тогда было брошено земли и поглощено людей.
     pub(crate) edge_seen: Option<(f32, f32, u32)>,
+    /// Болен и притом голоден или замёрз: тает на глазах.
+    pub sapped: Option<crate::Sap>,
     /// Живот: 0 — здоров, 100 — совсем плохо.
     pub gut: f32,
     /// Сколько накопилось от гнилого и от стоячей воды, пока не отпустило.
@@ -973,6 +975,7 @@ impl Settler {
             seen: Vec::new(),
             dark_seen: None,
             edge_seen: None,
+            sapped: None,
             gut: 0.0,
             rot_dose: 0.0,
             pool_dose: 0.0,

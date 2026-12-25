@@ -274,7 +274,7 @@ impl World {
         let burning_out = s.torch < way_home && !s.heedless();
         // Слабость от голода дома не пройдёт, если там пусто.
         let frail = s.health < 40.0 && !self.starving(s);
-        if !safe && !out && (burning_out || frail || chill > 0.8) {
+        if !safe && !out && (burning_out || frail || chill > 0.8 || s.sapped == Some(crate::Sap::Cold)) {
             options.push((Goal::Return, 5.0));
             return options;
         }

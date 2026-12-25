@@ -57,6 +57,13 @@ impl Aid {
     }
 }
 
+/// Что вместе с болезнью уносит силы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sap {
+    Hunger,
+    Cold,
+}
+
 /// Как идёт нынешняя болезнь: сколько заботы сейчас и сколько её было.
 #[derive(Clone, Debug, Default)]
 pub struct Care {
@@ -91,6 +98,16 @@ impl World {
     /// Во сколько раз быстрее отпускает болезнь того, о ком заботятся.
     pub(crate) fn nursed(&self, i: usize) -> f32 {
         1.0 + self.law(Law::CareHelps) * self.settlers[i].care.now
+    }
+
+    /// Сколько здоровья за тик уносит болезнь вместе с голодом или холодом, и что из них хуже.
+    /// Сытого и согретого болезнь не губит никогда, а уход бережёт силы.
+    pub(crate) fn sapping(&self, i: usize) -> Option<(Sap, f32)> {
+        let (s, brink) = (&self.settlers[i], self.law(Law::IllBrink));
+        let press = |need: f32| (need - brink).max(0.0) / (100.0 - brink);
+        let (hunger, cold) = (press(s.hunger), press(s.chill));
+        let toll = self.law(Law::IllSaps) * s.illness() / 100.0 * (hunger + cold) / self.nursed(i);
+        (toll > 0.0).then_some((if hunger >= cold { Sap::Hunger } else { Sap::Cold }, toll))
     }
 
     /// Несёт ли кто-нибудь этому человеку именно это.
@@ -139,6 +156,8 @@ impl World {
         for o in self.settlers.iter().filter(|o| o.id != s.id && o.ailing() && o.pos.distance(s.pos) <= NEAR) {
             let regard = self.regard(s.id, o.id);
             let warmth = nature + (regard.liking + regard.trust) / 400.0 + 0.1 * o.illness() / 100.0;
+            // Видно, что человек тает: откладывать нельзя.
+            let warmth = warmth + if o.sapped.is_some() { 0.15 } else { 0.0 };
             let mut offer = |aid: Aid, pull: f32| {
                 if self.welcomes(o, aid) && !self.expects(o.id, aid) {
                     options.push((Goal::Nurse(o.id, aid), pull));

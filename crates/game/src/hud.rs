@@ -14,8 +14,8 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Settler, Slots, Tool, Truth, Wear, World,
-    world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Sap, Settler, Slots, Tool, Truth, Wear,
+    World, world,
 };
 
 use crate::figure;
@@ -570,6 +570,7 @@ impl Hud {
                 let ills = ills
                     + (s.wound.is_some() || s.scars > 0) as u32
                     + helpers(world, s).is_some() as u32
+                    + s.sapped.is_some() as u32
                     + s.treated().is_some() as u32;
                 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32 + 21.0 * ills as f32
             }
@@ -756,6 +757,14 @@ impl Hud {
                 format!("Шрамов на руках: {}", s.scars)
             };
             self.text(&line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
+        if let Some(sap) = s.sapped {
+            let line = match sap {
+                Sap::Hunger => "Тает на глазах: болеет и голодает",
+                Sap::Cold => "Тает на глазах: болеет и мёрзнет",
+            };
+            self.text(line, x, y + 4.0, 15.0, FLAME);
             y += 20.0;
         }
         if let Some(remedy) = s.treated() {

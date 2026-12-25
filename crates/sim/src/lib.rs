@@ -71,7 +71,7 @@ pub mod yard;
 
 pub use body::Slots;
 pub use brew::Vat;
-pub use care::Aid;
+pub use care::{Aid, Sap};
 pub use craft::{Aspect, Craft, Knack};
 pub use damp::Airing;
 pub use fruit::{Food, Fruit, Kind};

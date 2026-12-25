@@ -939,6 +939,7 @@ impl World {
         let recovery = self.repose(&self.settlers[i]);
         let (warmth, soggy) = (self.warmth(&self.settlers[i]), crate::damp::soggy(&self.settlers[i]));
         let drying = World::drying_rate(safe, by_fire);
+        let sapping = self.sapping(i);
         let s = &mut self.settlers[i];
         let rise = |need: &mut f32, rate: f32| *need = (*need + rate).clamp(0.0, 100.0);
 
@@ -977,7 +978,11 @@ impl World {
         s.torch = s.torch.saturating_sub(1);
         let suffering = (s.hunger >= 100.0) as u32 + (s.chill >= 100.0) as u32;
         s.health += if suffering > 0 { -0.12 * suffering as f32 } else { 0.05 };
-        s.health = s.health.min(100.0);
+        s.health = (s.health - sapping.map_or(0.0, |x| x.1)).min(100.0);
+        if s.sapped.is_none() && sapping.is_some() && !asleep {
+            s.speech = Some(("Совсем сил нет…", now + 40));
+        }
+        s.sapped = sapping.map(|x| x.0);
         if safe && s.fear > 20 {
             // Из тьмы к огню — и она отстала.
             s.realize(Truth::FireParts, Source::Seen);
@@ -6433,5 +6438,47 @@ mod tests {
         };
         assert_eq!(thanked(false), 0);
         assert!((3..60).contains(&thanked(true)));
+    }
+
+    #[test]
+    fn illness_kills_only_together_with_hunger_or_cold() {
+        use crate::Sap;
+        // Сколько тиков проживёт с такими бедами; `None` — живёт дальше.
+        let lasts = |gut: f32, hunger: f32, chill: f32, care: f32| {
+            let mut world = ward();
+            for k in 0..4_000 {
+                let s = &mut world.settlers[0];
+                (s.gut, s.hunger, s.chill, s.care.now) = (gut, hunger, chill, care);
+                world.live(0);
+                if world.settlers[0].health <= 0.0 {
+                    return Some((k, world.settlers[0].sapped));
+                }
+            }
+            None
+        };
+        assert_eq!(lasts(100.0, 60.0, 60.0, 0.0), None, "сама болезнь не губит");
+        assert_eq!(lasts(0.0, 98.0, 98.0, 0.0), None, "здоровый терпит до предела");
+        let healthy = lasts(0.0, 100.0, 0.0, 0.0).unwrap();
+        let (ill, tended) = (lasts(80.0, 100.0, 0.0, 0.0).unwrap(), lasts(80.0, 100.0, 0.0, 1.0).unwrap());
+        assert_eq!((healthy.1, ill.1), (None, Some(Sap::Hunger)));
+        assert!(ill.0 < tended.0 && tended.0 < healthy.0, "{ill:?} {tended:?} {healthy:?}");
+        assert_eq!(lasts(80.0, 0.0, 100.0, 0.0).unwrap().1, Some(Sap::Cold));
+        let mut world = ward();
+        (world.settlers[0].sapped, world.settlers[0].health) = (Some(Sap::Cold), 0.0);
+        world.part();
+        assert_eq!(world.fallen[0].cause, "болезнь и холод");
+    }
+
+    #[test]
+    fn people_hurry_to_a_fading_patient() {
+        let pull = |sapped: Option<crate::Sap>| {
+            let mut world = ward();
+            let s = &mut world.settlers[0];
+            (s.gut, s.hunger, s.sapped) = (60.0, 90.0, sapped);
+            let mut options = Vec::new();
+            world.weigh_nursing(1, &mut options);
+            options.into_iter().map(|o| o.1).fold(0.0, f32::max)
+        };
+        assert!(pull(Some(crate::Sap::Hunger)) > pull(None) && pull(None) > 0.0);
     }
 }

@@ -149,7 +149,7 @@ impl World {
             }
             let weak = o.hunger > 70.0 && (o.health < 70.0 || o.outburst.is_some() || o.strain > TROUBLED);
             // Больного кормят, не дожидаясь, пока оголодает.
-            let weak = weak || o.ailing() && o.hunger > 45.0 && o.goal.leisurely();
+            let weak = weak || o.ailing() && o.hunger > 45.0 && (o.goal.leisurely() || o.sapped.is_some());
             if weak
                 && s.hunger < 60.0
                 && self.treat_for(s, o, false).is_some()
@@ -157,7 +157,8 @@ impl World {
                 && o.goal != Goal::Eat
             {
                 // В беде кормят и тех, кого не любят.
-                options.push((Goal::Feed(o.id), 0.7 + kind));
+                let urgent = if o.sapped.is_some() { 0.15 } else { 0.0 };
+                options.push((Goal::Feed(o.id), 0.7 + kind + urgent));
             }
         }
     }

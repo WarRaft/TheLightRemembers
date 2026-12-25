@@ -353,14 +353,18 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     head
 }
 
-/// Цвет лица: больной животом бледен до зелени.
+/// Цвет лица: больной животом бледен до зелени, а кто тает на глазах, тот сер.
 fn complexion(s: &Settler, skin: Color) -> Color {
+    let mix = |from: Color, to: [f32; 3], k: f32| {
+        let part = |a: f32, b: f32| a + (b - a) * k;
+        Color::new(part(from.r, to[0]), part(from.g, to[1]), part(from.b, to[2]), 1.0)
+    };
+    // Кто тает, у того кровь отлила от лица.
+    let skin = if s.sapped.is_some() { mix(skin, [0.70, 0.70, 0.70], 0.4) } else { skin };
     if s.gut < tlr_sim::gut::GRIPE {
         return skin;
     }
-    let ill = 0.30 + 0.25 * s.gut / 100.0;
-    let mix = |a: f32, b: f32| a + (b - a) * ill;
-    Color::new(mix(skin.r, 0.66), mix(skin.g, 0.80), mix(skin.b, 0.50), 1.0)
+    mix(skin, [0.66, 0.80, 0.50], 0.30 + 0.25 * s.gut / 100.0)
 }
 
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
@@ -384,6 +388,13 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
 
     // Еда не по вкусу кривит лицо, любимая его освещает.
     let sour = s.relish.map(|r| !r.likes);
+
+    if s.sapped.is_some() {
+        // Запавшие глаза.
+        for x in EYES {
+            pen.oval(vec2(x, EYE_LINE - 0.022), vec2(0.045, 0.040), darker(skin, 0.68));
+        }
+    }
 
     for x in EYES {
         let eye = vec2(x, EYE_LINE);

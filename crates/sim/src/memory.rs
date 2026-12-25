@@ -95,6 +95,8 @@ impl World {
     pub(crate) fn mourn(&mut self, dead: Settler) {
         let (cause, news) = match &dead {
             s if s.fear >= FEAR_MAX => ("тьма", "тьма выпила жизнь"),
+            s if s.sapped == Some(crate::Sap::Hunger) => ("болезнь и голод", "болезнь и голод отняли последние силы"),
+            s if s.sapped == Some(crate::Sap::Cold) => ("болезнь и холод", "болезнь и холод отняли последние силы"),
             s if s.hunger >= 100.0 => ("голод", "смерть от голода"),
             s if s.chill >= 100.0 => ("холод", "смерть от холода"),
             _ => ("раны", "смерть от ран"),
