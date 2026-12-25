@@ -20,6 +20,29 @@ pub struct Pen {
 pub const LINE: f32 = 0.024;
 const THIN: f32 = 0.015;
 
+/// Мельче этого гекса на экране травинки и трещины сливаются, и рисовать их незачем.
+pub const FINE: f32 = 30.0;
+
+/// Пятно без края: посередине `c`, к краю сходит на нет.
+pub fn blot(at: Vec2, size: Vec2, c: Color) {
+    const RIM: u16 = 16;
+    let vertex = |p: Vec2, a: f32| Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, c.with_alpha(a));
+    let mut vertices = vec![vertex(at, c.a)];
+    let mut indices = Vec::new();
+    for k in 0..RIM {
+        let out = Vec2::from_angle(k as f32 / RIM as f32 * std::f32::consts::TAU) * size;
+        vertices.extend([vertex(at + out * 0.45, c.a * 0.75), vertex(at + out, 0.0)]);
+        let (a, b) = (1 + 2 * k, 1 + 2 * ((k + 1) % RIM));
+        indices.extend([0, a, b, a, a + 1, b, b, a + 1, b + 1]);
+    }
+    draw_mesh(&Mesh { vertices, indices, texture: None });
+}
+
+/// Сколько сторон нужно кругу такого радиуса на экране, чтобы граней не было видно.
+pub fn sides(radius: f32) -> usize {
+    (8.0 + 3.4 * radius.max(0.0).sqrt()).min(48.0) as usize
+}
+
 impl Pen {
     pub fn new(at: Vec2, scale: f32) -> Self {
         Self { at, scale, flip: 1.0, turn: 0.0, stretch: 1.0, ink: None }
@@ -60,7 +83,8 @@ impl Pen {
     pub fn dot(&self, p: Vec2, r: f32, c: Color) {
         let Some((c, more)) = self.dip(c) else { return };
         let q = self.to_screen(p);
-        draw_circle(q.x, q.y, (r + more) * self.scale, c);
+        let r = (r + more) * self.scale;
+        draw_poly(q.x, q.y, sides(r) as u8, r, 0.0, c);
     }
 
     /// Линия с круглыми концами.
@@ -90,8 +114,9 @@ impl Pen {
     }
 
     pub fn oval(&self, p: Vec2, size: Vec2, c: Color) {
+        let n = sides(size.max_element() * self.scale);
         let points: Vec<Vec2> =
-            (0..18).map(|k| p + Vec2::from_angle(k as f32 / 18.0 * std::f32::consts::TAU) * size).collect();
+            (0..n).map(|k| p + Vec2::from_angle(k as f32 / n as f32 * std::f32::consts::TAU) * size).collect();
         self.shape(&points, c);
     }
 }

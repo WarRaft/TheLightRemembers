@@ -10,6 +10,7 @@ mod produce;
 mod side;
 mod soil;
 mod sound;
+mod tree;
 mod view;
 mod window;
 

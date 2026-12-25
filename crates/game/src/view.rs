@@ -13,7 +13,7 @@ use tlr_sim::moat::Moat;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::summons::Offering;
-use tlr_sim::wood::{Crown, Cut};
+use tlr_sim::wood::Cut;
 use tlr_sim::{
     Action, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece, Settler,
     Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
@@ -21,10 +21,11 @@ use tlr_sim::{
 
 use crate::figure::{self, Motion, Rest, darker};
 use crate::melt::{Melt, Tear};
-use crate::pen::Pen;
+use crate::pen::{FINE, Pen, blot};
 use crate::produce;
 use crate::side::Side;
 use crate::soil;
+use crate::tree::{self, Stand};
 
 pub const DARKNESS: Color = Color::new(0.012, 0.012, 0.022, 1.0);
 pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
@@ -561,7 +562,6 @@ impl View {
         // То же место и тот же рост, что и у самого дерева.
         let p = p + vec2(roll(1) - 0.5, roll(2) - 0.5) * z * 0.3;
         let size = z * (1.35 + 0.5 * roll(4));
-        let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
         let far = |fire: &Fire| fire.far(p, z);
         let fake = lurker.then(|| {
             let still = fires.iter().filter(|f| !f.carried);
@@ -571,19 +571,30 @@ impl View {
         let fake: Vec<Fire> = fake.flatten().into_iter().collect();
         for fire in if lurker { &fake[..] } else { fires } {
             let Some(Cast { dir, long, dark }) = fire.cast(p, z) else { continue };
-            let long = size * long;
-            let color = BLACK.with_alpha(dark);
-            let side = dir.perp() * size * 0.07;
-            let top = p + dir * long * 0.55;
-            draw_triangle(p - side, p + side, top + side * 0.6, color);
-            draw_triangle(p - side, top + side * 0.6, top - side * 0.6, color);
-            if lush > 0 {
-                let crown = p + dir * long * 0.75;
-                let k = lush as f32 / 3.0;
-                let angle = dir.y.atan2(dir.x).to_degrees();
-                draw_ellipse(crown.x, crown.y, long * 0.34 * k, size * 0.42 * k, angle, color);
+            tree::cast(p, dir, long, size, tile, dark);
+        }
+    }
+
+    /// Скалы и кусты низкие, и тень у них короткая, но кладёт её тот же огонь.
+    fn low_shadows(&self, p: Vec2, z: f32, tile: &Tile, fires: &[Fire]) {
+        let (half, tall, foot) = if tile.terrain == Terrain::Rock { (0.72, 0.85, 0.0) } else { (0.44, 0.60, 0.02) };
+        for Cast { dir, long, dark } in fires.iter().filter_map(|f| f.cast(p, z)) {
+            tree::cast_low(p + vec2(0.0, foot * z), dir, long, half * z, tall * z, dark * 0.9);
+        }
+    }
+
+    /// С какой стороны на это место светят огни. Где огня нет, свет ровный, чуть слева.
+    fn facing(p: Vec2, z: f32, fires: &[Fire]) -> Vec2 {
+        const SKY: f32 = 0.25;
+        let (mut sum, mut total) = (vec2(-0.6, 0.0) * SKY, SKY);
+        for fire in fires {
+            let near = 1.0 - fire.far(p, z);
+            if near > 0.0 {
+                sum += (fire.at - p).normalize_or_zero() * near;
+                total += near;
             }
         }
+        sum / total
     }
 
     /// Тень человека от каждого огня, что до него достаёт, по тому же закону, что и у деревьев.
@@ -712,18 +723,18 @@ impl View {
             Shade(&'a Shade),
         }
         let mut things: Vec<(Vec2, Thing)> = Vec::new();
+        let fires = self.fires(world, camera);
         for (hex, tile) in world.tiles() {
             if tile.terrain.open() {
                 self.draw_cover(camera, hex, tile);
             }
             if let Some(depth) = world.depth(hex) {
-                self.draw_water(camera, hex, depth);
+                self.draw_water(camera, hex, depth, &fires);
             }
             if tile.dug {
                 self.draw_banks(world, camera, hex);
-            }
-            if let Some(bridge) = tile.bridge {
-                self.draw_bridge(camera, hex, bridge);
+            } else if world.depth(hex).is_some_and(|d| d > 0) {
+                self.draw_shore(world, camera, hex);
             }
             if !tile.terrain.open() && tile.terrain != Terrain::Water
                 || tile.crop.is_some()
@@ -732,6 +743,15 @@ impl View {
                 || !tile.heap.is_empty()
             {
                 things.push((hex.to_plane().into(), Thing::Plant(hex, tile)));
+            }
+        }
+        // Края и мосты лежат поверх соседних гексов, поэтому только когда готова вся земля.
+        for (hex, tile) in world.tiles() {
+            self.draw_fringe(world, camera, hex, tile);
+        }
+        for (hex, tile) in world.tiles() {
+            if let Some(bridge) = tile.bridge {
+                self.draw_bridge(camera, hex, bridge);
             }
         }
         for (i, lamp) in world.lamps().iter().enumerate() {
@@ -771,7 +791,6 @@ impl View {
         things.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
 
         // Тени деревьев и людей лежат на земле, под всем остальным: от каждого огня своя.
-        let fires = self.fires(world, camera);
         for (at, thing) in &things {
             let p = camera.to_screen(*at);
             if let Thing::Plant(hex, tile) = thing
@@ -781,6 +800,13 @@ impl View {
             {
                 let lurker = world.shades().iter().any(|s| s.hidden() && s.pos == *hex);
                 self.tree_shadows(p, camera.zoom, *hex, tile, &fires, lurker);
+            }
+            if let Thing::Plant(_, tile) = thing
+                && matches!(tile.terrain, Terrain::Rock | Terrain::Bush)
+                && !tile.young
+                && camera.sees(p)
+            {
+                self.low_shadows(p, camera.zoom, tile, &fires);
             }
             if let Thing::Person(s) = thing
                 && camera.sees(p)
@@ -795,7 +821,10 @@ impl View {
                 continue;
             }
             match thing {
-                Thing::Plant(hex, tile) => self.draw_plant(p, camera.zoom, hex, tile),
+                Thing::Plant(hex, tile) => {
+                    let light = Self::facing(p, camera.zoom, &fires);
+                    self.draw_plant(p, camera.zoom, hex, tile, light);
+                }
                 Thing::Fire(side, level) => {
                     self.draw_fire(p, camera.zoom, level, side);
                     self.draw_crockery(world, p, camera.zoom, side);
@@ -853,7 +882,7 @@ impl View {
 
     /// Глубину видно и без цвета: на мелком сквозь воду лежат камешки, и чем глубже, тем их меньше,
     /// а на глубоком ходят гребни.
-    fn draw_water(&self, camera: &Camera, hex: Hex, depth: u32) {
+    fn draw_water(&self, camera: &Camera, hex: Hex, depth: u32, fires: &[Fire]) {
         let at = camera.to_screen(hex.to_plane());
         if !camera.sees(at) {
             return;
@@ -880,6 +909,68 @@ impl View {
             let x = 0.5 * (roll(65, k) - 0.5) + drift;
             pen.limb(vec2(x - 0.24, y), vec2(x, y + 0.06), 0.03, shade(1.45));
             pen.limb(vec2(x, y + 0.06), vec2(x + 0.24, y), 0.03, shade(1.45));
+        }
+        // Огонь дробится в воде: чем он ближе, тем бликов больше, и дрожат они вместе с ним.
+        for fire in fires {
+            let near = (1.0 - fire.far(at, camera.zoom)).max(0.0);
+            for k in 0..(near * near * 9.0) as u32 {
+                let x = 1.1 * (roll(66, k) - 0.5) + 0.05 * (self.time * 1.7 + k as f32 * 2.1).sin();
+                let y = 1.0 * (roll(67, k) - 0.5);
+                let blink = (self.time * (1.3 + roll(68, k)) + 6.0 * roll(69, k)).sin().max(0.0);
+                let wide = (0.05 + 0.10 * near) * fire.sway;
+                pen.limb(vec2(x - wide, y), vec2(x + wide, y), 0.028, FLAME.with_alpha(0.75 * near * blink));
+            }
+        }
+    }
+
+    /// Берег озера неровный, с мокрой кромкой. Ров узнают как раз по тому, что у него край ровный.
+    fn draw_shore(&self, world: &World, camera: &Camera, hex: Hex) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
+        let dry = |h: &Hex| world.tile(*h).is_some_and(|t| t.terrain != Terrain::Water);
+        let c = water(world.depth(hex).unwrap_or(0));
+        let foam = look.paint(Color::new(c.r * 1.25 + 0.05, c.g * 1.22 + 0.05, c.b * 1.12 + 0.04, 1.0));
+        for (k, _) in hex.neighbors().iter().enumerate().filter(|(k, n)| dry(n) && known(world, hex, *k)) {
+            let (a, b) = edge(k);
+            let out = ((a + b) / 2.0).normalize();
+            const JOINTS: usize = 6;
+            let lap = 0.015 * (self.time * 1.1 + k as f32 + hex.q as f32).sin() * look.warmth;
+            let joint = |j: usize, deep: f32| {
+                let wave = noise::hash01(150 + j as u64, hex.q as i64, hex.r as i64, k as i64);
+                // У концов стороны кромка сходится с соседней.
+                let ends = if j == 0 || j == JOINTS { 0.0 } else { 0.07 * wave + lap };
+                a.lerp(b, j as f32 / JOINTS as f32) - out * (deep + ends)
+            };
+            for j in 0..JOINTS {
+                let rim = |j: usize| a.lerp(b, j as f32 / JOINTS as f32);
+                pen.shape(&[rim(j), rim(j + 1), joint(j + 1, 0.035), joint(j, 0.035)], foam);
+            }
+        }
+    }
+
+    /// Дёрн нависает над глиной и плитой: край у него рваный.
+    fn draw_fringe(&self, world: &World, camera: &Camera, hex: Hex, tile: &Tile) {
+        let Some(turf) = tile.top().filter(|c| c.matter == Matter::Turf) else { return };
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) || tile.terrain == Terrain::Water || camera.zoom < FINE * 0.6 {
+            return;
+        }
+        let pen = Pen::new(at, camera.zoom);
+        for (k, n) in hex.neighbors().iter().enumerate() {
+            let bare = |t: &Tile| t.terrain != Terrain::Water && t.top().is_none_or(|c| c.matter != Matter::Turf);
+            if world.tile(*n).is_some_and(bare) && known(world, hex, k) {
+                // Край лежит на границе, и света на нём поровну от обоих гексов.
+                let (here, there) = (self.look(hex), self.look(*n));
+                let look = Look {
+                    brightness: (here.brightness + there.brightness) / 2.0,
+                    warmth: (here.warmth + there.warmth) / 2.0,
+                    ..here
+                };
+                soil::fringe(&pen, hex, k, edge(k), turf, look);
+            }
         }
     }
 
@@ -972,7 +1063,7 @@ impl View {
         }
     }
 
-    fn draw_plant(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile) {
+    fn draw_plant(&self, p: Vec2, z: f32, hex: Hex, tile: &Tile, light: Vec2) {
         let look = self.look(hex);
         let roll = |salt| noise::hash01(salt, hex.q as i64, hex.r as i64, 0);
         let p = p + vec2(roll(1) - 0.5, roll(2) - 0.5) * z * 0.3;
@@ -994,44 +1085,9 @@ impl View {
                     (body.x - p.x).abs() < z && (0.0..z * 2.6).contains(&(p.y - body.y))
                 });
                 let alpha = if hides { 0.35 } else { 1.0 };
-                let trunk = look.paint(produce::bark(tile.breed)).with_alpha(alpha);
-                let leaves = produce::foliage(tile.breed);
-                let shade = |k: f32| look.paint(darker(leaves, k)).with_alpha(alpha);
-                // Чем меньше осталось палок, тем реже крона; совсем без них — голый ствол.
-                let lush = if tile.crop.is_some() { 3 } else { tile.sticks.div_ceil(3).min(3) };
-                let height = if lush == 3 { 0.55 } else { 1.15 };
-                draw_line(p.x, p.y, p.x, p.y - size * height, size * 0.15, trunk);
-                if tile.bare {
-                    // Ободрана середина: видно и то, что коры больше не снять, и какая это порода.
-                    let wood = look.paint(produce::PITH).with_alpha(alpha);
-                    draw_line(p.x, p.y - size * 0.22, p.x, p.y - size * 0.80, size * 0.15, wood);
-                }
-                if lush < 3 {
-                    for (side, y) in [(1.0, 0.45), (-1.0, 0.65), (1.0, 0.88)] {
-                        let root = p - vec2(0.0, y * size);
-                        let tip = root + vec2(side * 0.15, -0.08) * size;
-                        draw_line(root.x, root.y, tip.x, tip.y, size * 0.05, trunk);
-                    }
-                }
-                if tile.breed.crown == Crown::Round {
-                    let puffs = [(0.02, 1.06, 0.42, 1.12), (0.26, 0.70, 0.36, 0.70), (-0.26, 0.74, 0.36, 0.95)];
-                    // Верхушка рисуется последней, а редеет крона снизу.
-                    for &(x, y, r, k) in puffs.iter().take(lush as usize).rev() {
-                        draw_circle(p.x + x * size + sway * y, p.y - y * size, r * size, shade(k));
-                    }
-                }
-                let first = if tile.breed.crown == Crown::Sharp { 3 - lush } else { 3 };
-                for layer in first..3 {
-                    let k = layer as f32;
-                    let base = p.y - size * (0.25 + 0.38 * k);
-                    let half = size * (0.56 - 0.13 * k);
-                    let lean = sway * (k + 1.0) * 0.5;
-                    let tip = vec2(p.x + lean * 1.6, base - size * 0.68);
-                    let (left, right) = (vec2(p.x - half + lean, base), vec2(p.x + half + lean, base));
-                    draw_triangle(left, right, tip, shade(0.85 + 0.15 * k));
-                    let middle = vec2(p.x + lean, base);
-                    draw_triangle(middle, right, tip, shade(0.64 + 0.11 * k));
-                }
+                blot(p, vec2(0.30, 0.15) * size, BLACK.with_alpha(0.45 * alpha));
+                let stand = Stand { at: p, size, sway: sway / z * 0.8, light, alpha };
+                tree::draw(stand, tile, roll, look);
             }
             Terrain::Bamboo => {
                 let growth = tile.growth as f32 / world::GROWTH_MAX as f32;
@@ -1045,31 +1101,11 @@ impl View {
             }
             Terrain::Bush => {
                 shadow(p, z * 0.45);
-                let leaf = |g| look.paint(Color::new(0.16, g, 0.15, 1.0));
-                draw_circle(p.x - z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.34));
-                draw_circle(p.x + z * 0.22 + sway * 0.4, p.y - z * 0.14, z * 0.27, leaf(0.32));
-                draw_circle(p.x + sway * 0.7, p.y - z * 0.30, z * 0.31, leaf(0.42));
+                tree::bush(Stand { at: p, size: z, sway: sway / z * 2.0, light, alpha: 1.0 }, look);
             }
             Terrain::Rock => {
-                let top: Vec<Vec2> = (0..7)
-                    .map(|k| {
-                        let angle = k as f32 / 7.0 * std::f32::consts::TAU;
-                        let r = z * (0.62 + 0.28 * roll(10 + k));
-                        p + vec2(angle.cos() * r, angle.sin() * r * 0.8 - z * 0.28)
-                    })
-                    .collect();
-                let side = look.paint(Color::new(0.27, 0.26, 0.30, 1.0));
-                let face = look.paint(Color::new(0.50, 0.49, 0.53, 1.0));
-                let shine = look.paint(Color::new(0.62, 0.61, 0.64, 1.0));
                 let center = p - vec2(0.0, z * 0.28);
-                let drop = vec2(0.0, z * 0.30);
-                for k in 0..7 {
-                    draw_triangle(center + drop, top[k] + drop, top[(k + 1) % 7] + drop, side);
-                }
-                for k in 0..7 {
-                    let color = if (3..6).contains(&k) { shine } else { face };
-                    draw_triangle(center, top[k], top[(k + 1) % 7], color);
-                }
+                tree::rock(Stand { at: p, size: z, sway: 0.0, light, alpha: 1.0 }, roll, look);
                 if let Some(lode) = tile.vein {
                     let pen = Pen::new(center, z);
                     produce::druse(&pen, vec2(0.0, -0.14), 0.26, lode.ore, lode.left, look);
@@ -2006,6 +2042,12 @@ fn edge(k: usize) -> (Vec2, Vec2) {
     let dir = vec2(n.0, -n.1).normalize();
     let (mid, along) = (dir * APOTHEM, dir.perp() * 0.5);
     (mid + along, mid - along)
+}
+
+/// Видно ли всё вокруг стороны `k`. У края мира земля растворяется во тьме, и кромка торчала бы из неё светлой чертой.
+fn known(world: &World, hex: Hex, k: usize) -> bool {
+    let around = hex.neighbors();
+    [k + 5, k, k + 1].iter().all(|j| world.tile(around[j % 6]).is_some())
 }
 
 /// Мокрый берег вокруг лужи.

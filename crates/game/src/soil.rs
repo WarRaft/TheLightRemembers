@@ -5,7 +5,7 @@ use macroquad::prelude::*;
 use tlr_sim::{Cube, Hex, Matter, noise};
 
 use crate::figure::darker;
-use crate::pen::Pen;
+use crate::pen::{FINE, Pen, blot};
 use crate::view::Look;
 
 /// Плита под почвой.
@@ -30,13 +30,44 @@ pub fn color(cube: Cube) -> Color {
 /// Трава на гексе: густота — от земли, высота — от того, сколько она росла.
 pub fn grass(pen: &Pen, hex: Hex, cube: Cube, growth: f32, sway: f32, look: Look) {
     let roll = |salt| noise::hash01(salt, hex.q as i64, hex.r as i64, 0);
-    let blade = look.paint(darker(color(cube), 1.30 + 0.18 * cube.grade as f32));
+    let turf = color(cube);
+    let bright = 1.30 + 0.18 * cube.grade as f32;
+    let (blade, back) = (look.paint(darker(turf, bright)), look.paint(darker(turf, 0.78)));
+    // Дёрн неровный: где погуще, там темнее, где вытоптан, светлее.
+    if pen.scale > FINE {
+        for (k, c) in [(0, BLACK.with_alpha(0.13)), (1, WHITE.with_alpha(0.05)), (2, BLACK.with_alpha(0.09))] {
+            let at = vec2(roll(100 + k) - 0.5, roll(105 + k) - 0.5) * 0.8;
+            let wide = 0.30 + 0.22 * roll(110 + k);
+            blot(pen.to_screen(at), vec2(wide, wide * 0.6) * pen.scale, c.with_alpha(c.a * look.brightness.min(1.0)));
+        }
+    }
     for k in 0..[4, 8, 13][cube.grade as usize] {
         let root = vec2(roll(20 + k) - 0.5, roll(40 + k) - 0.5) * 1.25;
-        for lean in [-0.07, 0.01, 0.08] {
-            let tip = root + vec2(lean + sway * growth, 0.06 + 0.22 * growth);
-            pen.shape(&[root - vec2(0.02, 0.0), root + vec2(0.02, 0.0), tip], blade);
+        let tall = (0.06 + 0.22 * growth) * (0.8 + 0.4 * roll(115 + k));
+        // Задние травинки темнее, поэтому пучок не плоский.
+        for (lean, high, c) in
+            [(-0.10, 0.7, back), (0.11, 0.75, back), (-0.05, 0.95, blade), (0.01, 1.1, blade), (0.06, 0.9, blade)]
+        {
+            if c == back && pen.scale < FINE {
+                continue;
+            }
+            let tip = root + vec2(lean + sway * growth, tall * high);
+            pen.shape(&[root - vec2(0.018, 0.0), root + vec2(0.018, 0.0), tip], c);
         }
+    }
+}
+
+/// Дёрн свешивается через край `a`–`b` на соседний гекс, где травы нет.
+pub fn fringe(pen: &Pen, hex: Hex, side: usize, (a, b): (Vec2, Vec2), cube: Cube, look: Look) {
+    let roll = |salt| noise::hash01(salt, hex.q as i64, hex.r as i64, side as i64);
+    let c = look.paint(color(cube));
+    let out = ((a + b) / 2.0).normalize_or_zero();
+    const TUFTS: u64 = 7;
+    for k in 0..TUFTS {
+        let at = a.lerp(b, (k as f32 + 0.5) / TUFTS as f32) - out * 0.02;
+        let half = (b - a) / TUFTS as f32 * (0.40 + 0.45 * roll(120 + k));
+        let tip = at + out * (0.015 + 0.12 * roll(130 + k)) + half * 2.0 * (roll(140 + k) - 0.5);
+        pen.shape(&[at - half, at + half, tip], c);
     }
 }
 
