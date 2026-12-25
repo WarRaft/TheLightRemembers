@@ -6,6 +6,7 @@ pub mod body;
 pub mod brew;
 pub mod bridge;
 mod camp;
+pub mod care;
 mod clay;
 pub mod cold;
 pub mod craft;
@@ -69,6 +70,7 @@ pub mod yard;
 
 pub use body::Slots;
 pub use brew::Vat;
+pub use care::Aid;
 pub use craft::{Aspect, Craft, Knack};
 pub use damp::Airing;
 pub use fruit::{Food, Fruit, Kind};

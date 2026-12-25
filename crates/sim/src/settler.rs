@@ -13,7 +13,7 @@ use crate::soil::{LAYER, Matter, Pile};
 use crate::song::Song;
 use crate::taste::{Palate, Relish};
 use crate::wood::{Cut, Ember, Logs};
-use crate::{Action, Hex, Make, Outburst, Piece, Slots, Spell, noise};
+use crate::{Action, Aid, Hex, Make, Outburst, Piece, Slots, Spell, noise};
 use crate::{Assay, Knack, Ore, Pursuit, Trust};
 
 /// Палка горит быстро, и в руке, и воткнутая в землю.
@@ -428,6 +428,8 @@ pub enum Goal {
     Comfort(u32),
     /// Отнести еду тому, кто совсем плох.
     Feed(u32),
+    /// Помочь больному: попить, промыть рану, посидеть рядом.
+    Nurse(u32, Aid),
     /// Угостить просто так.
     Treat(u32),
     Break(Outburst),
@@ -479,6 +481,7 @@ impl Goal {
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) | (Goal::Wash(_), Goal::Wash(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
+            (Goal::Nurse(a, x), Goal::Nurse(b, y)) => a == b && x.same_kind(y),
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
                 true
@@ -669,6 +672,9 @@ impl Goal {
             Goal::Mediate(..) => "помирить других",
             Goal::Comfort(_) => "побыть рядом",
             Goal::Feed(_) => "накормить",
+            Goal::Nurse(_, Aid::Drink(_)) => "напоить больного",
+            Goal::Nurse(_, Aid::Wash(_)) => "промыть чужую рану",
+            Goal::Nurse(_, Aid::Sit) => "посидеть с больным",
             Goal::Treat(_) => "угостить",
             Goal::Break(kind) => kind.label(),
             Goal::Flee => "бежать к свету",
@@ -765,6 +771,8 @@ pub struct Settler {
     /// Рана на руке и сколько шрамов осталось от прежних.
     pub wound: Option<crate::wound::Wound>,
     pub scars: u8,
+    /// Как о нём заботятся, пока он болен.
+    pub care: crate::care::Care,
     /// Растёт понемногу у всех, быстрее от сушёного, похмелья и больного живота.
     pub thirst: f32,
     pub health: f32,
@@ -959,6 +967,7 @@ impl Settler {
             pool_dose: 0.0,
             wound: None,
             scars: 0,
+            care: Default::default(),
             thirst: 0.0,
             health: 100.0,
             fear: 0,

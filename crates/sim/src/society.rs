@@ -53,6 +53,8 @@ pub enum Deed {
     Haul,
     Share,
     Comfort,
+    /// Помочь больному.
+    Nurse,
     Table,
     Vigil,
     Name,
@@ -126,6 +128,7 @@ impl Deed {
             Deed::Haul => j("добыча для всех", "", &[(Duty, 3.0), (Daring, 1.5)], (0.2, 0.5, 1.2)),
             Deed::Share => j("еда из своих рук", "", &[(Fairness, 9.0)], (1.0, 1.2, 0.6)),
             Deed::Comfort => j("плечо рядом", "", &[(Quiet, 4.0), (Joy, 4.0)], (1.2, 1.0, 0.2)),
+            Deed::Nurse => j("забота о больном", "", &[(Fairness, 4.0), (Duty, 4.0)], (1.1, 1.3, 0.8)),
             Deed::Table => j("стол для всех", "", &[(Duty, 4.0), (Joy, 3.0)], (0.6, 0.3, 1.2)),
             Deed::Vigil => j("честный дозор", "", &[(Duty, 4.0), (Safety, 4.0)], (0.2, 1.2, 0.8)),
             Deed::Treat => j("угощение по вкусу", "", &[(Joy, 4.0), (Fairness, 4.0)], (1.4, 0.8, 0.4)),

@@ -293,6 +293,10 @@ pub struct Stats {
     pub clawed: u32,
     pub festered: u32,
     pub washed: u32,
+    /// Сколько раз больному принесли воды или промыли рану, посидели рядом и скольких выходили.
+    pub nursed: u32,
+    pub sat_by: u32,
+    pub recovered: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -628,6 +632,7 @@ impl World {
             self.ail(i);
             self.digest(i);
             self.knit(i);
+            self.convalesce(i);
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
@@ -2233,7 +2238,7 @@ mod tests {
         for s in &mut world.settlers {
             s.truths.retain(|t| t.0 != Truth::Writing);
         }
-        *world.stock_mut(Item::Wood(Cut::Bark)) = 5;
+        world.yard.woodpile[Cut::Bark as usize][0] = 5;
         // Кто не додумался до письма, коры не режет.
         let mut options = Vec::new();
         world.weigh_records(1, &mut options);
@@ -6172,5 +6177,137 @@ mod tests {
         world.hurt(0, 30.0, 0.3);
         (0..5).for_each(|_| world.scrape(0));
         assert!(world.settlers[0].wound.unwrap().dirt > 0.5);
+    }
+
+    /// Больной у огня и здоровый рядом, до реки рукой подать.
+    fn ward() -> World {
+        let mut world = river(1);
+        world.spawn(Hex::new(2, 0));
+        world.yard.woodpile[Cut::Bark as usize][0] = 5;
+        world.lamps[0].fuel = 25.0;
+        for s in &mut world.settlers {
+            (s.hunger, s.fatigue, s.thirst, s.carry, s.torch, s.goal) = (10.0, 10.0, 0.0, None, 0, Goal::Idle);
+            s.traits = [Trait::Curious, Trait::Careful];
+        }
+        world.settlers[1].realize(Truth::DarkTakes, Source::Seen);
+        world
+    }
+
+    fn aid_for(world: &World, i: usize) -> Vec<crate::Aid> {
+        let mut options = Vec::new();
+        world.weigh_nursing(i, &mut options);
+        options.into_iter().filter_map(|o| if let Goal::Nurse(_, aid) = o.0 { Some(aid) } else { None }).collect()
+    }
+
+    /// Доделать помощь до конца; `false` — не вышло.
+    fn help_with(world: &mut World, aid: crate::Aid) -> bool {
+        let (id, mut work) = (world.settlers[0].id, 0);
+        if aid != crate::Aid::Sit {
+            world.settlers[1].carry = Some((Item::Water, 1));
+        }
+        loop {
+            match world.nurse(1, id, aid, &mut work) {
+                Some(false) => world.tick += 1,
+                done => return done.is_some(),
+            }
+        }
+    }
+
+    #[test]
+    fn the_sick_are_brought_water_and_the_healthy_are_not() {
+        use crate::Aid;
+        let mut world = ward();
+        world.settlers[0].thirst = 40.0;
+        assert_eq!(aid_for(&world, 1), vec![]);
+        world.settlers[0].gut = 50.0;
+        assert!(matches!(aid_for(&world, 1)[..], [Aid::Drink(Some(_)), Aid::Sit]), "{:?}", aid_for(&world, 1));
+        // Сам больной пока ждёт, если к нему уже идут.
+        let id = world.settlers[0].id;
+        world.settlers[1].goal = Goal::Nurse(id, Aid::Drink(Some(Hex::new(4, 0))));
+        let mut own = Vec::new();
+        world.weigh_water(0, &mut own);
+        assert_eq!(own, vec![]);
+        world.settlers[1].goal = Goal::Idle;
+        // Кто сам слёг, тот не сиделка.
+        world.settlers[1].gut = 50.0;
+        assert_eq!(aid_for(&world, 1), vec![]);
+        world.settlers[1].gut = 0.0;
+        // Промыть рану предложит только тот, кто знает зачем.
+        world.settlers[0].gut = 0.0;
+        world.hurt(0, 40.0, 0.7);
+        assert!(!aid_for(&world, 1).iter().any(|a| matches!(a, Aid::Wash(_))));
+        world.settlers[1].realize(Truth::WashHeals, Source::Seen);
+        let aid = *aid_for(&world, 1).iter().find(|a| matches!(a, Aid::Wash(_))).unwrap();
+        assert!(help_with(&mut world, aid) && world.settlers[0].wound.unwrap().clean());
+        assert!(world.settlers[1].carry.is_none() && world.settlers[0].care.now > 0.0);
+    }
+
+    #[test]
+    fn water_from_a_puddle_harms_and_who_knows_it_brings_none() {
+        use crate::Aid;
+        let (mut world, pool) = puddle();
+        world.spawn(Hex::new(0, 1));
+        world.yard.woodpile[Cut::Bark as usize][0] = 5;
+        world.lamps[0].fuel = 25.0;
+        world.settlers[1].realize(Truth::DarkTakes, Source::Seen);
+        (world.settlers[0].gut, world.settlers[0].thirst) = (50.0, 40.0);
+        (world.settlers[1].hunger, world.settlers[1].fatigue, world.settlers[1].carry) = (0.0, 0.0, None);
+        world.settlers[0].goal = Goal::Idle;
+        assert!(aid_for(&world, 1).contains(&Aid::Drink(Some(pool))));
+        assert!(help_with(&mut world, Aid::Drink(Some(pool))));
+        let s = &world.settlers[0];
+        assert!(s.gut > 50.0 && s.thirst < 5.0, "{} {}", s.gut, s.thirst);
+        world.settlers[0].thirst = 40.0;
+        world.settlers[1].realize(Truth::StillGripes, Source::Seen);
+        assert!(!aid_for(&world, 1).iter().any(|a| matches!(a, Aid::Drink(_))));
+        world.yard.boiled = 1;
+        assert!(aid_for(&world, 1).contains(&Aid::Drink(None)));
+    }
+
+    #[test]
+    fn the_nursed_recover_sooner_grow_closer_and_may_learn_why() {
+        let sick = |seed: u64, nursed: bool| {
+            let mut world = ward();
+            world.seed = seed;
+            world.settlers[0].gut = 60.0;
+            let (id, me) = (world.settlers[0].id, world.settlers[1].id);
+            let mut k = 0;
+            while world.settlers[0].gut > 0.0 {
+                if nursed && k % 1_000 == 0 && world.settlers[0].ailing() {
+                    help_with(&mut world, crate::Aid::Sit);
+                }
+                (k, world.tick) = (k + 1, world.tick + 1);
+                world.digest(0);
+                world.convalesce(0);
+            }
+            (k, world.regard(id, me).trust, world.settlers.iter().any(|s| s.holds(Truth::CareHeals)))
+        };
+        let (alone, helped) = (sick(1, false), sick(1, true));
+        assert!((helped.0 as f32) < 0.95 * alone.0 as f32, "{helped:?} {alone:?}");
+        assert!(helped.1 > 5.0 && alone.1 == 0.0 && !alone.2);
+        let learned = (0..40).filter(|&s| sick(s, true).2).count();
+        assert!((5..40).contains(&learned), "{learned}");
+    }
+
+    #[test]
+    fn a_nurse_carries_the_water_there_and_keeps_away_from_a_cough() {
+        let mut world = ward();
+        (world.settlers[0].gut, world.settlers[0].thirst) = (80.0, 30.0);
+        let id = world.settlers[0].id;
+        world.change_bond(id, world.settlers[1].id, 80.0);
+        let river = Some(Hex::new(4, 0));
+        for aid in [crate::Aid::Drink(river), crate::Aid::Drink(None)] {
+            world.yard.boiled = aid.source().unwrap().is_none() as u32;
+            let plan = world.plan(&world.settlers[1], Goal::Nurse(id, aid)).unwrap();
+            assert_eq!(plan.back(), Some(&Action::Nurse(id, aid)), "{plan:?}");
+        }
+        world.yard.boiled = 0;
+        let (s, o) = (&world.settlers[1], &world.settlers[0]);
+        assert_eq!(world.bedside(s, o), 1);
+        world.settlers[0].cold = 50.0;
+        world.settlers[1].realize(Truth::ColdSpreads, Source::Seen);
+        assert_eq!(world.bedside(&world.settlers[1], &world.settlers[0]), 2);
+        world.settlers[0].cold = 0.0;
+        until(&mut world, 4_000, "уход за больным", |w| w.stats.nursed + w.stats.sat_by > 0);
     }
 }

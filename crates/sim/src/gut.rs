@@ -9,7 +9,7 @@
 
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
-use crate::{Cut, Goal, Hex, Item, Settler, Terrain, World, noise};
+use crate::{Aid, Cut, Goal, Hex, Item, Settler, Terrain, World, noise};
 
 /// Как часто бросают кубик: не скрутило ли.
 const CHECK: u64 = 50;
@@ -147,8 +147,9 @@ impl World {
             return;
         }
         let warm = self.is_safe(self.settlers[i].pos) && self.to_fire(self.settlers[i].pos) <= 3;
+        let nursed = self.nursed(i);
         let s = &mut self.settlers[i];
-        let rate = MEND + if s.asleep() || warm { MEND_RESTING } else { 0.0 };
+        let rate = nursed * (MEND + if s.asleep() || warm { MEND_RESTING } else { 0.0 });
         s.gut = (s.gut - if s.thirst > PARCHED { 0.5 * rate } else { rate }).max(0.0);
         if s.gut >= GRIPE {
             s.feel(("живот болит", -5.0), tick + FEELING_TICKS);
@@ -236,6 +237,10 @@ impl World {
         if !thirsty && !boils {
             return;
         }
+        // Больному уже несут попить: он ждёт, пока терпится.
+        if s.thirst < PARCHED && self.expects(s.id, Aid::Drink(None)) {
+            return;
+        }
         let Some((hex, still)) = self.water_for(s) else { return };
         if boils && still {
             options.push((Goal::Boil(hex), 0.46));
@@ -277,8 +282,17 @@ impl World {
     pub(crate) fn drink_boiled(&mut self, i: usize) -> bool {
         let Some(left) = self.yard.boiled.checked_sub(1) else { return false };
         self.yard.boiled = left;
-        let s = &mut self.settlers[i];
-        s.thirst = (s.thirst - CUP).max(0.0);
+        self.drain_cup(i, None);
         true
+    }
+
+    /// Кружка до дна: вода отсюда, а без места — кипячёная.
+    pub(crate) fn drain_cup(&mut self, i: usize, from: Option<Hex>) {
+        let gulp = self.settlers[i].thirst.min(CUP);
+        self.settlers[i].thirst -= gulp;
+        if let Some(hex) = from {
+            // За глоток у берега выпивают две единицы жажды.
+            (0..(gulp / 2.0) as u32).for_each(|_| self.sip_from(i, hex));
+        }
     }
 }

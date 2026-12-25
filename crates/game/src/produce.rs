@@ -1191,6 +1191,13 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pen.limb(c + vec2(-0.014, -0.022), c + vec2(0.014, -0.022), 0.008, ink);
             sore_arm(pen, at + vec2(right, 0.0), false, false, look);
         }
+        // Больной, а рядом тот, кто протянул кружку, — и больному лучше.
+        Note::Truth(Truth::CareHeals) => {
+            queasy(pen, at + vec2(left + 0.005, 0.0), true, look);
+            pail(pen, at + vec2(left + 0.062, -0.035), 0.026, look);
+            queasy(pen, at + vec2(left + 0.118, 0.0), false, look);
+            queasy(pen, at + vec2(right, 0.0), false, look);
+        }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {
             let c = at + vec2(left, 0.0);

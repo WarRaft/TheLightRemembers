@@ -1787,6 +1787,7 @@ impl View {
                 | Action::Apologize(id)
                 | Action::Persuade(id, _)
                 | Action::Comfort(id)
+                | Action::Nurse(id, _)
                 | Action::Give(id),
             ) if s.work > 0 => Some(*id),
             _ => s.listening.map(|l| l.0),
@@ -1824,6 +1825,7 @@ impl View {
             }
             Action::Cook
             | Action::Boil
+            | Action::Ladle
             | Action::Wash(None)
             | Action::Bake(_)
             | Action::WarmUp

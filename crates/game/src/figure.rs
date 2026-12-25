@@ -5,7 +5,7 @@ use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
 use tlr_sim::custom::Way;
 use tlr_sim::rhythm::{STEPS, Surface};
-use tlr_sim::{Action, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
+use tlr_sim::{Action, Aid, Cut, Garment, Item, Outburst, Pursuit, Settler, Slots, Spell, Thing, Tool, Wear, strain};
 
 use crate::pen::{LINE, Pen};
 use crate::produce;
@@ -119,7 +119,11 @@ fn step(motion: Motion) -> f32 {
 
 /// Стучат, думают в одиночестве, поют у огня и уснувшему и ждут, пока остынет уголь, сидя.
 fn seated(s: &Settler, motion: Motion) -> bool {
-    let brooding = (s.work > 0 && matches!(s.plan.front(), Some(Action::Brood | Action::Lull(_) | Action::Recall(_))))
+    let brooding = (s.work > 0
+        && matches!(
+            s.plan.front(),
+            Some(Action::Brood | Action::Lull(_) | Action::Recall(_) | Action::Nurse(_, Aid::Sit))
+        ))
         || s.watching()
         || s.pleading() == Some(Way::Circle);
     motion.rest == Rest::Bench || s.drumming().is_some() || brooding
@@ -702,7 +706,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05))
         }
         Some(Action::Remember(_)) if working => (vec2(0.02, 0.60), vec2(0.08, 0.58)),
-        Some(Action::Scoop(..)) if working => {
+        Some(Action::Scoop(..) | Action::Ladle) if working => {
             let dip = (t * 2.0).sin() * 0.06;
             (vec2(0.24, 0.40 + dip), vec2(0.36, 0.38 + dip))
         }
@@ -745,6 +749,17 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             }
         },
         // Еду протягивают на вытянутых руках.
+        // Кружку подносят к чужим губам и понемногу наклоняют.
+        Some(Action::Nurse(_, Aid::Drink(_))) if working => {
+            let tilt = (t * 1.8).sin().max(0.0) * 0.05;
+            (vec2(0.36, 0.84 + tilt), vec2(0.48, 0.88 + tilt))
+        }
+        Some(Action::Nurse(_, Aid::Wash(_))) if working => {
+            let rub = (t * 5.0).sin() * 0.05;
+            (vec2(0.40 + rub, 0.62), vec2(0.48, 0.90))
+        }
+        // Сидит, протянув руку к больному.
+        Some(Action::Nurse(_, Aid::Sit)) if working => (vec2(0.10, 0.56), vec2(0.46, 0.66 + 0.02 * (t * 1.2).sin())),
         Some(Action::Give(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
         Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),
         Some(Action::Apologize(_)) if working => (vec2(0.06, 0.66), vec2(0.12, 0.64)),
@@ -839,7 +854,12 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
         }
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Brew(kind), _)) => produce::cup(pen, vec2(0.21, 0.74), 0.10, kind, look),
-        Some((Item::Water, _)) => produce::pail(pen, vec2(0.22, 0.72), 0.13, look),
+        Some((Item::Water, _)) => {
+            // Больному кружку протягивают.
+            let given = s.work > 0 && matches!(s.plan.front(), Some(Action::Nurse(..)));
+            let (at, size) = if given { (vec2(0.46, 0.92), 0.10) } else { (vec2(0.22, 0.72), 0.13) };
+            produce::pail(pen, at, size, look)
+        }
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),
         Some((Item::Char, n)) => produce::char_lumps(pen, vec2(0.20, 0.68), 0.085, n.min(6), look),
@@ -984,6 +1004,14 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
         Some(Action::Sip) => {
             let sip = (t * 2.2).sin().max(0.0);
             produce::pail(grip, vec2(0.36 - 0.12 * sip, 0.60 + 0.45 * sip), 0.075, look);
+        }
+        Some(Action::Nurse(_, Aid::Wash(_))) => {
+            // Вода стекает с чужой руки, что держат перед собой.
+            for k in 0..3 {
+                let fall = (t * 1.6 + k as f32 / 3.0).fract();
+                let at = vec2(0.42 + 0.05 * k as f32, 0.56 - 0.42 * fall);
+                pen.oval(at, vec2(0.014, 0.024), look.pure().paint(DRIP));
+            }
         }
         Some(Action::Wash(_)) => {
             // Вода стекает с руки.

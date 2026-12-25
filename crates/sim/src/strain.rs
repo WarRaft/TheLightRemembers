@@ -148,6 +148,8 @@ impl World {
                 options.push((Goal::Comfort(o.id), 0.5 + warmth + if o.outburst.is_some() { 0.2 } else { 0.0 }));
             }
             let weak = o.hunger > 70.0 && (o.health < 70.0 || o.outburst.is_some() || o.strain > TROUBLED);
+            // Больного кормят, не дожидаясь, пока оголодает.
+            let weak = weak || o.ailing() && o.hunger > 45.0 && o.goal.leisurely();
             if weak
                 && s.hunger < 60.0
                 && self.treat_for(s, o, false).is_some()

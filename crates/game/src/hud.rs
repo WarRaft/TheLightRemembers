@@ -102,6 +102,12 @@ pub struct Hud {
     still: (Vec2, f64),
 }
 
+/// Кто помогал больному с начала болезни.
+fn helpers(world: &World, s: &Settler) -> Option<String> {
+    let names: Vec<&str> = s.care.by.iter().filter_map(|&id| world.person(id)).map(|p| p.name).collect();
+    (s.ailing() && !names.is_empty()).then(|| format!("Помогают: {}", names.join(", ")))
+}
+
 impl Hud {
     pub fn new() -> Self {
         let bytes = include_bytes!("../../../assets/fonts/PTSans-Regular.ttf");
@@ -559,7 +565,7 @@ impl Hud {
         let height = match self.tab {
             Tab::Now => {
                 let ills = (s.cold >= tlr_sim::cold::COUGH) as u32 + (s.gut >= tlr_sim::gut::GRIPE) as u32;
-                let ills = ills + (s.wound.is_some() || s.scars > 0) as u32;
+                let ills = ills + (s.wound.is_some() || s.scars > 0) as u32 + helpers(world, s).is_some() as u32;
                 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32 + 21.0 * ills as f32
             }
             Tab::Soul => {
@@ -736,6 +742,7 @@ impl Hud {
                 (false, false) => "Рана на руке, в ней грязь",
             };
             self.text(line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
         } else if s.scars > 0 {
             let line = if s.scars == 1 {
                 "На руке шрам".into()
@@ -743,6 +750,11 @@ impl Hud {
                 format!("Шрамов на руках: {}", s.scars)
             };
             self.text(&line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
+        if let Some(line) = helpers(world, s) {
+            let size = if self.width(&line, 15.0) > width { 12.0 } else { 15.0 };
+            self.text(&line, x, y + 4.0, size, FLAME);
         }
     }
 

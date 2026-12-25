@@ -374,6 +374,8 @@ pub enum Truth {
     WashHeals,
     /// Усталая рука срывается, и режешься.
     TiredCuts,
+    /// О ком заботятся, тот выздоравливает скорее.
+    CareHeals,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -396,7 +398,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 65] = [
+    pub const VITAL: [Truth; 66] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -454,6 +456,7 @@ impl Truth {
         Truth::DirtFesters,
         Truth::WashHeals,
         Truth::TiredCuts,
+        Truth::CareHeals,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -573,6 +576,7 @@ impl Truth {
             Truth::DirtFesters => ("грязная рана", "краснеет и горит"),
             Truth::WashHeals => ("промытая рана", "заживает чисто"),
             Truth::TiredCuts => ("усталая рука", "срывается и режется"),
+            Truth::CareHeals => ("больной под присмотром", "выздоравливает скорее"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
             Truth::DarkFeeds => ("брошенная земля", "кормит тьму"),

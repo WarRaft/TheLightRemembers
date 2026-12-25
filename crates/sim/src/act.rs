@@ -1171,6 +1171,22 @@ impl World {
                 self.comfort(i, j, self.tick);
                 Done
             }
+            Action::Ladle => {
+                if self.yard.boiled == 0 {
+                    return Failed;
+                }
+                if !labour(work, SCOOP_TICKS) {
+                    return Going;
+                }
+                self.yard.boiled -= 1;
+                self.settlers[i].carry = Some((Item::Water, 1));
+                Done
+            }
+            Action::Nurse(id, aid) => match self.nurse(i, id, aid, work) {
+                None => Failed,
+                Some(false) => Going,
+                Some(true) => Done,
+            },
             Action::Give(id) => {
                 let Some((item, n)) = self.settlers[i].carry.filter(|c| c.0.food().is_some()) else {
                     return Failed;
@@ -1196,6 +1212,9 @@ impl World {
                 let until = self.tick + FEELING_TICKS;
                 self.ingest(j, item);
                 self.settlers[j].feel(("еда из чужих рук", 8.0), until);
+                if self.settlers[j].ailing() {
+                    self.credit(i, j, crate::care::FED);
+                }
                 self.deed(i, Deed::Share, Some(id));
                 self.clear_up(i);
                 self.stats.shared += 1;
@@ -1336,7 +1355,15 @@ impl World {
     }
 
     /// Реплика в начале, ответ в середине.
-    fn converse(&mut self, i: usize, j: usize, work: u32, ticks: u32, line: &'static str, reply: &'static str) {
+    pub(crate) fn converse(
+        &mut self,
+        i: usize,
+        j: usize,
+        work: u32,
+        ticks: u32,
+        line: &'static str,
+        reply: &'static str,
+    ) {
         let (now, half) = (self.tick, ticks as u64 / 2);
         let me = self.settlers[i].id;
         if work == 0 {

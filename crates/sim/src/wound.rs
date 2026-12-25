@@ -11,7 +11,7 @@ use crate::odds::{Chance, Glimpse, Law};
 use crate::plan::Action;
 use crate::soil::Matter;
 use crate::wood::Cut;
-use crate::{Goal, Hex, Item, Terrain, Thing, Tool, World, noise};
+use crate::{Aid, Goal, Hex, Item, Settler, Terrain, Thing, Tool, World, noise};
 
 /// Как часто бросают кубик: не воспалилась ли.
 const CHECK: u64 = 50;
@@ -225,19 +225,25 @@ impl World {
         }
     }
 
-    /// Промыть рану: в воде на этом гексе или кипячёной у костра.
+    /// Промыть себе рану: в воде на этом гексе или кипячёной у костра.
     pub(crate) fn wash(&mut self, i: usize, hex: Option<Hex>) -> bool {
-        let rest = match hex {
+        match hex {
             Some(h) if self.tiles.get(&h).is_none_or(|t| t.terrain != Terrain::Water) => return false,
-            Some(h) if self.still(h) => FROM_POOL,
-            Some(_) => FROM_RIVER,
+            Some(_) => {}
             None => match self.yard.boiled.checked_sub(1) {
-                Some(left) => {
-                    self.yard.boiled = left;
-                    0.0
-                }
+                Some(left) => self.yard.boiled = left,
                 None => return false,
             },
+        }
+        self.rinse_wound(i, hex)
+    }
+
+    /// Рану промыли водой, взятой отсюда, а без места — кипячёной.
+    pub(crate) fn rinse_wound(&mut self, i: usize, from: Option<Hex>) -> bool {
+        let rest = match from {
+            Some(h) if self.still(h) => FROM_POOL,
+            Some(_) => FROM_RIVER,
+            None => 0.0,
         };
         let Some(w) = &mut self.settlers[i].wound else { return false };
         w.rinse(rest, 1.0);
@@ -254,9 +260,10 @@ impl World {
         let pos = self.settlers[i].pos;
         let resting = self.settlers[i].asleep() || self.is_safe(pos) && self.to_fire(pos) <= 3;
         let rest = if resting { 1.0 } else { 0.0 };
+        let nursed = self.nursed(i);
         if w.sore() {
             // Пока внутри грязь, жар спадает нехотя.
-            w.fester = (w.fester - (COOL + rest * COOL_RESTING) * (1.0 - 0.6 * w.dirt)).max(0.0);
+            w.fester = (w.fester - nursed * (COOL + rest * COOL_RESTING) * (1.0 - 0.6 * w.dirt)).max(0.0);
             let s = &mut self.settlers[i];
             if s.health > FLOOR {
                 s.health = (s.health - DRAIN).max(FLOOR);
@@ -272,7 +279,7 @@ impl World {
             s.wound = Some(w);
             return;
         }
-        w.depth = (w.depth - KNIT - rest * KNIT_RESTING).max(0.0);
+        w.depth = (w.depth - nursed * (KNIT + rest * KNIT_RESTING)).max(0.0);
         w.foul = if w.depth > SCAB && !w.clean() { w.foul + w.dirt } else { (w.foul - EASE).max(0.0) };
         self.settlers[i].wound = Some(w);
         if w.depth > SCAB {
@@ -323,19 +330,24 @@ impl World {
     /// Нужна ли этому человеку вода для раны, и знает ли он об этом.
     pub(crate) fn needs_wash(&self, i: usize) -> bool {
         let s = &self.settlers[i];
-        let dirty = s.wound.is_some_and(|w| {
+        self.wants_rinse(s) && (s.holds(Truth::DirtFesters) || s.holds(Truth::WashHeals))
+    }
+
+    /// Грязна ли рана и давно ли её промывали.
+    pub(crate) fn wants_rinse(&self, s: &Settler) -> bool {
+        s.wound.is_some_and(|w| {
             let lately = w.washed_at.is_some_and(|at| self.tick < at + AGAIN);
             !w.clean() && !lately && (w.depth > SCAB || w.sore())
-        });
-        dirty && (s.holds(Truth::DirtFesters) || s.holds(Truth::WashHeals))
+        })
     }
 
     /// Промыть рану. Кто опасается лужи, в ней не моет, а ждёт кипячёной.
     pub(crate) fn weigh_wash(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
-        if !self.needs_wash(i) {
+        let s = &self.settlers[i];
+        // Когда воду уже несут, её ждут.
+        if !self.needs_wash(i) || self.expects(s.id, Aid::Wash(None)) {
             return;
         }
-        let s = &self.settlers[i];
         if self.yard.boiled > 0 {
             return options.push((Goal::Wash(None), 0.8));
         }

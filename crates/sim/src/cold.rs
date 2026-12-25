@@ -44,7 +44,7 @@ impl World {
     pub(crate) fn ail(&mut self, i: usize) {
         let pos = self.settlers[i].pos;
         let warm = self.is_safe(pos) && self.to_fire(pos) <= 3;
-        let now = self.tick;
+        let (now, nursed) = (self.tick, self.nursed(i));
         let s = &mut self.settlers[i];
         if s.cold <= 0.0 {
             return;
@@ -58,6 +58,7 @@ impl World {
         if warm && s.chill < 20.0 {
             rate -= MEND_WARM;
         }
+        rate *= nursed;
         if s.chill > RAW {
             rate += WORSEN * (s.chill - RAW) / (100.0 - RAW);
         }
