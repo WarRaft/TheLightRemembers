@@ -557,7 +557,10 @@ impl Hud {
         let (left, top) = (screen_width() - PANEL - MARGIN, MARGIN);
         let part = |n: usize, row: f32| if n > 0 { 33.0 + row * n as f32 } else { 0.0 };
         let height = match self.tab {
-            Tab::Now => 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32,
+            Tab::Now => {
+                let ills = (s.cold >= tlr_sim::cold::COUGH) as u32 + (s.gut >= tlr_sim::gut::GRIPE) as u32;
+                372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32 + 21.0 * ills as f32
+            }
             Tab::Soul => {
                 let grudges = sorest(s).count();
                 let sore = if grudges > 0 { 31.0 + 36.0 * grudges as f32 } else { 0.0 };
@@ -706,6 +709,17 @@ impl Hud {
                 "Простуда: проходит в тепле и покое"
             } else {
                 "Кашляет и зябнет"
+            };
+            self.text(line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
+        if s.gut >= tlr_sim::gut::GRIPE {
+            let known = |t| world.settlers().iter().any(|o| o.holds(t));
+            let line = match (known(Truth::RotGripes), known(Truth::StillGripes)) {
+                (true, true) => "Больной живот: от гнилого или стоячей воды",
+                (true, false) => "Больной живот: такое бывает от гнилого",
+                (false, true) => "Больной живот: бывает от стоячей воды",
+                (false, false) => "Держится за живот, бледнеет",
             };
             self.text(line, x, y + 4.0, 15.0, PALE);
         }

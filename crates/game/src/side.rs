@@ -19,6 +19,9 @@ pub struct Side {
     pub crock: Option<f32>,
     pub glazed: bool,
     pub pot: Option<Kind>,
+    /// Стоит ли в горшке вода и сколько кружек уже вскипело.
+    pub water: bool,
+    pub boiled: u32,
     pub second: Option<(u8, bool)>,
     pub drum: Option<(f32, u8, bool)>,
     pub vats: Vec<Vat>,
@@ -44,6 +47,8 @@ impl Side {
             crock: world.crock(),
             glazed: world.glazed(),
             pot: world.pot(),
+            water: world.watered(),
+            boiled: world.boiled(),
             second: world.second_crock(),
             drum: world.drum(),
             vats: world.vats().to_vec(),

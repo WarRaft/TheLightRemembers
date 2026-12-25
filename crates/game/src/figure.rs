@@ -347,9 +347,19 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
 }
 
 /// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
+/// Цвет лица: больной животом бледен до зелени.
+fn complexion(s: &Settler, skin: Color) -> Color {
+    if s.gut < tlr_sim::gut::GRIPE {
+        return skin;
+    }
+    let ill = 0.30 + 0.25 * s.gut / 100.0;
+    let mix = |a: f32, b: f32| a + (b - a) * ill;
+    Color::new(mix(skin.r, 0.66), mix(skin.g, 0.80), mix(skin.b, 0.50), 1.0)
+}
+
 pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let face = face_of(s);
-    let (skin, hair) = (look.pure().paint(face.skin), look.paint(face.hair));
+    let (skin, hair) = (look.pure().paint(complexion(s, face.skin)), look.paint(face.hair));
     let ink = look.paint(INK);
     let mood = s.mood();
 
@@ -376,6 +386,10 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             // Глаз — тёмная точка; от испуга шире.
             pen.oval(eye, vec2(0.026, 0.032) * wide(s), ink);
         }
+    }
+    if s.gut >= tlr_sim::gut::GRIPE {
+        // На лбу испарина.
+        pen.dot(vec2(0.15, 0.09), 0.018, look.pure().paint(DRIP));
     }
     pen.limb(vec2(0.075, -0.035), vec2(0.095, -0.062), 0.022, darker(skin, 0.70));
     if s.cold >= tlr_sim::cold::COUGH {
@@ -608,7 +622,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let reach = (t * 6.0).sin() * 0.10;
             (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
         }
-        Some(Action::Cook) if working => {
+        Some(Action::Cook | Action::Boil) if working => {
             let (sin, cos) = (t * 4.0).sin_cos();
             (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
         }
@@ -658,7 +672,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             (vec2(0.28, 0.70), vec2(0.38, 0.80 + (t * 7.0).sin() * 0.05))
         }
         Some(Action::Remember(_)) if working => (vec2(0.02, 0.60), vec2(0.08, 0.58)),
-        Some(Action::Drink(_)) if working => {
+        Some(Action::Scoop(..)) if working => {
+            let dip = (t * 2.0).sin() * 0.06;
+            (vec2(0.24, 0.40 + dip), vec2(0.36, 0.38 + dip))
+        }
+        Some(Action::Drink(_) | Action::Sip) if working => {
             let sip = (t * 2.2).sin().max(0.0);
             (vec2(0.20, 0.50 + 0.45 * sip), vec2(0.26, 0.48 + 0.47 * sip))
         }
@@ -740,6 +758,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ if matches!(s.doing(Slots::HEAD), Some(Action::Eat(_))) => {
             (idle.0, vec2(0.18, 0.95 + (t * 5.0).sin() * 0.07))
         }
+        // Держится за живот.
+        _ if s.gut >= tlr_sim::gut::GRIPE && s.carry.is_none() && motion.pace < 0.2 => {
+            let ache = (t * 1.8).sin() * 0.012;
+            (vec2(-0.02, 0.68 + ache), vec2(0.10, 0.64 + ache))
+        }
         _ if motion.pace < 0.2 => match s.dabbling() {
             Some(Pursuit::Making) => (vec2(0.12, 0.66), vec2(0.24 + (t * 6.0).sin() * 0.05, 0.74)),
             Some(Pursuit::Wood) => (vec2(0.10, 0.60), vec2(0.30, 0.66 + 0.05 * (t * 4.0).sin())),
@@ -777,6 +800,7 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
         }
         Some((Item::Stew(kind), _)) => produce::bowl(pen, vec2(0.21, 0.74), 0.14, kind, look),
         Some((Item::Brew(kind), _)) => produce::cup(pen, vec2(0.21, 0.74), 0.10, kind, look),
+        Some((Item::Water, _)) => produce::pail(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Oil, _)) => produce::oil(pen, vec2(0.22, 0.72), 0.13, look),
         Some((Item::Lamp, _)) => produce::lamp(pen, vec2(0.22, 0.70), 0.13, look),
         Some((Item::Char, n)) => produce::char_lumps(pen, vec2(0.20, 0.68), 0.085, n.min(6), look),
@@ -918,6 +942,10 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
                 }
             }
         }
+        Some(Action::Sip) => {
+            let sip = (t * 2.2).sin().max(0.0);
+            produce::pail(grip, vec2(0.36 - 0.12 * sip, 0.60 + 0.45 * sip), 0.075, look);
+        }
         Some(Action::Quaff(kind)) => {
             let sip = (t * 1.6).sin().max(0.0);
             produce::cup(grip, vec2(0.38 - 0.18 * sip, 0.78 + 0.36 * sip), 0.075, kind, look);
@@ -973,7 +1001,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
         Some(Action::Carve(..) | Action::Inscribe(_)) => pen.limb(hand, hand + vec2(0.11, 0.05), 0.028, flint),
         // Горшок в огне двигают палкой.
         Some(Action::Harden | Action::Bake(_)) => pen.limb(hand, hand + vec2(0.26, -0.22), 0.035, wood),
-        Some(Action::Cook) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
+        Some(Action::Cook | Action::Boil) => pen.limb(hand, hand + vec2(0.16, -0.26), 0.035, wood),
         Some(Action::Craft(..) | Action::Refit(..)) => {
             // Камнем, как молотком.
             let head = hand + vec2(0.20, 0.05);

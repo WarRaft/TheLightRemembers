@@ -43,11 +43,13 @@ pub enum Item {
     Lamp,
     /// Кусок древесного угля.
     Char,
+    /// Вода в туеске, как зачерпнули. В запас её не кладут: только в горшок.
+    Water,
 }
 
 impl Item {
     const PLAIN: usize = Cut::ALL.len() + 9;
-    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS;
+    pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS + 1;
     /// Три размера в четырёх состояниях, похлёбка и брага.
     const FOODS: usize = 14;
 
@@ -64,6 +66,7 @@ impl Item {
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * Self::FOODS + f.state as usize * 3 + f.size as usize,
             Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
             Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 13,
+            Item::Water => Self::COUNT - 1,
         }
     }
 
@@ -99,7 +102,7 @@ impl Item {
             // Высохшее легче и меньше.
             Item::Fruit(f) if f.state == State::Dried => 2 * f.size.fits(hands),
             Item::Fruit(f) => f.size.fits(hands),
-            Item::Stew(_) | Item::Brew(_) | Item::Lamp => hands,
+            Item::Stew(_) | Item::Brew(_) | Item::Lamp | Item::Water => hands,
             Item::Oil => 2 * hands,
             Item::Cube(_) => LAYER * hands,
         }
@@ -126,6 +129,7 @@ impl Item {
             Item::Oil => "масло".into(),
             Item::Lamp => "лампа".into(),
             Item::Char => "древесный уголь".into(),
+            Item::Water => "вода".into(),
         }
     }
 }
@@ -273,6 +277,10 @@ pub enum Goal {
     Cook,
     Warm,
     Drink(Hex),
+    /// Выпить кипячёной у костра.
+    Sip,
+    /// Принести воды отсюда и вскипятить в горшке.
+    Boil(Hex),
     Dress(Wear),
     /// Вид общения из `social::TALKS` и собеседник.
     Talk(u8, u32),
@@ -467,7 +475,7 @@ impl Goal {
             (Goal::Burn(_), Goal::Burn(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
-            (Goal::Drink(_), Goal::Drink(_)) => true,
+            (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
@@ -491,6 +499,7 @@ impl Goal {
                 | Goal::Pastime(_)
                 | Goal::Talk(..)
                 | Goal::Cook
+                | Goal::Boil(_)
                 | Goal::Dress(_)
                 | Goal::Warm
                 | Goal::Furnish(..)
@@ -541,7 +550,8 @@ impl Goal {
             Goal::Sleep => "выспаться",
             Goal::Cook => "приготовить еду",
             Goal::Warm => "согреться",
-            Goal::Drink(_) => "напиться",
+            Goal::Drink(_) | Goal::Sip => "напиться",
+            Goal::Boil(_) => "вскипятить воды",
             Goal::Dress(_) => "приодеться",
             Goal::Air(_) => "просушить одежду",
             Goal::Talk(..) => "побыть с кем-то",
@@ -744,7 +754,12 @@ pub struct Settler {
     pub(crate) dark_seen: Option<(f32, usize, f32, u32)>,
     /// Какой густой помнит черноту у кромки и сколько тогда было брошено земли и поглощено людей.
     pub(crate) edge_seen: Option<(f32, f32, u32)>,
-    /// Сама не растёт: пить хочется только от съеденного.
+    /// Живот: 0 — здоров, 100 — совсем плохо.
+    pub gut: f32,
+    /// Сколько накопилось от гнилого и от стоячей воды, пока не отпустило.
+    pub(crate) rot_dose: f32,
+    pub(crate) pool_dose: f32,
+    /// Растёт понемногу у всех, быстрее от сушёного, похмелья и больного живота.
     pub thirst: f32,
     pub health: f32,
     pub fear: u32,
@@ -933,6 +948,9 @@ impl Settler {
             seen: Vec::new(),
             dark_seen: None,
             edge_seen: None,
+            gut: 0.0,
+            rot_dose: 0.0,
+            pool_dose: 0.0,
             thirst: 0.0,
             health: 100.0,
             fear: 0,
@@ -1091,7 +1109,7 @@ impl Settler {
             + weigh(self.loneliness)
             + weigh(self.boredom)
             + weigh(self.chill)
-            + self.thirst * 0.15
+            + (self.thirst - 20.0).max(0.0) * 0.15
             + (100.0 - self.health) * 0.15;
         let sum = |sign: f32| self.moodlets.iter().map(|m| (m.value * sign).max(0.0)).sum::<f32>();
         // Десятая радость за день греет слабее первой, а беды — нет.

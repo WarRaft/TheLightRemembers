@@ -70,6 +70,7 @@ impl World {
         }
         let mut options = self.weigh(i);
         self.rest_when_ill(i, &mut options);
+        self.stay_in(i, &mut options);
         for (goal, score) in &mut options {
             *score = self.settlers[i].sway(*goal, *score);
         }
@@ -350,14 +351,7 @@ impl World {
                 let depth = if warming { chill.max(0.5) } else { chill };
                 options.push((Goal::Warm, depth.powf(1.4) * 1.3));
             }
-            if s.thirst > 25.0 {
-                let shore = self.safe.iter().filter(|h| self.tiles.get(h).is_some_and(|t| t.terrain == Terrain::Water));
-                let reach = self.reachable(s.pos, false);
-                let shore = shore.filter(|h| h.neighbors().iter().any(|n| reach.contains_key(n)));
-                if let Some(&hex) = shore.min_by_key(|h| (h.distance(s.pos), h.q, h.r)) {
-                    options.push((Goal::Drink(hex), 0.3 + s.thirst / 120.0));
-                }
-            }
+            self.weigh_water(i, &mut options);
             self.weigh_move(i, &mut options);
             self.weigh_rift(i, &mut options);
             self.weigh_visit(i, &mut options);

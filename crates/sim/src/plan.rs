@@ -165,6 +165,12 @@ pub enum Action {
     WarmUp,
     /// Пить из воды на этом гексе.
     Drink(Hex),
+    /// Зачерпнуть отсюда в туесок или бамбук.
+    Scoop(Item, Hex),
+    /// Кипятить воду, что в горшке.
+    Boil,
+    /// Выпить кипячёной.
+    Sip,
     Talk(u8, u32),
     Pastime(u8),
     /// Сидеть со всеми, пока не разойдутся: заняты только ноги, есть и болтать не мешает.
@@ -345,6 +351,7 @@ impl Sketch<'_> {
             Action::Stuff(_) => self.spend(BED_FIBER),
             Action::Carve(..) => self.spend(POST_WOOD),
             Action::Inscribe(_) => self.spend(1),
+            Action::Scoop(..) => self.carry = Some((Item::Water, 1)),
             Action::Put(_, n, into) => {
                 self.spend(n);
                 self.pot |= into == Into::Pot;
@@ -508,6 +515,9 @@ impl Action {
             Action::Air(_) => vec![Fact::HandsFree, by_fire],
             Action::WarmUp | Action::Plead(_) => vec![Fact::Near(home, 2)],
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Scoop(vessel, hex) => vec![Fact::Holding(vessel, 1), Fact::Near(hex, 1)],
+            Action::Boil => vec![Fact::Hot, Fact::HandsFree, by_fire],
+            Action::Sip => vec![Fact::HandsFree, by_fire],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
@@ -579,6 +589,9 @@ impl Action {
             | Action::Air(_)
             | Action::WarmUp
             | Action::Drink(_)
+            | Action::Scoop(..)
+            | Action::Boil
+            | Action::Sip
             | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
             Action::Talk(t, _) => TALKS[t as usize].slots,
@@ -662,7 +675,9 @@ impl Action {
             Action::PutOn(_) => "надеть",
             Action::Air(_) => "развесить",
             Action::WarmUp => "греть",
-            Action::Drink(_) => "пить",
+            Action::Drink(_) | Action::Sip => "пить",
+            Action::Scoop(..) => "черпать",
+            Action::Boil => "кипятить",
             Action::Talk(t, _) => TALKS[t as usize].verb,
             Action::Pastime(p) => PASTIMES[p as usize].verb,
             Action::Linger => "сидеть",
@@ -779,7 +794,7 @@ impl Action {
             Action::PickUp(_) => "мех".into(),
             Action::Sew(wear) | Action::PutOn(wear) | Action::Air(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
-            Action::Drink(_) => "воду".into(),
+            Action::Drink(_) | Action::Scoop(..) | Action::Boil | Action::Sip => "воду".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "со всеми".into(),
             Action::Haul(_) => "тень на свет".into(),
@@ -939,7 +954,7 @@ impl World {
                 Item::Cube(Matter::Turf) => Action::Extract(Tool::Hand, Thing::Turf, hex),
                 Item::Cube(Matter::Clay) => Action::Extract(Tool::Hand, Thing::Clay, hex),
                 Item::Cube(Matter::Brick) => return None,
-                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char => return None,
+                Item::Stew(_) | Item::Brew(_) | Item::Oil | Item::Lamp | Item::Char | Item::Water => return None,
             })],
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
@@ -1017,6 +1032,18 @@ impl World {
             Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(self.yard.pos)))],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
+            Goal::Sip => vec![Fact::Done(Action::Sip)],
+            Goal::Boil(_) if self.crock().is_none() || self.yard.pot.is_some() => return None,
+            Goal::Boil(hex) => {
+                let pour = Fact::Done(Action::Put(Item::Water, 1, Into::Pot));
+                let mut steps = match () {
+                    _ if self.yard.water => vec![],
+                    _ if s.carried(Item::Water) > 0 => vec![pour],
+                    _ => vec![Fact::Done(Action::Scoop(self.vessel(s)?, hex)), pour],
+                };
+                steps.push(Fact::Done(Action::Boil));
+                steps
+            }
             Goal::Dress(wear) => vec![Fact::Done(Action::PutOn(wear))],
             Goal::Air(wear) => vec![Fact::Done(Action::Air(wear))],
             Goal::Talk(talk, id) => vec![Fact::Done(Action::Talk(talk, id))],

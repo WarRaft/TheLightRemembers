@@ -285,6 +285,9 @@ pub struct Stats {
     pub aired: u32,
     /// Сколько раз простывали.
     pub colds: u32,
+    /// Сколько раз скрутило живот и сколько кружек воды вскипятили.
+    pub gripes: u32,
+    pub boiled: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -618,6 +621,7 @@ impl World {
             self.live(i);
             self.shiver(i);
             self.ail(i);
+            self.digest(i);
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
@@ -924,7 +928,7 @@ impl World {
         let metabolism = if asleep { 0.5 } else { 1.0 };
         rise(&mut s.hunger, metabolism * appetite * 100.0 / (sleep::STARVE * sleep::HOUR));
         // Больной устаёт быстрее.
-        rise(&mut s.fatigue, if asleep { -recovery } else { tiring * (1.0 + s.cold / 100.0) });
+        rise(&mut s.fatigue, if asleep { -recovery } else { tiring * (1.0 + (s.cold + s.gut) / 100.0) });
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         rise(
@@ -944,8 +948,6 @@ impl World {
                 (true, true) => -0.30,
             },
         );
-        // Без воды жажда проходит сама, но очень нескоро.
-        rise(&mut s.thirst, -0.02);
         s.torch = s.torch.saturating_sub(1);
         let suffering = (s.hunger >= 100.0) as u32 + (s.chill >= 100.0) as u32;
         s.health += if suffering > 0 { -0.12 * suffering as f32 } else { 0.05 };
@@ -983,6 +985,7 @@ impl World {
         if dawning {
             self.dawn_on(i);
         }
+        self.parch(i);
         self.soften(i);
         self.bear(i);
 
@@ -3681,9 +3684,11 @@ mod tests {
             // До стола нужно дорасти, но где он давно стоит, там за ним и сидят.
             assert!(tabled < 6_000.0 || seated > 0.005, "стол стоит без дела");
         }
-        let reachable = world.reachable(Hex::new(1, 0), true);
+        // Ушедшие ко второму костру ставят постели у него, а между кострами бывает темно.
+        let doors = world.yards().flat_map(|y| y.pos.neighbors());
+        let reachable: Vec<_> = doors.filter(|&h| world.is_dry(h)).map(|h| world.reachable(h, true)).collect();
         for f in world.furniture.iter().filter(|f| f.piece != Piece::Table) {
-            assert!(reachable.contains_key(&f.pos), "отрезано: {f:?}");
+            assert!(reachable.iter().any(|r| r.contains_key(&f.pos)), "отрезано: {f:?}");
         }
         let report = format!(
             "{} человек, дом за {settled:?} мин из {} вещей, запас {:?}, настроение {mood:.0}, одежды {wearing}, костёр от {low_fire:.0}, связи {:.0?}, {:?}",
@@ -4405,13 +4410,13 @@ mod tests {
             let (mut w, fruit) = pantry();
             (w.settlers[0].hunger, w.settlers[0].thirst, w.settlers[0].health) = (90.0, 30.0, 100.0);
             w.ingest(0, Item::Fruit(Fruit { state, ..fruit }));
-            (90.0 - w.settlers[0].hunger, w.settlers[0].thirst, w.settlers[0].health)
+            (90.0 - w.settlers[0].hunger, w.settlers[0].thirst, w.settlers[0].rot_dose)
         };
         let (fresh, wilted, dried, rotten) =
             (eat(State::Fresh), eat(State::Wilted), eat(State::Dried), eat(State::Rotten));
         assert!(fresh.0 > wilted.0 && wilted.0 > dried.0 && dried.0 > rotten.0 && rotten.0 > 0.0);
         assert!(dried.1 > fresh.1, "от сушёного хочется пить");
-        assert!(rotten.2 < fresh.2.min(90.0), "от гнилого болеют");
+        assert!(rotten.2 > 0.0 && fresh.2 == 0.0, "от гнилого копится боль в животе");
         // Гнилое едят только с большого голода.
         let (mut w, fruit) = pantry();
         let rot = Item::Fruit(Fruit { state: State::Rotten, ..fruit });
@@ -4998,6 +5003,137 @@ mod tests {
         world.rest_when_ill(i, &mut options);
         assert!(options.iter().any(|o| o.0 == Goal::Return && o.1 > 0.4));
         assert!(options.iter().any(|o| matches!(o.0, Goal::Explore(..)) && o.1 < 0.2));
+    }
+
+    /// Лужа на один гекс у самого костра и человек рядом.
+    fn puddle() -> (World, Hex) {
+        let mut world = river(0);
+        let pool = Hex::new(2, 0);
+        world.tiles.get_mut(&pool).unwrap().terrain = Terrain::Water;
+        world.settlers[0].pos = Hex::new(1, 0);
+        (world, pool)
+    }
+
+    #[test]
+    fn a_puddle_and_a_ditch_stand_still_but_a_river_does_not() {
+        let (mut world, pool) = puddle();
+        assert!(world.still(pool) && !world.still(Hex::ORIGIN));
+        // Берег уходит в темноту — о такой воде ничего не скажешь.
+        world.tiles.remove(&Hex::new(3, 0));
+        assert!(!world.still(pool));
+        let mut world = river(1);
+        let ford = Hex::new(4, 0);
+        assert!(!world.still(ford));
+        world.tiles.get_mut(&ford).unwrap().dug = true;
+        assert!(world.still(ford));
+    }
+
+    #[test]
+    fn still_water_and_rot_may_gripe_the_belly_and_clean_water_never_does() {
+        let sick = |dose: f32, seed: u64| {
+            let mut world = World::new(seed);
+            world.settlers[0].pool_dose = dose;
+            for k in 1..=5_000 {
+                world.tick = k;
+                world.digest(0);
+                if world.settlers[0].gut > 0.0 {
+                    return true;
+                }
+            }
+            false
+        };
+        let count = |dose| (0..60).filter(|&k| sick(dose, k)).count();
+        let (none, little, much) = (count(0.0), count(12.0), count(60.0));
+        assert!(none == 0 && 0 < little && little < 40 && much > 55, "{none} {little} {much}");
+        // Глоток из реки ничего не копит, а из лужи копит, и больному от него хуже.
+        let mut clean = river(1);
+        clean.sip_from(0, Hex::new(4, 0));
+        assert_eq!(clean.settlers[0].pool_dose, 0.0);
+        let (mut world, pool) = puddle();
+        world.sip_from(0, pool);
+        assert!(world.settlers[0].pool_dose > 0.0);
+        world.settlers[0].gut = 40.0;
+        world.sip_from(0, pool);
+        assert!(world.settlers[0].gut > 40.0);
+    }
+
+    #[test]
+    fn a_sick_belly_thirsts_tires_teaches_and_heals() {
+        let (mut world, _) = puddle();
+        for k in 1..50 {
+            world.tick = k;
+            world.fall_sick(0, false);
+        }
+        assert!(world.settlers[0].holds(Truth::StillGripes) && !world.settlers[0].holds(Truth::RotGripes));
+        let thirst = |world: &mut World, gut: f32| {
+            (world.settlers[0].gut, world.settlers[0].thirst) = (gut, 0.0);
+            (0..100).for_each(|_| world.parch(0));
+            world.settlers[0].thirst
+        };
+        assert!(thirst(&mut world, 40.0) > 1.5 * thirst(&mut world, 0.0));
+        // Без воды и сил болезнь всё равно проходит и не убивает.
+        (world.settlers[0].gut, world.settlers[0].thirst) = (100.0, 100.0);
+        for _ in 0..60_000 {
+            world.digest(0);
+        }
+        assert!(world.settlers[0].gut == 0.0 && world.settlers[0].health > 90.0);
+        // Больного не тянет в дорогу.
+        world.settlers[0].gut = 80.0;
+        let mut options = vec![(Goal::Explore(crate::Quest::Food, Hex::new(20, 0)), 0.5)];
+        world.stay_in(0, &mut options);
+        assert!(options[0].1 < 0.3);
+    }
+
+    #[test]
+    fn the_wary_walk_past_a_puddle_to_running_water() {
+        let mut world = river(1);
+        let pool = Hex::new(2, 0);
+        world.tiles.get_mut(&pool).unwrap().terrain = Terrain::Water;
+        (world.settlers[0].pos, world.settlers[0].thirst) = (Hex::new(1, 0), 40.0);
+        let drink = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_water(0, &mut options);
+            options.into_iter().find_map(|o| if let Goal::Drink(h) = o.0 { Some(h) } else { None })
+        };
+        assert_eq!(drink(&world), Some(pool));
+        world.settlers[0].realize(Truth::StillGripes, Source::Seen);
+        assert!(drink(&world).is_some_and(|h| h.q == 4));
+    }
+
+    #[test]
+    fn water_is_fetched_boiled_and_drunk_by_all() {
+        let (mut world, pool) = puddle();
+        world.enlighten();
+        world.lamps[0].fuel = world.lamps[0].capacity();
+        world.yard.stock[Item::Cane.index()] = 1;
+        world.settlers[0].thirst = 40.0;
+        let mut options = Vec::new();
+        world.weigh_water(0, &mut options);
+        assert!(options.iter().any(|o| o.0 == Goal::Boil(pool)), "{options:?}");
+        let steps = chain(&world, Goal::Boil(pool));
+        let at =
+            |verb: &str| steps.iter().position(|s| s.contains(verb)).unwrap_or_else(|| panic!("{verb}: {steps:?}"));
+        assert!(at("черпать") < at("кипятить"));
+        until(&mut world, 6_000, "кипячёная вода", |w| w.stats.boiled > 0);
+        until(&mut world, 3_000, "выпитая кружка", |w| w.yard.boiled < w.stats.boiled);
+        assert_eq!(world.settlers[0].pool_dose, 0.0);
+    }
+
+    #[test]
+    fn soup_from_the_same_water_hints_that_boiling_helps() {
+        let (mut world, _) = puddle();
+        // Кто не связал живот с лужей, тому похлёбка ни о чём не говорит.
+        for k in 0..300 {
+            world.tick = k;
+            world.moisten(0, true, 1.0);
+        }
+        assert!(!world.settlers[0].holds(Truth::BoiledSafe));
+        world.settlers[0].realize(Truth::StillGripes, Source::Seen);
+        for k in 0..300 {
+            world.tick = k;
+            world.moisten(0, true, 1.0);
+        }
+        assert!(world.settlers[0].holds(Truth::BoiledSafe));
     }
 
     #[test]

@@ -241,8 +241,12 @@ fn fire(world: &World, hex: Hex) -> Lines {
             w if w < 0.75 => "в трещинах",
             _ => "вот-вот расколется",
         };
-        let brew = world.pot().map_or(String::new(), |k| format!(", внутри {} плод", k.label()));
+        let water = if world.watered() { ", внутри вода" } else { "" };
+        let brew = world.pot().map_or(water.into(), |k| format!(", внутри {} плод", k.label()));
         lines.push(format!("{pot}: {age}{brew}"));
+    }
+    if world.boiled() > 0 {
+        lines.push(format!("Кипячёной воды, кружек: {}", world.boiled()));
     }
     if world.second_crock().is_some() {
         lines.push("Второй горшок стоит без дела".into());
@@ -347,6 +351,10 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     }
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());
+    }
+    if world.still(hex) {
+        lines.push("Вода стоячая, в ряске".into());
+        lines.extend(facts(world, &[Truth::StillGripes, Truth::BoiledSafe]));
     }
     if tile.dug && tile.terrain == Terrain::Water {
         lines.push("Берега ровные: это выкопано".into());
@@ -461,7 +469,7 @@ pub fn stocked(world: &World, item: Item) -> Lines {
             lines.push(format!("Из такого: {} плод", kind.label()));
             &[Truth::Foams, Truth::Brew]
         }
-        Item::Fruit(_) | Item::Stew(_) => &[],
+        Item::Fruit(_) | Item::Stew(_) | Item::Water => &[],
     };
     lines.extend(facts(world, truths));
     if let Item::Wood(cut) = item {

@@ -428,7 +428,10 @@ impl World {
 
     pub(crate) fn would_eat(&self, s: &Settler, item: Item) -> bool {
         item.food().is_some_and(|food| match s.belief(food) {
-            _ if item.state() == State::Rotten && s.hunger <= STARVING => false,
+            // Кто знает, что от гнилого бывает, терпит до последнего.
+            _ if item.state() == State::Rotten => {
+                s.hunger > if s.holds(Truth::RotGripes) { crate::gut::LAST_RESORT } else { STARVING }
+            }
             // Жевать это бесполезно, хоть умирай.
             Some(b) if !b.savour.edible && b.told_by.is_none() => false,
             _ => s.hunger > STARVING || self.esteem(s, food) > 0.0,
@@ -525,14 +528,14 @@ impl World {
         ready.max_by(|a, b| a.2.total_cmp(&b.2)).map(|(item, n, _)| (item, n))
     }
 
-    /// С голоду съедят и гнилое, но радости в этом мало.
+    /// С голоду съедят и гнилое, но радости в этом мало, а потом может скрутить живот.
     fn swallow_rot(&mut self, i: usize, item: Item) {
         let (sated, until) = (30.0 * State::Rotten.worth() * self.power(item), self.tick + FEELING_TICKS);
         let s = &mut self.settlers[i];
         s.hunger = (s.hunger - sated).max(0.0);
-        s.health = s.health.min((s.health - 12.0).max(20.0));
         s.feel(("гнилая еда", -8.0), until);
         s.speech = Some(("Лучше уж это, чем ничего…", self.tick + 40));
+        self.ate_rot(i, self.power(item));
     }
 
     /// Порция проглочена: закон действует, а съевший узнаёт его на себе.
@@ -546,6 +549,9 @@ impl World {
         let tried = &mut self.laws[food.kind.index()].tried[food.stewed as usize];
         let unheard = !std::mem::replace(tried, true);
         let power = self.power(item);
+        if item.state() != State::Dried {
+            self.moisten(i, food.stewed, power);
+        }
         let s = &mut self.settlers[i];
         let novel = !s.tasted(food);
         let told = s.belief(food).copied().filter(|b| b.told_by.is_some());

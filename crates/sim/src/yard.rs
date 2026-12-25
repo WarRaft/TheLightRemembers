@@ -29,6 +29,9 @@ pub struct Yard {
     pub(crate) ware: Ware,
     /// Что засыпано в горшок.
     pub(crate) pot: Option<Kind>,
+    /// Стоит ли в горшке вода и сколько кружек уже вскипело.
+    pub(crate) water: bool,
+    pub(crate) boiled: u32,
     /// Остатки масла, которых не хватает на целую меру.
     pub(crate) dregs: f32,
     /// До какого тика костёр раскалён горючей рудой.
@@ -61,6 +64,8 @@ impl Yard {
             hearth: Vec::new(),
             ware: Ware::default(),
             pot: None,
+            water: false,
+            boiled: 0,
             dregs: 0.0,
             swelter_until: 0,
             coal_until: 0,

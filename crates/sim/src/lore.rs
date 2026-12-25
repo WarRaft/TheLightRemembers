@@ -275,7 +275,7 @@ impl Fuel {
             Item::Cube(Matter::Brick) => Some(Fuel::Brick),
             Item::Cube(Matter::Turf) => Some(Fuel::Turf),
             Item::Cube(Matter::Clay) => Some(Fuel::Clay),
-            Item::Lamp | Item::Brew(_) => None,
+            Item::Lamp | Item::Brew(_) | Item::Water => None,
         }
     }
 
@@ -362,6 +362,12 @@ pub enum Truth {
     ColdPasses,
     /// Кашель переходит к тем, кто рядом.
     ColdSpreads,
+    /// От гнилого крутит живот.
+    RotGripes,
+    /// От стоячей воды тоже.
+    StillGripes,
+    /// А от кипячёной — нет.
+    BoiledSafe,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -384,7 +390,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 59] = [
+    pub const VITAL: [Truth; 62] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -436,6 +442,9 @@ impl Truth {
         Truth::Barefoot,
         Truth::ColdPasses,
         Truth::ColdSpreads,
+        Truth::RotGripes,
+        Truth::StillGripes,
+        Truth::BoiledSafe,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -549,6 +558,9 @@ impl Truth {
             Truth::Barefoot => ("лапти в руке вброд", "остаются сухими"),
             Truth::ColdPasses => ("кашель и озноб", "проходят в тепле и покое"),
             Truth::ColdSpreads => ("кашель соседа", "переходит к тем, кто рядом"),
+            Truth::RotGripes => ("гнилая еда", "крутит живот"),
+            Truth::StillGripes => ("стоячая вода", "крутит живот"),
+            Truth::BoiledSafe => ("вода, что кипела", "живот не крутит"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
             Truth::DarkFeeds => ("брошенная земля", "кормит тьму"),

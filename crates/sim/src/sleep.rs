@@ -76,6 +76,7 @@ impl Action {
             Action::Consult(_)
             | Action::Extract(..)
             | Action::Cook
+            | Action::Boil
             | Action::Inquire(_)
             | Action::Apologize(_)
             | Action::Rouse(_) => 2,

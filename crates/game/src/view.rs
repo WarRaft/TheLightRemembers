@@ -730,6 +730,9 @@ impl View {
             }
             if let Some(depth) = world.depth(hex) {
                 self.draw_water(camera, hex, depth, &fires);
+                if world.still(hex) {
+                    self.draw_scum(camera, hex, depth);
+                }
             }
             if tile.dug {
                 self.draw_banks(world, camera, hex);
@@ -920,6 +923,29 @@ impl View {
                 let wide = (0.05 + 0.10 * near) * fire.sway;
                 pen.limb(vec2(x - wide, y), vec2(x + wide, y), 0.028, FLAME.with_alpha(0.75 * near * blink));
             }
+        }
+    }
+
+    /// Стоячая вода мутнеет и зацветает: по ряске её и узнают.
+    fn draw_scum(&self, camera: &Camera, hex: Hex, depth: u32) {
+        let at = camera.to_screen(hex.to_plane());
+        if !camera.sees(at) {
+            return;
+        }
+        let (look, pen) = (self.look(hex), Pen::new(at, camera.zoom));
+        let roll = |salt: u64, k: u32| noise::hash01(salt, hex.q as i64, hex.r as i64, k as i64);
+        let size = if depth == 0 { vec2(0.42, 0.25) } else { Vec2::splat(0.80) };
+        let murk = look.paint(Color::new(0.40, 0.47, 0.26, 1.0)).with_alpha(0.35);
+        if depth == 0 {
+            pen.oval(vec2(0.0, 0.0), size * 1.05, murk);
+        } else {
+            pen.shape(&std::array::from_fn::<Vec2, 6, _>(|k| edge(k).0), murk);
+        }
+        for k in 0..if depth == 0 { 9 } else { 22 } {
+            let spot = Vec2::from_angle(std::f32::consts::TAU * roll(161, k)) * roll(162, k).sqrt() * size;
+            let r = 0.028 + 0.030 * roll(163, k);
+            let by = 0.85 + 0.3 * roll(164, k);
+            pen.oval(spot, vec2(r, 0.7 * r), look.paint(Color::new(0.46 * by, 0.60 * by, 0.26 * by, 1.0)));
         }
     }
 
@@ -1278,6 +1304,18 @@ impl View {
             pen.trace(look.ink(), |pen| {
                 produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, side.glazed), side.pot, look)
             });
+        }
+        // Вода в горшке парит, а вскипевшая стоит рядом в туесках.
+        if side.water {
+            for k in 0..3 {
+                let rise = (self.time * 0.6 + k as f32 / 3.0).fract();
+                let at = vec2(-0.44 + 0.08 * k as f32, 0.0 + 0.45 * rise);
+                pen.dot(at, 0.04 + 0.05 * rise, Color::new(0.90, 0.93, 0.95, 0.35 * (1.0 - rise)));
+            }
+        }
+        for k in 0..side.boiled.div_ceil(2) {
+            let at = vec2(-0.78 + 0.17 * k as f32, -0.62 - 0.07 * (k % 2) as f32);
+            pen.trace(look.ink(), |pen| produce::pail(pen, at, 0.10, look));
         }
         // Второй горшок и барабан стоят поодаль от огня.
         let aside = vec2(0.10, -0.86);
@@ -1764,6 +1802,7 @@ impl View {
             Action::Extract(_, _, h)
             | Action::Pick(_, h)
             | Action::Drink(h)
+            | Action::Scoop(_, h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)
@@ -1782,7 +1821,7 @@ impl View {
                 let at = self.body(s);
                 Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
-            Action::Cook | Action::Bake(_) | Action::WarmUp | Action::Plead(_) | Action::Pastime(_) => {
+            Action::Cook | Action::Boil | Action::Bake(_) | Action::WarmUp | Action::Plead(_) | Action::Pastime(_) => {
                 Some(camera.to_screen(Vec2::ZERO).x)
             }
             _ => None,

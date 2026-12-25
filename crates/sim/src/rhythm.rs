@@ -275,7 +275,7 @@ impl World {
     pub(crate) fn sounds(&self, surface: Surface) -> bool {
         match surface {
             Surface::Log => self.stock(Item::Wood(Cut::Log)) > 0,
-            Surface::Pot => self.crock().is_some() && self.yard.pot.is_none(),
+            Surface::Pot => self.crock().is_some() && self.yard.pot.is_none() && !self.yard.water,
             Surface::Cane => self.stock(Item::Cane) > 0,
             Surface::Stone => true,
             Surface::Drum => self.yard.drum.is_some(),

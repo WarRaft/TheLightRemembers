@@ -240,6 +240,35 @@ fn foam(pen: &Pen, at: Vec2, r: f32, look: Look) {
     }
 }
 
+/// Лицо того, у кого живот болит или уже нет.
+fn queasy(pen: &Pen, at: Vec2, sick: bool, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    let ink = paint(0.25, 0.18, 0.15);
+    pen.dot(at, 0.05, if sick { paint(0.74, 0.80, 0.58) } else { paint(0.93, 0.76, 0.62) });
+    for x in [-0.018, 0.018] {
+        pen.dot(at + vec2(x, 0.012), 0.007, ink);
+    }
+    let bend = if sick { 0.012 } else { -0.012 };
+    pen.limb(at + vec2(-0.02, -0.022), at + vec2(0.0, -0.022 + bend), 0.009, ink);
+    pen.limb(at + vec2(0.0, -0.022 + bend), at + vec2(0.02, -0.022), 0.009, ink);
+}
+
+/// Туесок из коры с водой.
+pub fn pail(pen: &Pen, at: Vec2, r: f32, look: Look) {
+    let bark = look.paint(Color::new(0.80, 0.70, 0.54, 1.0));
+    let seam = look.paint(Color::new(0.45, 0.33, 0.22, 1.0));
+    let (low, high) = (at - vec2(0.0, 0.75 * r), at + vec2(0.0, 0.75 * r));
+    pen.oval(low, vec2(0.80, 0.32) * r, bark);
+    pen.shape(
+        &[low - vec2(0.80 * r, 0.0), low + vec2(0.80 * r, 0.0), high + vec2(0.95 * r, 0.0), high - vec2(0.95 * r, 0.0)],
+        bark,
+    );
+    pen.limb(at + vec2(-0.86, 0.10) * r, at + vec2(0.86, 0.10) * r, 0.14 * r, seam);
+    pen.oval(high, vec2(0.95, 0.38) * r, seam);
+    pen.oval(high, vec2(0.80, 0.28) * r, look.paint(Color::new(0.36, 0.60, 0.74, 1.0)));
+    pen.oval(high + vec2(-0.25, 0.05) * r, vec2(0.25, 0.07) * r, look.paint(Color::new(0.68, 0.84, 0.92, 1.0)));
+}
+
 /// Бамбук, в котором бродит. По пене и по месту видно, как его поставили.
 pub fn vat(pen: &Pen, at: Vec2, vat: &Vat, time: f32, look: Look) {
     let [leaven, place] = vat.ways;
@@ -1104,6 +1133,26 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                     pen.dot(c + vec2(0.028, -0.01), 0.015, red);
                 }
             }
+        }
+        // Гнилой плод — и позеленевшее лицо.
+        Note::Truth(Truth::RotGripes) => {
+            aged(pen, at + vec2(left, 0.0), 0.055, PLUM, Age::of(State::Rotten), look);
+            queasy(pen, at + vec2(right, 0.0), true, look);
+        }
+        // Лужа с ряской — и то же лицо.
+        Note::Truth(Truth::StillGripes) => {
+            let c = at + vec2(left, 0.0);
+            pen.oval(c, vec2(0.075, 0.045), paint(0.33, 0.47, 0.38));
+            for (x, y) in [(-0.03, 0.01), (0.02, -0.015), (0.035, 0.015)] {
+                pen.dot(c + vec2(x, y), 0.012, paint(0.55, 0.72, 0.30));
+            }
+            queasy(pen, at + vec2(right, 0.0), true, look);
+        }
+        // Туесок у огня — и лицо здоровое.
+        Note::Truth(Truth::BoiledSafe) => {
+            pail(pen, at + vec2(left, 0.0), 0.06, look);
+            blaze(pen, at, look);
+            queasy(pen, at + vec2(right, 0.0), false, look);
         }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {

@@ -56,7 +56,7 @@ impl Pursuit {
             Goal::Gather(Item::Wood(Cut::Bark), _) | Goal::Inscribe(_) | Goal::Read(_) => Pursuit::Records,
             Goal::Gather(Item::Wood(_), _) | Goal::Fell(_) | Goal::Stoke | Goal::Kindle(_) => Pursuit::Wood,
             Goal::Gather(..) | Goal::Sow(_) => Pursuit::Forage,
-            Goal::Cook => Pursuit::Cooking,
+            Goal::Cook | Goal::Boil(_) => Pursuit::Cooking,
             Goal::Furnish(..)
             | Goal::Twist
             | Goal::Dress(_)

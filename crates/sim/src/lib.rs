@@ -15,6 +15,7 @@ pub mod damp;
 mod drum;
 pub mod fruit;
 mod garden;
+pub mod gut;
 pub mod hark;
 pub mod hex;
 pub mod house;

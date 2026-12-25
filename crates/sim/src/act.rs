@@ -35,6 +35,8 @@ const SLICE_TICKS: u32 = 50;
 const TAKE_DOWN_TICKS: u32 = 25;
 const BROACH_TICKS: u32 = 40;
 const QUAFF_TICKS: u32 = 90;
+const SCOOP_TICKS: u32 = 20;
+const BOIL_TICKS: u32 = 60;
 const UNEARTH_TICKS: u32 = 90;
 const MOULD_TICKS: u32 = 120;
 const FORGE_TICKS: u32 = 160;
@@ -808,10 +810,41 @@ impl World {
                 if self.tiles.get(&hex).is_none_or(|t| t.terrain != Terrain::Water) {
                     return Failed;
                 }
+                self.sip_from(i, hex);
                 let s = &mut self.settlers[i];
                 s.thirst = (s.thirst - 2.0).max(0.0);
                 *work += 1;
                 if s.thirst > 0.0 { Going } else { Done }
+            }
+            Action::Scoop(vessel, hex) => {
+                let there = self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Water);
+                if !there || self.settlers[i].carried(vessel) != 1 {
+                    return Failed;
+                }
+                if !labour(work, SCOOP_TICKS) {
+                    return Going;
+                }
+                self.settlers[i].carry = Some((Item::Water, 1));
+                Done
+            }
+            Action::Boil => {
+                if !self.yard.water || !self.hot() || self.crock().is_none() {
+                    return Failed;
+                }
+                if !labour(work, BOIL_TICKS) {
+                    return Going;
+                }
+                self.boil_up(i);
+                Done
+            }
+            Action::Sip => {
+                if self.yard.boiled == 0 {
+                    return Failed;
+                }
+                if !labour(work, QUAFF_TICKS) {
+                    return Going;
+                }
+                if self.drink_boiled(i) { Done } else { Failed }
             }
             Action::Talk(talk, id) => self.talk(i, talk, id, work),
             Action::Pastime(p) => {
@@ -1536,6 +1569,8 @@ impl World {
             return if self.put_cubes(i, matter, n, into) { Done } else { Failed };
         }
         match into {
+            // Незачем хранить сырую: выливают.
+            Into::Stock if item == Item::Water => {}
             Into::Stock => {
                 // То, что ни сырым, ни варёным есть нельзя, в запас не кладут.
                 let trash = item.food().is_some_and(|f| self.worth_carrying(&self.settlers[i], f.kind) <= 0.0);
@@ -1599,7 +1634,9 @@ impl World {
             }
             Into::Pot if self.crock().is_none() => return Failed,
             Into::Pot => match (self.yard.pot, item) {
-                (None, Item::Fruit(f)) => self.yard.pot = Some(f.kind),
+                // Вода, если она там есть, идёт в похлёбку.
+                (None, Item::Fruit(f)) => (self.yard.pot, self.yard.water) = (Some(f.kind), false),
+                (None, Item::Water) => self.yard.water = true,
                 _ => return Failed,
             },
             Into::Lamp(hex) => {
