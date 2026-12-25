@@ -593,6 +593,7 @@ impl Hud {
                     + s.view_of_spirit().is_some() as u32
                     + s.rites().count() as u32
                     + s.cures().count() as u32
+                    + (s.heals || s.healer.is_some()) as u32
                     + (s.revered || s.seer.is_some()) as u32;
                 370.0 + 19.0 * lines as f32 + 21.0 * s.moodlets.len().min(moods(s)) as f32 + 36.0 * people as f32 + sore
             }
@@ -877,6 +878,14 @@ impl Hud {
         for (verdict, remedy, ail) in s.cures() {
             let line = format!("{verdict}: {} помогает {}", remedy.label(), ail.against());
             self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        }
+        if s.heals {
+            let line = format!("Лечит людей, просят о помощи: {}", world.patients_of(s.id));
+            self.text(&self.clip(&line, 14.0, width), x, y, 14.0, PALE);
+            y += 19.0;
+        } else if let Some(name) = s.healer.and_then(|id| world.name_of(id)) {
+            self.text(&self.clip(&format!("О лечении спрашивает: {name}"), 14.0, width), x, y, 14.0, PALE);
             y += 19.0;
         }
         if s.revered {
@@ -1350,9 +1359,10 @@ fn artisans<'a>(world: &'a World, s: &'a Settler) -> impl Iterator<Item = (Craft
     Craft::ALL.into_iter().filter(|&c| !s.master_of(c)).filter_map(name)
 }
 
-/// Сколько чувств показать: чем больше обычаев и уговоров, тем меньше мимолётного.
+/// Сколько чувств показать: чем больше обычаев, уговоров и средств, тем меньше мимолётного.
 fn moods(s: &Settler) -> usize {
-    SOUL_LINES.saturating_sub(s.customs().count() + s.pacts().count()).max(2)
+    let healing = s.cures().count() + (s.heals || s.healer.is_some()) as usize;
+    SOUL_LINES.saturating_sub(s.customs().count() + s.pacts().count() + healing).max(2)
 }
 
 /// Сколько человек знает о мире, не считая ремёсел и тщетного.

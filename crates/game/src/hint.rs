@@ -79,6 +79,7 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
 pub fn someone(world: &World, s: &Settler) -> Lines {
     let mut lines = vec![s.name.into()];
     lines.extend(s.revered.then(|| "Толкует волю духа".into()));
+    lines.extend(s.heals.then(|| "Лечит людей".into()));
     lines.push(s.dabbling().map_or(format!("Хочет {}", s.goal.label()), |p| format!("Любит {}", p.idling())));
     if let Some(a) = s.plan.front() {
         lines.push(format!("Сейчас: {} — {}", a.verb(), a.object(world)));

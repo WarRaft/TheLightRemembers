@@ -327,6 +327,15 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         crossed(&pen, trousers, skin, boots);
     }
     produce::belt(&pen.firm(vec2(0.0, 0.60)), s, look);
+    if s.heals {
+        // Лекаря видно по сумке на поясе, а из неё торчит трава, в которую он верит.
+        if let Some(h) = s.staple() {
+            produce::herb(&pen, vec2(0.15, 0.56), 0.24, h, 0.0, look);
+        }
+        let hide = Color::new(0.62, 0.46, 0.28, 1.0);
+        pen.oval(vec2(0.15, 0.52), vec2(0.085, 0.085), paint(hide));
+        pen.limb(vec2(0.08, 0.57), vec2(0.22, 0.57), 0.035, paint(darker(hide, 0.75)));
+    }
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
     gash(&pen, vec2(0.17 * build, 0.93), hands.1, s, look, build);

@@ -1787,6 +1787,7 @@ impl View {
                 Action::Talk(_, id)
                 | Action::Rouse(id)
                 | Action::Consult(id)
+                | Action::Complain(id)
                 | Action::Confront(id)
                 | Action::Apologize(id)
                 | Action::Persuade(id, _)

@@ -302,6 +302,10 @@ pub struct Stats {
     /// Сколько раз лечились средством и сколько раз после него полегчало в срок.
     pub cures: u32,
     pub cured: u32,
+    /// Сколько человек прослыли лекарями, сколько больных просили о лечении и сколько раз лечили другого.
+    pub healers: u32,
+    pub pleas: u32,
+    pub doctored: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -650,6 +654,7 @@ impl World {
         self.tend_spirit();
         self.tend_wishes();
         self.tend_seers();
+        self.tend_healers();
         self.tend_rites();
         self.cool_disputes();
         self.haunt();
@@ -6480,5 +6485,56 @@ mod tests {
             options.into_iter().map(|o| o.1).fold(0.0, f32::max)
         };
         assert!(pull(Some(crate::Sap::Hunger)) > pull(None) && pull(None) > 0.0);
+    }
+
+    #[test]
+    fn the_sick_turn_to_whoever_cured_most_even_by_an_empty_herb() {
+        use crate::{Ail, Cure, Herb, Remedy};
+        let mut world = ward();
+        let healer = world.settlers[1].id;
+        let empty = Herb::ALL.into_iter().find(|&h| h != world.healing(Ail::Belly)).unwrap();
+        let cure = Cure { remedy: Remedy::Herb(empty), ail: Ail::Belly, by: healer, until: 0 };
+        for _ in 0..3 {
+            world.cure_over(0, cure, true);
+            world.tend_healers();
+        }
+        assert_eq!((world.settlers[0].healer, world.settlers[1].heals), (Some(healer), true));
+        assert_eq!((world.settlers[1].healer, world.patients_of(healer)), (None, 1));
+        // Лекарь даёт то, во что верит, а больной только просит.
+        world.settlers[0].physic.credos.clear();
+        world.settlers[0].gut = 60.0;
+        *world.stock_mut(Item::Herb(empty)) = 2;
+        until(&mut world, 3_000, "лекарь помог", |w| {
+            w.settlers[0].physic.cure.is_some_and(|c| c.by == healer)
+        });
+        assert!(world.stats.pleas > 0);
+        assert_eq!(world.settlers[0].treated(), Some(Remedy::Herb(empty)));
+        // Подвёл раз, другой, третий — и к нему больше не ходят.
+        for _ in 0..6 {
+            world.cure_over(0, cure, false);
+            world.tend_healers();
+        }
+        assert_eq!((world.settlers[0].healer, world.settlers[1].heals), (None, false));
+    }
+
+    #[test]
+    fn a_healer_asked_for_help_may_try_an_unknown_herb() {
+        use crate::{Ail, Herb, Remedy};
+        let mut world = ward();
+        *world.stock_mut(Item::Herb(Herb::Fuzzy)) = 1;
+        world.settlers[0].gut = 60.0;
+        let offers = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_cures(1, &mut options);
+            options.first().map(|o| o.0)
+        };
+        assert_eq!(offers(&world), None, "без просьбы на другом не пробуют");
+        let (id, healer) = (world.settlers[0].id, world.settlers[1].id);
+        assert!(world.complain(0, healer));
+        assert_eq!(offers(&world), Some(Goal::Cure(id, Ail::Belly, Remedy::Herb(Herb::Fuzzy))));
+        world.settlers[0].healer = Some(healer);
+        let mut own = Vec::new();
+        world.weigh_cures(0, &mut own);
+        assert!(own.is_empty(), "пока ждёт лекаря, сам не пробует");
     }
 }

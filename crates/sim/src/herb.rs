@@ -103,8 +103,8 @@ pub struct Cure {
     pub remedy: Remedy,
     pub ail: Ail,
     /// Кто лечит: его вера тоже зависит от исхода.
-    by: u32,
-    until: u64,
+    pub(crate) by: u32,
+    pub(crate) until: u64,
 }
 
 /// Что человек думает о средстве.
@@ -126,6 +126,16 @@ pub struct Physic {
     ill: [bool; 3],
     /// Когда рядом пели в последний раз за эту болезнь.
     pub(crate) sung_at: Option<u64>,
+    /// Кого просил о лечении.
+    pub(crate) plea: Option<crate::healer::Plea>,
+    /// Прослыл ли лекарем хоть раз.
+    pub(crate) famed: bool,
+}
+
+impl Credo {
+    pub(crate) fn herb(&self) -> Option<Herb> {
+        if let Remedy::Herb(h) = self.remedy { Some(h) } else { None }
+    }
 }
 
 impl Tile {
@@ -208,7 +218,7 @@ impl World {
     }
 
     /// Можно ли этого человека сейчас лечить от этого.
-    fn curable(&self, o: &Settler, ail: Ail) -> bool {
+    pub(crate) fn curable(&self, o: &Settler, ail: Ail) -> bool {
         !o.asleep()
             && o.spell.is_none()
             && o.outburst.is_none()
@@ -218,7 +228,7 @@ impl World {
     }
 
     /// Во что верит крепче всего из того, что под рукой.
-    fn trusted(&self, s: &Settler, o: &Settler, ail: Ail) -> Option<(Remedy, f32)> {
+    pub(crate) fn trusted(&self, s: &Settler, o: &Settler, ail: Ail) -> Option<(Remedy, f32)> {
         let known = s.physic.credos.iter().filter(|c| c.ail == ail && c.faith >= HUNCH);
         let mut known: Vec<_> = known.filter(|c| !o.scorns(c.remedy, ail)).map(|c| (c.remedy, c.faith)).collect();
         known.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -226,7 +236,7 @@ impl World {
     }
 
     /// Какую траву попробовать: ту, что пробовали меньше всего, а из них ближнюю.
-    fn untried(&self, s: &Settler, ail: Ail) -> Option<Herb> {
+    pub(crate) fn untried(&self, s: &Settler, ail: Ail) -> Option<Herb> {
         let reach = |h: Herb| {
             if self.stock(Item::Herb(h)) > 0 { Some(0) } else { self.herb_near(s, h).map(|at| at.distance(s.pos)) }
         };
@@ -256,12 +266,20 @@ impl World {
                 continue;
             }
             let hurts = 0.2 * o.suffers(ail) / 100.0;
-            if let Some((remedy, faith)) = self.trusted(s, o, ail) {
+            if !mine && self.pleads(o, s.id) {
+                // Попросили сами: можно дать и то, в чём не уверен.
+                if let Some(remedy) = self.prescribe(s, o, ail) {
+                    options.push((Goal::Cure(o.id, ail, remedy), 0.68 + hurts));
+                }
+            } else if let Some((remedy, faith)) = self.trusted(s, o, ail) {
                 let regard = self.regard(s.id, o.id);
                 let warmth = if s.is(Trait::Kind) { 0.1 } else { 0.0 } + (regard.liking + regard.trust) / 500.0;
                 let pull = 0.40 + 0.25 * faith + hurts + if mine { 0.1 } else { warmth };
                 options.push((Goal::Cure(o.id, ail, remedy), pull));
-            } else if mine && let Some(herb) = self.untried(s, ail) {
+            } else if mine
+                && !self.awaits_healer(s)
+                && let Some(herb) = self.untried(s, ail)
+            {
                 // Незнакомое жуёт смелый и любопытный, а осторожный терпит дольше.
                 let nerve = 0.1 * (s.cares(Value::Daring) - s.cares(Value::Safety));
                 let curious = if s.is(Trait::Curious) { 0.15 } else { 0.0 };
@@ -369,9 +387,10 @@ impl World {
     }
 
     /// Исход виден и больному, и тому, кто лечил.
-    fn cure_over(&mut self, i: usize, c: Cure, helped: bool) {
+    pub(crate) fn cure_over(&mut self, i: usize, c: Cure, helped: bool) {
         self.settlers[i].physic.cure = None;
         self.stats.cured += (helped) as u32;
+        self.renown(i, &c, helped);
         let healer = self.settlers.iter().position(|o| o.id == c.by).filter(|&k| k != i);
         for k in healer.into_iter().chain([i]) {
             self.believe(k, c.remedy, c.ail, helped);

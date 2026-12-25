@@ -20,7 +20,7 @@ pub(crate) const CONSULT_TICKS: u32 = 40;
 const HEARSAY: f32 = 0.5;
 /// Насколько надо опережать другого, чтобы слушали тебя, а не его: на одно дело, сделанное самому, а не увиденное.
 const LEAD: f32 = 0.75;
-/// Какой доли прежнего опыта хватает, чтобы от знахаря не отвернулись.
+/// Какой доли прежнего опыта хватает, чтобы от знахаря или лекаря не отвернулись.
 const HOLDS: f32 = 0.6;
 const FEELING_TICKS: u64 = 1_500;
 
@@ -240,21 +240,27 @@ impl World {
         }
     }
 
-    /// К кому идти с вопросом о духе: к тому своему, кто понимает в нём больше.
-    fn choose_seer(&self, s: &Settler) -> Option<u32> {
-        let least = self.law(Law::SeerAt);
+    /// К кому из своих идти с вопросом: к тому, у кого за плечами больше.
+    pub(crate) fn guide(
+        &self,
+        s: &Settler,
+        old: Option<u32>,
+        (least, lead): (f32, f32),
+        worth: fn(&Settler) -> f32,
+    ) -> Option<u32> {
         let fit = |o: &&Settler| o.id != s.id && o.hearth == s.hearth && !self.avoids(s, o.id);
+        let own = worth(s);
         let best = self
             .settlers
             .iter()
             .filter(fit)
-            .filter(|o| o.insight >= least && o.insight >= s.insight + LEAD)
-            .max_by(|a, b| a.insight.total_cmp(&b.insight).then(b.id.cmp(&a.id)));
-        // Привычного знахаря не меняют, пока он не оплошал или его не обогнали.
-        let old = s.seer.and_then(|id| self.settlers.iter().filter(fit).find(|o| o.id == id));
-        let old = old.filter(|o| o.insight >= HOLDS * least && o.insight >= s.insight);
+            .filter(|o| worth(o) >= least && worth(o) >= own + lead)
+            .max_by(|a, b| worth(a).total_cmp(&worth(b)).then(b.id.cmp(&a.id)));
+        // Привычного не меняют, пока он не оплошал или его не обогнали.
+        let old = old.and_then(|id| self.settlers.iter().filter(fit).find(|o| o.id == id));
+        let old = old.filter(|o| worth(o) >= HOLDS * least && worth(o) >= own);
         match (old, best) {
-            (Some(old), Some(best)) if best.insight < old.insight + LEAD => Some(old.id),
+            (Some(old), Some(best)) if worth(best) < worth(old) + lead => Some(old.id),
             (Some(old), None) => Some(old.id),
             (_, best) => best.map(|o| o.id),
         }
@@ -266,8 +272,10 @@ impl World {
         if self.settlers.iter().all(|s| s.insight == 0.0 && s.seer.is_none()) {
             return;
         }
+        let least = self.law(Law::SeerAt);
         for i in 0..self.settlers.len() {
-            let seer = self.choose_seer(&self.settlers[i]);
+            let s = &self.settlers[i];
+            let seer = self.guide(s, s.seer, (least, LEAD), |o| o.insight);
             let s = &mut self.settlers[i];
             s.seer = seer;
             if s.riddle.is_some_and(|r| now >= r.until) || seer.is_none() {

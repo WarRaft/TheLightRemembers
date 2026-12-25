@@ -384,6 +384,8 @@ pub enum Goal {
     Plead(crate::custom::Way),
     /// Спросить знахаря, что значит знак.
     Consult(u32),
+    /// Пойти к лекарю и рассказать, что болит.
+    Complain(u32),
     /// Оставить духу еду у кромки света.
     Offer(Item, Hex),
     Build(Hex),
@@ -646,6 +648,7 @@ impl Goal {
             Goal::Visit(_) => "пойти мириться к другому костру",
             Goal::Heed(_) => "пойти на зов",
             Goal::Plead(_) => "просить духа",
+            Goal::Complain(_) => "спросить, чем лечиться",
             Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",
             Goal::Tend(_) => "накормить костёр",
@@ -728,6 +731,10 @@ pub struct Settler {
     pub(crate) insight: f32,
     /// У кого спрашивает, чего хочет дух.
     pub seer: Option<u32>,
+    /// К кому ходит лечиться, сколько у него самого удачных лечений и ходят ли лечиться к нему.
+    pub healer: Option<u32>,
+    pub(crate) fame: f32,
+    pub heals: bool,
     /// Спрашивают ли у него самого.
     pub revered: bool,
     /// О чём хочет спросить.
@@ -950,6 +957,9 @@ impl Settler {
             watching: None,
             insight: 0.0,
             seer: None,
+            healer: None,
+            fame: 0.0,
+            heals: false,
             revered: false,
             riddle: None,
             devotions: Vec::new(),

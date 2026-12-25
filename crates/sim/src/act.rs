@@ -1276,6 +1276,18 @@ impl World {
                 self.attend(i);
                 Done
             }
+            Action::Complain(id) => {
+                let Some(j) = self.listener(i, id) else { return Failed };
+                if *work == 0 {
+                    let (me, until) = (self.settlers[i].id, self.tick + crate::healer::COMPLAIN_TICKS as u64 + 2);
+                    self.settlers[i].speech = Some(("Худо мне. Чем лечиться?", self.tick + 30));
+                    self.settlers[j].listening = Some((me, until));
+                }
+                if !labour(work, crate::healer::COMPLAIN_TICKS) {
+                    return Going;
+                }
+                if self.complain(i, id) { Done } else { Failed }
+            }
             Action::Consult(id) => {
                 let Some(j) = self.listener(i, id) else { return Failed };
                 if *work == 0 {

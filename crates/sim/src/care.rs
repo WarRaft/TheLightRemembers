@@ -301,6 +301,7 @@ impl World {
         }
         for &k in &helpers {
             let id = self.settlers[k].id;
+            self.renown_of_care(k);
             self.change_regard(me, id, (6.0, 9.0, 4.0));
             self.change_regard(id, me, (4.0, 2.0, 0.0));
         }
