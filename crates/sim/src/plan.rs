@@ -171,6 +171,8 @@ pub enum Action {
     Boil,
     /// Выпить кипячёной.
     Sip,
+    /// Промыть рану здесь или кипячёной у костра.
+    Wash(Option<Hex>),
     Talk(u8, u32),
     Pastime(u8),
     /// Сидеть со всеми, пока не разойдутся: заняты только ноги, есть и болтать не мешает.
@@ -517,7 +519,8 @@ impl Action {
             Action::Drink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Scoop(vessel, hex) => vec![Fact::Holding(vessel, 1), Fact::Near(hex, 1)],
             Action::Boil => vec![Fact::Hot, Fact::HandsFree, by_fire],
-            Action::Sip => vec![Fact::HandsFree, by_fire],
+            Action::Sip | Action::Wash(None) => vec![Fact::HandsFree, by_fire],
+            Action::Wash(Some(hex)) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
             Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
@@ -592,6 +595,7 @@ impl Action {
             | Action::Scoop(..)
             | Action::Boil
             | Action::Sip
+            | Action::Wash(_)
             | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
             Action::Talk(t, _) => TALKS[t as usize].slots,
@@ -678,6 +682,7 @@ impl Action {
             Action::Drink(_) | Action::Sip => "пить",
             Action::Scoop(..) => "черпать",
             Action::Boil => "кипятить",
+            Action::Wash(_) => "промывать",
             Action::Talk(t, _) => TALKS[t as usize].verb,
             Action::Pastime(p) => PASTIMES[p as usize].verb,
             Action::Linger => "сидеть",
@@ -795,6 +800,7 @@ impl Action {
             Action::Sew(wear) | Action::PutOn(wear) | Action::Air(wear) => wear.label().into(),
             Action::WarmUp => "руки".into(),
             Action::Drink(_) | Action::Scoop(..) | Action::Boil | Action::Sip => "воду".into(),
+            Action::Wash(_) => "рану".into(),
             Action::Pastime(p) => PASTIMES[p as usize].object.into(),
             Action::Linger => "со всеми".into(),
             Action::Haul(_) => "тень на свет".into(),
@@ -1033,6 +1039,7 @@ impl World {
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],
             Goal::Sip => vec![Fact::Done(Action::Sip)],
+            Goal::Wash(at) => vec![Fact::Done(Action::Wash(at))],
             Goal::Boil(_) if self.crock().is_none() || self.yard.pot.is_some() => return None,
             Goal::Boil(hex) => {
                 let pour = Fact::Done(Action::Put(Item::Water, 1, Into::Pot));

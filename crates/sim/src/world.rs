@@ -288,6 +288,11 @@ pub struct Stats {
     /// Сколько раз скрутило живот и сколько кружек воды вскипятили.
     pub gripes: u32,
     pub boiled: u32,
+    /// Порезы, раны от когтей, сколько воспалилось и сколько промыли.
+    pub cuts: u32,
+    pub clawed: u32,
+    pub festered: u32,
+    pub washed: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -622,6 +627,7 @@ impl World {
             self.shiver(i);
             self.ail(i);
             self.digest(i);
+            self.knit(i);
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
@@ -928,7 +934,14 @@ impl World {
         let metabolism = if asleep { 0.5 } else { 1.0 };
         rise(&mut s.hunger, metabolism * appetite * 100.0 / (sleep::STARVE * sleep::HOUR));
         // Больной устаёт быстрее.
-        rise(&mut s.fatigue, if asleep { -recovery } else { tiring * (1.0 + (s.cold + s.gut) / 100.0) });
+        rise(
+            &mut s.fatigue,
+            if asleep {
+                -recovery
+            } else {
+                tiring * (1.0 + (s.cold + s.gut + s.wound.map_or(0.0, |w| w.fester)) / 100.0)
+            },
+        );
         rise(&mut s.loneliness, if asleep { 0.0 } else { 100.0 / 2_400.0 });
         rise(&mut s.boredom, if asleep { 0.0 } else { 100.0 / 2_800.0 });
         rise(
@@ -6001,5 +6014,163 @@ mod tests {
         }
         assert_eq!(world.stock(Item::Brew(sweet)), 4);
         assert!(world.settlers[0].holds(Truth::Brew) && world.settlers[0].master_of(Craft::Brewing));
+    }
+
+    #[test]
+    fn a_rested_sober_hand_never_slips_and_a_tired_one_may() {
+        let cuts = |fatigue: f32, tipsy: f32| {
+            let mut world = World::new(3);
+            for k in 1..=400 {
+                world.tick = k;
+                let s = &mut world.settlers[0];
+                (s.fatigue, s.tipsy, s.chill, s.wound, s.health) = (fatigue, tipsy, 0.0, None, 100.0);
+                world.mishap(0, Action::Hew(1));
+            }
+            (world.stats.cuts, world.settlers[0].holds(Truth::TiredCuts))
+        };
+        assert_eq!(cuts(20.0, 0.0), (0, false));
+        let (few, many) = (cuts(65.0, 0.0), cuts(95.0, 0.0));
+        assert!(0 < few.0 && few.0 < many.0 && many.0 < 200, "{few:?} {many:?}");
+        assert!(many.1);
+        // Пьяный режется не от усталости и ничего о ней не узнаёт.
+        let drunk = cuts(10.0, 95.0);
+        assert!(drunk.0 > 0 && !drunk.1);
+        // Без лезвия не режутся вовсе.
+        let mut world = World::new(3);
+        world.settlers[0].fatigue = 99.0;
+        for k in 1..400 {
+            world.tick = k;
+            world.mishap(0, Action::Twist);
+        }
+        assert_eq!(world.stats.cuts, 0);
+    }
+
+    #[test]
+    fn a_dirty_wound_may_fester_and_a_clean_one_never_does() {
+        let festers = |dirt: f32, seed: u64| {
+            let mut world = World::new(seed);
+            world.hurt(0, 35.0, dirt);
+            for k in 1..=8_000 {
+                world.tick = k;
+                world.knit(0);
+            }
+            assert!(world.settlers[0].health >= 45.0);
+            world.stats.festered > 0
+        };
+        let count = |dirt| (0..40).filter(|&k| festers(dirt, k)).count();
+        let (clean, some, filthy) = (count(0.05), count(0.3), count(1.0));
+        assert!(clean == 0 && some < filthy && filthy > 35, "{clean} {some} {filthy}");
+    }
+
+    #[test]
+    fn running_water_cleans_a_wound_and_a_puddle_fouls_it() {
+        let mut river = river(1);
+        let ford = Hex::new(4, 0);
+        river.hurt(0, 30.0, 0.8);
+        assert!(river.wash(0, Some(ford)) && river.settlers[0].wound.unwrap().clean());
+        // Пока пьёшь из реки, рана промывается сама.
+        river.settlers[0].wound = None;
+        river.hurt(0, 30.0, 0.5);
+        (0..25).for_each(|_| river.splash(0, ford));
+        assert!(river.settlers[0].wound.unwrap().clean());
+        // Зажило — и к кому-то приходит догадка.
+        let mut seen = false;
+        for k in 0..40_000 {
+            river.tick = k;
+            if river.settlers[0].wound.is_none() {
+                river.hurt(0, 16.0, 0.5);
+                river.wash(0, Some(ford));
+            }
+            river.knit(0);
+            seen |= river.settlers[0].holds(Truth::WashHeals);
+        }
+        assert!(seen && river.stats.festered == 0);
+        let (mut world, pool) = puddle();
+        world.hurt(0, 30.0, 0.2);
+        assert!(world.wash(0, Some(pool)) && world.settlers[0].wound.unwrap().dirt > 0.5);
+        // Кипячёной не хватает — не промыть, а хватает — чище некуда.
+        assert!(!world.wash(0, None));
+        world.yard.boiled = 1;
+        assert!(world.wash(0, None) && world.settlers[0].wound.unwrap().dirt == 0.0 && world.yard.boiled == 0);
+    }
+
+    #[test]
+    fn a_wound_heals_with_a_scar_and_never_kills() {
+        let mut world = World::new(5);
+        world.settlers[0].health = 3.0;
+        world.hurt(0, 60.0, 1.0);
+        assert!(world.settlers[0].health > 0.0);
+        world.inflame(0);
+        for k in 1..60_000 {
+            world.tick = k;
+            world.knit(0);
+        }
+        let s = &world.settlers[0];
+        assert!(s.wound.is_none() && s.scars == 1 && s.health > 0.0);
+        // Мелкий чистый порез следа не оставляет.
+        world.hurt(0, 16.0, 0.0);
+        for k in 60_000..70_000 {
+            world.tick = k;
+            world.knit(0);
+        }
+        assert!(world.settlers[0].wound.is_none() && world.settlers[0].scars == 1);
+    }
+
+    #[test]
+    fn who_knows_about_dirt_goes_to_wash_and_the_wary_wait_for_boiled() {
+        let washes = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_wash(0, &mut options);
+            options.first().map(|o| o.0)
+        };
+        let mut world = river(1);
+        world.hurt(0, 30.0, 0.6);
+        assert_eq!(washes(&world), None);
+        world.settlers[0].realize(Truth::DirtFesters, Source::Seen);
+        assert!(matches!(washes(&world), Some(Goal::Wash(Some(h))) if h.q == 4));
+        until(&mut world, 3_000, "промытая рана", |w| w.stats.washed > 0);
+        let (mut world, pool) = puddle();
+        world.hurt(0, 30.0, 0.6);
+        world.settlers[0].realize(Truth::DirtFesters, Source::Seen);
+        assert_eq!(washes(&world), Some(Goal::Wash(Some(pool))));
+        // Лужа рану не очистила, но второй раз подряд её не моют.
+        assert!(world.wash(0, Some(pool)) && !world.settlers[0].wound.unwrap().clean());
+        assert_eq!(washes(&world), None);
+        world.tick += 2_000;
+        assert_eq!(washes(&world), Some(Goal::Wash(Some(pool))));
+        world.settlers[0].realize(Truth::StillGripes, Source::Seen);
+        assert_eq!(washes(&world), None);
+        world.yard.boiled = 2;
+        assert_eq!(washes(&world), Some(Goal::Wash(None)));
+    }
+
+    #[test]
+    fn claws_tear_bare_skin_and_the_ground_soils_it() {
+        let torn = |cloak: bool| {
+            let mut world = World::new(9);
+            world.settlers[0].garments.clear();
+            if cloak {
+                world.settlers[0].garments.push(crate::Garment {
+                    kind: Wear::Cloak,
+                    dye: 0,
+                    state: 1.0,
+                    memory: None,
+                    wet: 0.0,
+                });
+            }
+            for k in 1..=300 {
+                (world.tick, world.settlers[0].health) = (k, 100.0);
+                world.claw(0, 1.0);
+            }
+            world.stats.clawed
+        };
+        let (bare, cloaked) = (torn(false), torn(true));
+        assert!((60..240).contains(&bare) && cloaked < bare, "{bare} {cloaked}");
+        let mut world = World::new(9);
+        world.scrape(0);
+        assert!(world.settlers[0].wound.is_none());
+        world.hurt(0, 30.0, 0.3);
+        (0..5).for_each(|_| world.scrape(0));
+        assert!(world.settlers[0].wound.unwrap().dirt > 0.5);
     }
 }

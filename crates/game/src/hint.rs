@@ -94,6 +94,8 @@ pub fn someone(world: &World, s: &Settler) -> Lines {
         (s.fatigue > 75.0, "Усталость"),
         (s.chill > 60.0, "Холод"),
         (s.health < 50.0, "Плохое здоровье"),
+        (s.wound.is_some_and(|w| !w.sore()), "Рана на руке"),
+        (s.wound.is_some_and(|w| w.sore()), "Рана на руке покраснела и горит"),
         (s.fear > 0 && !world.is_safe(s.pos), "Тает во тьме"),
         (s.torch > 0 && s.torch < 150, if s.lamp.is_some() { "Масло на исходе" } else { "Факел догорает" }),
     ];

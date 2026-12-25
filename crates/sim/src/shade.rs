@@ -877,6 +877,7 @@ impl World {
             self.call_a_warden(k, i);
         }
         self.stress(i, 8.0);
+        self.claw(i, self.shades[k].might);
     }
 
     /// Тащит добычу туда, где темнее.
@@ -900,6 +901,7 @@ impl World {
                 continue;
             }
             self.settlers[i].pos = to;
+            self.scrape(i);
             self.wade(i);
             let next = to.neighbors().into_iter().filter(|&h| h != from && !self.rocky(h) && !self.bars_shades(h));
             if let Some(next) = next.min_by(|&a, &b| gloom(self, a).total_cmp(&gloom(self, b))) {

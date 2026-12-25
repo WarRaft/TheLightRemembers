@@ -153,6 +153,7 @@ impl World {
                     s.boredom = (s.boredom - 25.0).max(0.0);
                 }
                 let done = s.plan.is_empty().then_some(s.goal);
+                self.mishap(i, action);
                 self.surprise(i, action);
                 if let Some(goal) = done {
                     self.practise(i, goal);
@@ -289,7 +290,9 @@ impl World {
                 if bare || dug || !there || !armed {
                     return Failed;
                 }
-                if !labour(work, self.toil(tool, thing, hex)) {
+                // Раненая рука работает медленнее.
+                let sore = 1.0 + 0.5 * self.settlers[i].wound.map_or(0.0, |w| w.depth.max(w.fester) / 100.0);
+                if !labour(work, (sore * self.toil(tool, thing, hex) as f32) as u32) {
                     return Going;
                 }
                 self.extract(i, hex, tool, thing);
@@ -811,6 +814,7 @@ impl World {
                     return Failed;
                 }
                 self.sip_from(i, hex);
+                self.splash(i, hex);
                 let s = &mut self.settlers[i];
                 s.thirst = (s.thirst - 2.0).max(0.0);
                 *work += 1;
@@ -845,6 +849,15 @@ impl World {
                     return Going;
                 }
                 if self.drink_boiled(i) { Done } else { Failed }
+            }
+            Action::Wash(at) => {
+                if self.settlers[i].wound.is_none() || at.is_none() && self.yard.boiled == 0 {
+                    return Failed;
+                }
+                if !labour(work, crate::wound::WASH_TICKS) {
+                    return Going;
+                }
+                if self.wash(i, at) { Done } else { Failed }
             }
             Action::Talk(talk, id) => self.talk(i, talk, id, work),
             Action::Pastime(p) => {

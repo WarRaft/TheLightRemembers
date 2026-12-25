@@ -184,19 +184,20 @@ impl World {
         self.settlers[i].speech = Some((line, self.tick + 40));
     }
 
-    /// Больному животом не до походов: ноги не держат.
+    /// Больному животом и тому, у кого рана горит, не до походов: ноги не держат.
     pub(crate) fn stay_in(&self, i: usize, options: &mut [(Goal, f32)]) {
-        let gut = self.settlers[i].gut;
-        if gut < GRIPE {
+        let s = &self.settlers[i];
+        let ill = s.gut.max(s.wound.map_or(0.0, |w| w.fester));
+        if ill < GRIPE {
             return;
         }
         for (_, score) in options.iter_mut().filter(|o| matches!(o.0, Goal::Explore(..))) {
-            *score *= 1.0 - 0.6 * gut / 100.0;
+            *score *= 1.0 - 0.6 * ill / 100.0;
         }
     }
 
     /// Ближайшая вода на свету и стоячая ли она. Кто опасается лужи, сперва ищет другую.
-    fn water_for(&self, s: &Settler) -> Option<(Hex, bool)> {
+    pub(crate) fn water_for(&self, s: &Settler) -> Option<(Hex, bool)> {
         let mut shore: Vec<Hex> = self
             .safe
             .iter()
@@ -258,7 +259,7 @@ impl World {
             && self.yard.pot.is_none()
             && self.yard.boiled == 0
             && (self.yard.water || s.carry.is_some() || self.vessel(s).is_some())
-            && self.kin().any(|o| o.thirst > 0.6 * THIRSTY)
+            && (self.kin().any(|o| o.thirst > 0.6 * THIRSTY) || self.needs_wash(i))
             && self.others_after(i, |g| matches!(g, Goal::Boil(_) | Goal::Cook)) == 0.0
     }
 

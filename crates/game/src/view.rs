@@ -1803,6 +1803,7 @@ impl View {
             | Action::Pick(_, h)
             | Action::Drink(h)
             | Action::Scoop(_, h)
+            | Action::Wash(Some(h))
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)
@@ -1821,9 +1822,13 @@ impl View {
                 let at = self.body(s);
                 Some(camera.to_screen(at + vec2(at.x.signum(), 0.0)).x)
             }
-            Action::Cook | Action::Boil | Action::Bake(_) | Action::WarmUp | Action::Plead(_) | Action::Pastime(_) => {
-                Some(camera.to_screen(Vec2::ZERO).x)
-            }
+            Action::Cook
+            | Action::Boil
+            | Action::Wash(None)
+            | Action::Bake(_)
+            | Action::WarmUp
+            | Action::Plead(_)
+            | Action::Pastime(_) => Some(camera.to_screen(Vec2::ZERO).x),
             _ => None,
         }
     }

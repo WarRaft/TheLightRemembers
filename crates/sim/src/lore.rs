@@ -368,6 +368,12 @@ pub enum Truth {
     StillGripes,
     /// А от кипячёной — нет.
     BoiledSafe,
+    /// Грязная рана воспаляется.
+    DirtFesters,
+    /// Промытая заживает чисто.
+    WashHeals,
+    /// Усталая рука срывается, и режешься.
+    TiredCuts,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -390,7 +396,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 62] = [
+    pub const VITAL: [Truth; 65] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -445,6 +451,9 @@ impl Truth {
         Truth::RotGripes,
         Truth::StillGripes,
         Truth::BoiledSafe,
+        Truth::DirtFesters,
+        Truth::WashHeals,
+        Truth::TiredCuts,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -561,6 +570,9 @@ impl Truth {
             Truth::RotGripes => ("гнилая еда", "крутит живот"),
             Truth::StillGripes => ("стоячая вода", "крутит живот"),
             Truth::BoiledSafe => ("вода, что кипела", "живот не крутит"),
+            Truth::DirtFesters => ("грязная рана", "краснеет и горит"),
+            Truth::WashHeals => ("промытая рана", "заживает чисто"),
+            Truth::TiredCuts => ("усталая рука", "срывается и режется"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
             Truth::DarkFeeds => ("брошенная земля", "кормит тьму"),

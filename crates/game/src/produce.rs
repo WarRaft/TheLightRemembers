@@ -253,6 +253,23 @@ fn queasy(pen: &Pen, at: Vec2, sick: bool, look: Look) {
     pen.limb(at + vec2(0.0, -0.022 + bend), at + vec2(0.02, -0.022), 0.009, ink);
 }
 
+/// Рука с раной: чистой, грязной или воспалившейся.
+fn sore_arm(pen: &Pen, at: Vec2, dirty: bool, sore: bool, look: Look) {
+    let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
+    let skin = paint(0.93, 0.76, 0.62);
+    pen.limb(at + vec2(-0.05, -0.045), at + vec2(0.035, 0.035), 0.05, skin);
+    pen.dot(at + vec2(0.045, 0.045), 0.032, skin);
+    if sore {
+        pen.dot(at + vec2(-0.008, -0.005), 0.034, paint(0.88, 0.32, 0.28));
+    }
+    pen.limb(at + vec2(-0.028, 0.004), at + vec2(0.014, -0.014), 0.013, paint(0.60, 0.08, 0.09));
+    if dirty {
+        for (x, y) in [(-0.035, -0.018), (0.0, 0.014), (0.012, -0.002)] {
+            pen.dot(at + vec2(x, y), 0.009, paint(0.24, 0.17, 0.11));
+        }
+    }
+}
+
 /// Туесок из коры с водой.
 pub fn pail(pen: &Pen, at: Vec2, r: f32, look: Look) {
     let bark = look.paint(Color::new(0.80, 0.70, 0.54, 1.0));
@@ -1153,6 +1170,26 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pail(pen, at + vec2(left, 0.0), 0.06, look);
             blaze(pen, at, look);
             queasy(pen, at + vec2(right, 0.0), false, look);
+        }
+        // Рана в грязи — и та же рука горит.
+        Note::Truth(Truth::DirtFesters) => {
+            sore_arm(pen, at + vec2(left, 0.0), true, false, look);
+            sore_arm(pen, at + vec2(right, 0.0), false, true, look);
+        }
+        // Вода — и чистая рана.
+        Note::Truth(Truth::WashHeals) => {
+            pail(pen, at + vec2(left, 0.0), 0.06, look);
+            sore_arm(pen, at + vec2(right, 0.0), false, false, look);
+        }
+        // Поникшее лицо с закрытыми глазами — и порез.
+        Note::Truth(Truth::TiredCuts) => {
+            let (c, ink) = (at + vec2(left, 0.0), paint(0.25, 0.18, 0.15));
+            pen.dot(c, 0.05, paint(0.93, 0.76, 0.62));
+            for x in [-0.02, 0.018] {
+                pen.limb(c + vec2(x - 0.010, 0.008), c + vec2(x + 0.010, 0.008), 0.008, ink);
+            }
+            pen.limb(c + vec2(-0.014, -0.022), c + vec2(0.014, -0.022), 0.008, ink);
+            sore_arm(pen, at + vec2(right, 0.0), false, false, look);
         }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {

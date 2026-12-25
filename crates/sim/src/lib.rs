@@ -64,6 +64,7 @@ pub mod wish;
 mod wonder;
 pub mod wood;
 pub mod world;
+pub mod wound;
 pub mod yard;
 
 pub use body::Slots;
@@ -94,4 +95,5 @@ pub use trust::Trust;
 pub use vigil::Spell;
 pub use wood::{Breed, Cut};
 pub use world::{Blaze, Lamp, Tile, World};
+pub use wound::Wound;
 pub use yard::Yard;

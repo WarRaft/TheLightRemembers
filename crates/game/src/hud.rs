@@ -559,6 +559,7 @@ impl Hud {
         let height = match self.tab {
             Tab::Now => {
                 let ills = (s.cold >= tlr_sim::cold::COUGH) as u32 + (s.gut >= tlr_sim::gut::GRIPE) as u32;
+                let ills = ills + (s.wound.is_some() || s.scars > 0) as u32;
                 372.0 + 21.0 * (s.plan.len().min(7) + s.options.len().min(5)) as f32 + 21.0 * ills as f32
             }
             Tab::Soul => {
@@ -722,6 +723,26 @@ impl Hud {
                 (false, false) => "Держится за живот, бледнеет",
             };
             self.text(line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
+        if let Some(w) = s.wound {
+            let known = |t| world.settlers().iter().any(|o| o.holds(t));
+            let line = match (w.sore(), w.clean()) {
+                (true, _) if known(Truth::DirtFesters) => "Рана воспалилась: в неё попала грязь",
+                (true, _) => "Рана на руке покраснела и горит",
+                (false, true) => "Рана на руке чистая, затягивается",
+                (false, false) if known(Truth::DirtFesters) => "Рана на руке грязная, может воспалиться",
+                (false, false) if known(Truth::WashHeals) => "Рана на руке, её стоит промыть",
+                (false, false) => "Рана на руке, в ней грязь",
+            };
+            self.text(line, x, y + 4.0, 15.0, PALE);
+        } else if s.scars > 0 {
+            let line = if s.scars == 1 {
+                "На руке шрам".into()
+            } else {
+                format!("Шрамов на руках: {}", s.scars)
+            };
+            self.text(&line, x, y + 4.0, 15.0, PALE);
         }
     }
 

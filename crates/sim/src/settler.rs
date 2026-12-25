@@ -281,6 +281,8 @@ pub enum Goal {
     Sip,
     /// Принести воды отсюда и вскипятить в горшке.
     Boil(Hex),
+    /// Промыть рану в этой воде, а без места — кипячёной у костра.
+    Wash(Option<Hex>),
     Dress(Wear),
     /// Вид общения из `social::TALKS` и собеседник.
     Talk(u8, u32),
@@ -475,7 +477,7 @@ impl Goal {
             (Goal::Burn(_), Goal::Burn(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
-            (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) => true,
+            (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) | (Goal::Wash(_), Goal::Wash(_)) => true,
             (Goal::Bury(a, _), Goal::Bury(b, _)) => a == b,
             (Goal::Pastime(_), Goal::Pastime(_)) => true,
             (Goal::Join(_), Goal::Join(_)) | (Goal::Encore(_), Goal::Encore(_)) | (Goal::Chant(_), Goal::Chant(_)) => {
@@ -552,6 +554,7 @@ impl Goal {
             Goal::Warm => "согреться",
             Goal::Drink(_) | Goal::Sip => "напиться",
             Goal::Boil(_) => "вскипятить воды",
+            Goal::Wash(_) => "промыть рану",
             Goal::Dress(_) => "приодеться",
             Goal::Air(_) => "просушить одежду",
             Goal::Talk(..) => "побыть с кем-то",
@@ -759,6 +762,9 @@ pub struct Settler {
     /// Сколько накопилось от гнилого и от стоячей воды, пока не отпустило.
     pub(crate) rot_dose: f32,
     pub(crate) pool_dose: f32,
+    /// Рана на руке и сколько шрамов осталось от прежних.
+    pub wound: Option<crate::wound::Wound>,
+    pub scars: u8,
     /// Растёт понемногу у всех, быстрее от сушёного, похмелья и больного живота.
     pub thirst: f32,
     pub health: f32,
@@ -951,6 +957,8 @@ impl Settler {
             gut: 0.0,
             rot_dose: 0.0,
             pool_dose: 0.0,
+            wound: None,
+            scars: 0,
             thirst: 0.0,
             health: 100.0,
             fear: 0,

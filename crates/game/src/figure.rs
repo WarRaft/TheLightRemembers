@@ -323,6 +323,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     produce::belt(&pen.firm(vec2(0.0, 0.60)), s, look);
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
+    gash(&pen, vec2(0.17 * build, 0.93), hands.1, s, look, build);
     held(&pen, s, look, hands.1, motion, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_) | Action::Brood));
@@ -346,7 +347,6 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     head
 }
 
-/// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
 /// Цвет лица: больной животом бледен до зелени.
 fn complexion(s: &Settler, skin: Color) -> Color {
     if s.gut < tlr_sim::gut::GRIPE {
@@ -357,6 +357,7 @@ fn complexion(s: &Settler, skin: Color) -> Color {
     Color::new(mix(skin.r, 0.66), mix(skin.g, 0.80), mix(skin.b, 0.50), 1.0)
 }
 
+/// Голова отдельно от тела: она же на портрете. Начало координат в её центре.
 pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let face = face_of(s);
     let (skin, hair) = (look.pure().paint(complexion(s, face.skin)), look.paint(face.hair));
@@ -387,7 +388,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             pen.oval(eye, vec2(0.026, 0.032) * wide(s), ink);
         }
     }
-    if s.gut >= tlr_sim::gut::GRIPE {
+    if s.gut >= tlr_sim::gut::GRIPE || s.wound.is_some_and(|w| w.sore()) {
         // На лбу испарина.
         pen.dot(vec2(0.15, 0.09), 0.018, look.pure().paint(DRIP));
     }
@@ -397,8 +398,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         let red = look.pure().paint(Color::new(0.90, 0.22, 0.20, 1.0)).with_alpha(0.6 + 0.4 * s.cold / 100.0);
         pen.dot(vec2(0.092, -0.058), 0.038, red);
     }
-    if s.merry() {
-        let flush = look.pure().paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha((s.tipsy / 60.0).min(0.75));
+    // От хмеля и от жара горят щёки.
+    let fever = s.wound.map_or(0.0, |w| w.fester);
+    if s.merry() || fever > 0.0 {
+        let heat = (s.tipsy / 60.0).max(if fever > 0.0 { 0.35 + fever / 100.0 } else { 0.0 }).min(0.75);
+        let flush = look.pure().paint(Color::new(0.92, 0.30, 0.26, 1.0)).with_alpha(heat);
         pen.dot(vec2(0.145, -0.07), 0.045, flush);
         pen.dot(vec2(-0.09, -0.07), 0.045, flush);
         pen.dot(vec2(0.085, -0.045), 0.03, flush);
@@ -567,6 +571,32 @@ fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build:
     pen.dot(hand, 0.055, skin);
 }
 
+/// Рана на ближней руке: в прорехе рукава порез, вокруг воспалившейся кожа горит. От зажившей на кисти шрам.
+fn gash(pen: &Pen, shoulder: Vec2, hand: Vec2, s: &Settler, look: Look, build: f32) {
+    let paint = |r, g, b| look.pure().paint(Color::new(r, g, b, 1.0));
+    let skin = face_of(s).skin;
+    if s.scars > 0 {
+        let pale = look.pure().paint(Color::new(0.5 + 0.5 * skin.r, 0.5 + 0.5 * skin.g, 0.5 + 0.5 * skin.b, 1.0));
+        pen.limb(hand + vec2(-0.025, 0.025), hand + vec2(0.02, -0.03), 0.017, pale);
+    }
+    let Some(w) = s.wound else { return };
+    let elbow = (shoulder + hand) / 2.0 + vec2(shoulder.x.signum() * 0.05, -0.05);
+    let along = (hand - elbow).normalize_or_zero();
+    let (mid, across) = (elbow.lerp(hand, 0.42), vec2(-along.y, along.x));
+    let size = 0.05 + 0.04 * w.depth / 100.0;
+    let around = if w.sore() { paint(0.88, 0.34, 0.30) } else { look.pure().paint(skin) };
+    pen.limb(mid - along * size, mid + along * size, 0.10 * build, around);
+    let (from, to) = (mid - along * size - across * 0.022, mid + along * size + across * 0.022);
+    pen.limb(from, to, 0.036, paint(0.62, 0.08, 0.09));
+    if w.sore() {
+        pen.limb(from.lerp(to, 0.3), from.lerp(to, 0.7), 0.018, paint(0.92, 0.82, 0.48));
+    } else if !w.clean() {
+        for (k, side) in [(0.1, 0.030), (0.5, -0.034), (0.85, 0.026)] {
+            pen.dot(from.lerp(to, k) + across * side, 0.013, paint(0.24, 0.17, 0.11));
+        }
+    }
+}
+
 /// Ноги сидящего на земле: колени врозь, ступни накрест. Рисуются поверх подола.
 fn crossed(pen: &Pen, trousers: Color, skin: Color, boots: Option<Color>) {
     for side in [-1.0, 1.0] {
@@ -676,6 +706,10 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let dip = (t * 2.0).sin() * 0.06;
             (vec2(0.24, 0.40 + dip), vec2(0.36, 0.38 + dip))
         }
+        Some(Action::Wash(_)) if working => {
+            let rub = (t * 5.0).sin() * 0.05;
+            (vec2(0.22 + rub, 0.52), vec2(0.34, 0.46))
+        }
         Some(Action::Drink(_) | Action::Sip) if working => {
             let sip = (t * 2.2).sin().max(0.0);
             (vec2(0.20, 0.50 + 0.45 * sip), vec2(0.26, 0.48 + 0.47 * sip))
@@ -762,6 +796,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ if s.gut >= tlr_sim::gut::GRIPE && s.carry.is_none() && motion.pace < 0.2 => {
             let ache = (t * 1.8).sin() * 0.012;
             (vec2(-0.02, 0.68 + ache), vec2(0.10, 0.64 + ache))
+        }
+        // Баюкает раненую руку.
+        _ if s.wound.is_some_and(|w| w.sore() || w.depth > 25.0) && s.carry.is_none() && motion.pace < 0.2 => {
+            let ache = (t * 1.8).sin() * 0.012;
+            (vec2(0.13, 0.60 + ache), vec2(0.26, 0.66 + ache))
         }
         _ if motion.pace < 0.2 => match s.dabbling() {
             Some(Pursuit::Making) => (vec2(0.12, 0.66), vec2(0.24 + (t * 6.0).sin() * 0.05, 0.74)),
@@ -945,6 +984,14 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
         Some(Action::Sip) => {
             let sip = (t * 2.2).sin().max(0.0);
             produce::pail(grip, vec2(0.36 - 0.12 * sip, 0.60 + 0.45 * sip), 0.075, look);
+        }
+        Some(Action::Wash(_)) => {
+            // Вода стекает с руки.
+            for k in 0..3 {
+                let fall = (t * 1.6 + k as f32 / 3.0).fract();
+                let at = vec2(0.24 + 0.05 * k as f32, 0.44 - 0.36 * fall);
+                pen.oval(at, vec2(0.014, 0.024), look.pure().paint(DRIP));
+            }
         }
         Some(Action::Quaff(kind)) => {
             let sip = (t * 1.6).sin().max(0.0);

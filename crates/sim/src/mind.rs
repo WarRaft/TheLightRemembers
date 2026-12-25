@@ -71,6 +71,7 @@ impl World {
         let mut options = self.weigh(i);
         self.rest_when_ill(i, &mut options);
         self.stay_in(i, &mut options);
+        self.mind_the_edge(i, &mut options);
         for (goal, score) in &mut options {
             *score = self.settlers[i].sway(*goal, *score);
         }
@@ -352,6 +353,7 @@ impl World {
                 options.push((Goal::Warm, depth.powf(1.4) * 1.3));
             }
             self.weigh_water(i, &mut options);
+            self.weigh_wash(i, &mut options);
             self.weigh_move(i, &mut options);
             self.weigh_rift(i, &mut options);
             self.weigh_visit(i, &mut options);
