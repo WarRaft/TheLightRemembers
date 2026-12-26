@@ -69,6 +69,7 @@ impl Pursuit {
             | Goal::Soak(_)
             | Goal::Unsoak
             | Goal::Hoard(_)
+            | Goal::Paint(_)
             | Goal::Unhoard(_)
             | Goal::Hang(_)
             | Goal::Sink(_)

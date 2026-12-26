@@ -266,6 +266,7 @@ impl World {
             self.witness(i, Truth::Rubs(rub));
         }
         self.settlers[i].speech = Some((line, now + 50));
+        self.wipe_hands(i);
         true
     }
 

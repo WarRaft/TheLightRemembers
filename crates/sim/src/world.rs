@@ -319,6 +319,10 @@ pub struct Stats {
     pub soaked: u32,
     pub steeped: u32,
     pub soured_wet: u32,
+    /// Сколько отпечатков оставили грязные руки, сколько раз расписывали и сколько раз узор менялся.
+    pub prints: u32,
+    pub painted: u32,
+    pub motifs: u32,
     /// Сколько раз закапывали, из них еду про запас, сколько вещей истлело и сгнило в земле, сколько раз раскопали.
     pub hoarded: u32,
     pub reserves: u32,
@@ -692,6 +696,7 @@ impl World {
         }
         self.at_every_fire(World::air_out);
         self.moulder();
+        self.fade_paint();
         self.soak_up_cold();
         self.listen();
         self.observe();
@@ -5182,7 +5187,7 @@ mod tests {
     fn wading_soaks_what_goes_under_and_wet_clothes_warm_less() {
         use crate::settler::{Garment, Wear};
         let mut world = river(1);
-        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 0.0 };
+        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 0.0, paint: None };
         world.settlers[0].garments = vec![g(Wear::Boots), g(Wear::Shirt), g(Wear::Cloak), g(Wear::Hat)];
         let dry = world.warmth(&world.settlers[0]);
         world.settlers[0].pos = Hex::new(4, 0);
@@ -5213,7 +5218,8 @@ mod tests {
     fn who_knows_crosses_barefoot_and_keeps_the_boots_dry() {
         use crate::settler::{Garment, Wear};
         let mut world = river(1);
-        world.settlers[0].garments = vec![Garment { kind: Wear::Boots, dye: 0, state: 1.0, memory: None, wet: 0.0 }];
+        world.settlers[0].garments =
+            vec![Garment { kind: Wear::Boots, dye: 0, state: 1.0, memory: None, wet: 0.0, paint: None }];
         world.settlers[0].realize(Truth::Barefoot, Source::Seen);
         world.soak_through(0, 2);
         assert_eq!(world.settlers[0].wears(Wear::Boots).unwrap().wet, 0.0);
@@ -5228,7 +5234,8 @@ mod tests {
     fn shivering_in_wet_teaches_and_the_wet_shirt_is_hung_by_the_fire() {
         use crate::settler::{Garment, Wear};
         let mut world = river(1);
-        world.settlers[0].garments = vec![Garment { kind: Wear::Shirt, dye: 0, state: 1.0, memory: None, wet: 1.0 }];
+        world.settlers[0].garments =
+            vec![Garment { kind: Wear::Shirt, dye: 0, state: 1.0, memory: None, wet: 1.0, paint: None }];
         (world.settlers[0].chill, world.settlers[0].pos) = (40.0, Hex::new(1, 0));
         world.shiver(0);
         assert!(world.settlers[0].holds(Truth::WetChills));
@@ -5243,7 +5250,7 @@ mod tests {
     fn sitting_wet_in_the_cold_risks_a_cough_and_drying_takes_the_risk_away() {
         use crate::settler::{Garment, Wear};
         let mut world = river(1);
-        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 1.0 };
+        let g = |kind| Garment { kind, dye: 0, state: 1.0, memory: None, wet: 1.0, paint: None };
         world.settlers[0].garments = vec![g(Wear::Shirt), g(Wear::Boots)];
         world.settlers[0].pos = Hex::new(10, 0);
         // В мокром на холоде копится быстрее, чем в сухом.
@@ -6479,6 +6486,7 @@ mod tests {
                     state: 1.0,
                     memory: None,
                     wet: 0.0,
+                    paint: None,
                 });
             }
             for k in 1..=300 {

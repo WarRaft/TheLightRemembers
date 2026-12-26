@@ -21,6 +21,7 @@ pub(crate) struct Crock {
     pub(crate) grade: u8,
     /// Обожжён в печи: стенки блестят, и служит он дольше.
     pub(crate) glazed: bool,
+    pub(crate) paint: Option<crate::Paint>,
 }
 
 /// Что из глины есть у костра.
@@ -63,6 +64,24 @@ impl World {
     /// Сколько варок выдержит такой горшок.
     fn lasting(&self, crock: Crock) -> u32 {
         self.earth.strength(crock.grade) * if crock.glazed { 3 } else { 2 } / 2
+    }
+
+    /// Роспись на горшке у костра и на втором.
+    pub fn pot_paint(&self) -> Option<crate::Paint> {
+        self.yard.ware.crock.and_then(|c| c.paint)
+    }
+
+    pub fn second_paint(&self) -> Option<crate::Paint> {
+        self.yard.ware.spare.and_then(|c| c.paint)
+    }
+
+    pub(crate) fn paint_pot(&mut self, paint: crate::Paint) -> bool {
+        self.yard.ware.crock.as_mut().map(|c| c.paint = Some(paint)).is_some()
+    }
+
+    pub(crate) fn each_pot_paint(&mut self, act: impl Fn(&mut Option<crate::Paint>)) {
+        let ware = &mut self.yard.ware;
+        ware.crock.iter_mut().chain(&mut ware.spare).for_each(|c| act(&mut c.paint));
     }
 
     /// Блестит ли горшок: такой вышел из печи.
@@ -125,7 +144,7 @@ impl World {
         } else {
             self.witness(i, Truth::DryHardens);
             let second = self.yard.ware.crock.is_some();
-            self.put_spare(Crock { uses: 0, grade, glazed });
+            self.put_spare(Crock { uses: 0, grade, glazed, paint: None });
             self.yard.ware.shards_until = 0;
             self.stats.pots += 1;
             self.deed(i, crate::Deed::Haul, None);
@@ -158,12 +177,12 @@ impl World {
 
     #[cfg(test)]
     pub(crate) fn give_spare(&mut self) {
-        self.yard.ware.spare = Some(Crock { uses: 0, grade: 1, glazed: false });
+        self.yard.ware.spare = Some(Crock { uses: 0, grade: 1, glazed: false, paint: None });
     }
 
     #[cfg(test)]
     pub(crate) fn give_crock(&mut self) {
-        self.yard.ware.crock = Some(Crock { uses: 0, grade: 1, glazed: false });
+        self.yard.ware.crock = Some(Crock { uses: 0, grade: 1, glazed: false, paint: None });
     }
 
     /// Нужна ли поселению глина.

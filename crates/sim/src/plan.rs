@@ -103,6 +103,8 @@ pub enum Action {
     TakeDown(u8),
     /// Вынуть размокшие плоды из туеска.
     Unsoak(Fruit, u32),
+    /// Расписать: краска уже на пальцах.
+    Paint(crate::Canvas),
     /// Закопать вещь и раскопать закопанное.
     Hoard(Item, u32, Hex),
     Unhoard(Hex),
@@ -535,6 +537,7 @@ impl Action {
             Action::TakeDown(_) | Action::Unsoak(..) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
                 vec![Fact::HandsFree, by_fire]
             }
+            Action::Paint(_) => vec![Fact::HandsFree, by_fire],
             Action::Hoard(item, n, hex) => vec![Fact::Holding(item, n), Fact::Near(hex, 1)],
             Action::Unearth(hex) | Action::Unmount(hex) | Action::Unhoard(hex) => {
                 vec![Fact::HandsFree, Fact::Near(hex, 1)]
@@ -645,6 +648,7 @@ impl Action {
             | Action::TakeDown(_)
             | Action::Unsoak(..)
             | Action::Hoard(..)
+            | Action::Paint(_)
             | Action::Unhoard(_)
             | Action::Broach(_)
             | Action::Quaff(_)
@@ -740,6 +744,7 @@ impl Action {
             Action::Recall(_) => "петь у огня",
             Action::Unearth(_) | Action::Unhoard(_) => "раскапывать",
             Action::Hoard(..) => "закапывать",
+            Action::Paint(_) => "расписывать",
             Action::TakeDown(_) => "снимать",
             Action::Unsoak(..) => "вынимать",
             Action::Broach(_) => "открывать",
@@ -881,6 +886,7 @@ impl Action {
             Action::Brood => String::new(),
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::Hoard(item, ..) => item.label(),
+            Action::Paint(canvas) => canvas.label().into(),
             Action::Unhoard(_) => "закопанное".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Unsoak(..) => "плоды из воды".into(),
@@ -1164,6 +1170,7 @@ impl World {
             Goal::Quaff => vec![Fact::Done(Action::Quaff(self.cup()?))],
             Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
             Goal::Soak(_) | Goal::Unsoak => self.soak_steps(s, goal)?,
+            Goal::Paint(canvas) => self.paint_steps(s, canvas)?,
             Goal::Hoard(_) | Goal::Unhoard(_) => vec![Fact::Done(self.hoard_step(s, goal)?)],
             Goal::Dump(hex) => {
                 let (item, n) = self.rot_to_dump(s)?;

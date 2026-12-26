@@ -1365,7 +1365,8 @@ impl View {
         let taken = here.clone().any(|s| matches!(s.drumming(), Some((Surface::Pot, ..))));
         if let Some(wear) = side.crock.filter(|_| !taken) {
             pen.trace(look.ink(), |pen| {
-                produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, side.glazed), side.pot, look)
+                produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, side.glazed), side.pot, look);
+                produce::pot_paint(pen, vec2(-0.36, -0.34), 0.28, side.painted[0], look);
             });
         }
         // Кора лежит на горшке, а пока в нём что-то готовят, стоит рядом.
@@ -1397,7 +1398,10 @@ impl View {
         // Второй горшок и барабан стоят поодаль от огня.
         let aside = vec2(0.10, -0.86);
         if let Some((grade, glazed)) = side.second {
-            pen.trace(look.ink(), |pen| produce::old_crock(pen, aside, 0.22, (0.0, grade, glazed), None, look));
+            pen.trace(look.ink(), |pen| {
+                produce::old_crock(pen, aside, 0.22, (0.0, grade, glazed), None, look);
+                produce::pot_paint(pen, aside, 0.22, side.painted[1], look);
+            });
         }
         let played = here.any(|s| matches!(s.drumming(), Some((Surface::Drum, ..))));
         if let Some(drum) = side.drum.filter(|_| !played) {
@@ -1821,7 +1825,10 @@ impl View {
         }
         if let (Some((Surface::Pot, ..)), Some((side, wear))) = (s.drumming(), side.and_then(|y| Some((y, y.crock?)))) {
             let ware = (wear, side.grades[1], side.glazed);
-            pen.trace(look.ink(), |pen| produce::old_crock(pen, vec2(0.30, 0.10), 0.21, ware, None, look));
+            pen.trace(look.ink(), |pen| {
+                produce::old_crock(pen, vec2(0.30, 0.10), 0.21, ware, None, look);
+                produce::pot_paint(pen, vec2(0.30, 0.10), 0.21, side.painted[0], look);
+            });
         }
         // Клочья уплывают от рук и плеч, и чем дальше, тем их больше.
         let flakes = (melt.torn * melt.eyes * 26.0) as usize;

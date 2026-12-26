@@ -6,8 +6,8 @@ use tlr_sim::fruit::{Hue, Place, Prep, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
-    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Matter, Note, Rack, Rub, Settler, Thing,
-    Tool, Truth, Tub, Vat, Wear,
+    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Mark, Matter, Note, Paint, Rack, Rub,
+    Settler, Thing, Tool, Truth, Tub, Vat, Wear,
 };
 
 use crate::figure::darker;
@@ -1392,6 +1392,23 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             fruit(pen, at + vec2(left, -0.05), 0.032, PLUM, look);
             fruit(pen, at + vec2(right, 0.0), 0.055, PLUM, look);
         }
+        // Цветная ладонь — и горшок с её следом.
+        Note::Truth(Truth::Marks) => {
+            let palm = at + vec2(left, -0.015);
+            for x in [-0.030, -0.010, 0.010, 0.030] {
+                pen.limb(palm + vec2(x, 0.02), palm + vec2(1.3 * x, 0.075), 0.016, look.paint(hue(PLUM.hue)));
+            }
+            pen.dot(palm, 0.036, look.paint(hue(PLUM.hue)));
+            crock(pen, at + vec2(right, -0.075), 0.085, fired(1), look);
+            for x in [-0.024, -0.008, 0.008, 0.024] {
+                pen.limb(
+                    at + vec2(right + x, -0.03),
+                    at + vec2(right + 1.3 * x, 0.002),
+                    0.012,
+                    look.paint(hue(PLUM.hue)),
+                );
+            }
+        }
         // Что растёрли — и ладонь в этом цвете.
         Note::Truth(Truth::Rubs(rub)) => {
             let c = at + vec2(left, 0.0);
@@ -1599,6 +1616,82 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
 
 /// Плод вообще, когда речь не о каком-то одном.
 const PLUM: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
+
+/// Один знак узора. `r` — его половина.
+fn stamp(pen: &Pen, at: Vec2, r: f32, mark: Mark, c: Color) {
+    let line = |a: (f32, f32), b: (f32, f32)| pen.limb(at + vec2(a.0, a.1) * r, at + vec2(b.0, b.1) * r, 0.40 * r, c);
+    let path = |points: &[(f32, f32)]| points.windows(2).for_each(|p| line(p[0], p[1]));
+    match mark {
+        Mark::Notches => [-0.7, 0.0, 0.7].iter().for_each(|&x| line((x - 0.1, -0.8), (x + 0.1, 0.8))),
+        Mark::Ring => {
+            let at = |k: usize| std::f32::consts::TAU * k as f32 / 8.0;
+            (0..8).for_each(|k| {
+                line((0.8 * at(k).cos(), 0.8 * at(k).sin()), (0.8 * at(k + 1).cos(), 0.8 * at(k + 1).sin()))
+            });
+        }
+        Mark::Wave => path(&[(-1.0, -0.2), (-0.7, 0.4), (-0.3, 0.4), (0.3, -0.4), (0.7, -0.4), (1.0, 0.2)]),
+        Mark::Cross => {
+            line((-0.7, -0.7), (0.7, 0.7));
+            line((-0.7, 0.7), (0.7, -0.7));
+        }
+        Mark::Dots => {
+            [(-0.6, -0.5), (0.6, -0.5), (0.0, 0.6)].iter().for_each(|&p| pen.dot(at + Vec2::from(p) * r, 0.34 * r, c))
+        }
+        Mark::Arch => path(&[(-0.8, -0.7), (-0.7, 0.2), (0.0, 0.7), (0.7, 0.2), (0.8, -0.7)]),
+        Mark::Zigzag => path(&[(-1.0, -0.6), (-0.5, 0.6), (0.0, -0.6), (0.5, 0.6), (1.0, -0.6)]),
+        Mark::Twig => {
+            line((0.0, -0.9), (0.0, 0.9));
+            for y in [-0.3, 0.3] {
+                line((0.0, y), (-0.6, y + 0.5));
+                line((0.0, y), (0.6, y + 0.5));
+            }
+        }
+        Mark::Star => {
+            line((0.0, -0.9), (0.0, 0.9));
+            line((-0.8, -0.45), (0.8, 0.45));
+            line((-0.8, 0.45), (0.8, -0.45));
+        }
+    }
+}
+
+/// Чтобы краска не терялась на вещи того же цвета, кладут её гуще: темнее.
+fn legible(c: Color, ground: Color) -> Color {
+    let gap = (c.r - ground.r).abs() + (c.g - ground.g).abs() + (c.b - ground.b).abs();
+    if gap < 0.38 { darker(c, 0.42) } else { c }
+}
+
+/// Узор в ряд: `step` между знаками, `r` — размер знака. Выцветая, краска бледнеет, а отпечаток — просто след пальцев.
+pub fn pattern(pen: &Pen, at: Vec2, (step, r): (f32, f32), paint: &Paint, ground: Color, look: Look) {
+    // Чуть прозрачное не обводят тушью: краска лежит на вещи, а не поверх неё.
+    let c = legible(look.paint(crate::figure::pigment(paint.stain)), ground).with_alpha(0.35 + 0.60 * paint.strength());
+    let Some(motif) = paint.motif else {
+        for k in 0..4 {
+            let x = (k as f32 - 1.5) * 0.62 * r;
+            let top = if k == 0 || k == 3 { 0.7 } else { 1.0 };
+            pen.limb(at + vec2(x, -0.5 * r), at + vec2(1.25 * x, top * r), 0.42 * r, c);
+        }
+        return;
+    };
+    for (k, (m, _)) in motif.0.into_iter().enumerate() {
+        // Узор читается слева направо, куда бы человек ни повернулся.
+        stamp(pen, at + vec2((k as f32 - 1.0) * step * pen.flip, 0.0), r, m, c);
+    }
+}
+
+/// Один знак на лице: свой, если он есть в узоре, а отпечаток остаётся отпечатком.
+pub fn token(pen: &Pen, at: Vec2, r: f32, paint: &Paint, id: u32, skin: Color, look: Look) {
+    let Some(motif) = paint.motif else { return pattern(pen, at, (0.0, r), paint, skin, look) };
+    let own = motif.0.iter().find(|m| m.1 == id).unwrap_or(&motif.0[0]).0;
+    let c = legible(look.paint(crate::figure::pigment(paint.stain)), skin);
+    stamp(pen, at, r, own, c.with_alpha(0.35 + 0.60 * paint.strength()));
+}
+
+/// Роспись по боку горшка величиной `r`.
+pub fn pot_paint(pen: &Pen, at: Vec2, r: f32, paint: Option<Paint>, look: Look) {
+    if let Some(p) = paint {
+        pattern(pen, at + vec2(0.0, 0.58) * r, (0.52 * r, 0.20 * r), &p, look.paint(fired(1)), look);
+    }
+}
 
 /// Перо, уменьшенное для знака.
 fn small(pen: &Pen, at: Vec2, k: f32) -> Pen {

@@ -376,6 +376,7 @@ impl World {
             self.weigh_spoil(i, &mut options);
             self.weigh_soak(i, &mut options);
             self.weigh_hoard(i, &mut options);
+            self.weigh_paint(i, &mut options);
             self.weigh_larder(i, &mut options);
             self.weigh_bauble(i, &mut options);
             self.weigh_brew(i, &mut options);

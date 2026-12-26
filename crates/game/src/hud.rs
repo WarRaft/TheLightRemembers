@@ -1272,6 +1272,10 @@ impl Hud {
                     self.text(&recipe, x + 20.0, y, 15.0, DIM);
                 }
             }
+            if let Some(m) = s.wears(wear).and_then(|g| g.paint).and_then(|p| p.motif) {
+                y += 20.0;
+                self.text(&format!("узор: {}", world.motif_label(&m)), x + 20.0, y, 13.0, DIM);
+            }
             y += 24.0;
         }
         y += 14.0;

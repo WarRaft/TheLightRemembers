@@ -18,6 +18,8 @@ pub struct Side {
     pub shards: bool,
     pub crock: Option<f32>,
     pub glazed: bool,
+    /// Роспись на горшке и на втором.
+    pub painted: [Option<tlr_sim::Paint>; 2],
     pub pot: Option<Kind>,
     /// Стоит ли в горшке вода и сколько кружек уже вскипело.
     pub water: bool,
@@ -56,6 +58,7 @@ impl Side {
             shards: world.shards(),
             crock: world.crock(),
             glazed: world.glazed(),
+            painted: [world.pot_paint(), world.second_paint()],
             pot: world.pot(),
             water: world.watered(),
             boiled: world.boiled(),

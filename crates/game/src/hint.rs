@@ -236,6 +236,12 @@ fn fire(world: &World, hex: Hex) -> Lines {
         0 => lines.push("На палках сохнут плоды".into()),
         _ => lines.push("На палках плоды, их пора снимать".into()),
     }
+    if let Some(paint) = world.pot_paint() {
+        lines.push(match paint.motif {
+            Some(m) => format!("Узор на горшке: {}", world.motif_label(&m)),
+            None => "На горшке отпечаток цветных пальцев".into(),
+        });
+    }
     if let Some(tub) = world.tub().filter(|t| t.load.is_some()) {
         lines.push(
             if tub.done < 1.0 {

@@ -213,6 +213,8 @@ pub struct Garment {
     pub memory: Option<&'static str>,
     /// Насколько промокла: 0 — сухая, 1 — насквозь.
     pub wet: f32,
+    /// Узор или случайный отпечаток.
+    pub paint: Option<crate::Paint>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,6 +342,8 @@ pub enum Goal {
     /// Замочить плоды: откуда черпать, если туеска с водой у костра ещё нет. И вынуть размокшие.
     Soak(Option<Hex>),
     Unsoak,
+    /// Расписать горшок, рубаху или лицо.
+    Paint(crate::Canvas),
     /// Закопать вещь и раскопать закопанное.
     Hoard(Hex),
     Unhoard(Hex),
@@ -581,6 +585,7 @@ impl Goal {
                 | Goal::Soak(_)
                 | Goal::Unsoak
                 | Goal::Hoard(_)
+                | Goal::Paint(_)
                 | Goal::Unhoard(_)
                 | Goal::PutBy(_)
                 | Goal::Hang(_)
@@ -648,6 +653,7 @@ impl Goal {
             Goal::TakeDown(_) => "снять сушёное",
             Goal::Soak(_) => "замочить плоды",
             Goal::Unsoak => "вынуть замоченное",
+            Goal::Paint(_) => "расписать узором",
             Goal::Hoard(_) => "закопать вещь",
             Goal::Unhoard(_) => "раскопать закопанное",
             Goal::Dump(_) => "вынести гнилое",
@@ -988,6 +994,9 @@ pub struct Settler {
     pub(crate) senses: Vec<crate::Sense>,
     /// Чем испачканы пальцы и до какого тика.
     pub stain: Option<(crate::Stain, u64)>,
+    /// Краска на лице и узор двора, каким его помнит.
+    pub paint: Option<crate::Paint>,
+    pub motif: Option<crate::Motif>,
     /// Когда в последний раз ел.
     pub(crate) ate_at: Option<u64>,
     /// Когда в последний раз угощали.
@@ -1019,6 +1028,7 @@ impl Settler {
             state: 0.5 + 0.4 * roll(salt + 10),
             memory: None,
             wet: 0.0,
+            paint: None,
         };
         let extra = [Wear::Scarf, Wear::Boots, Wear::Hat][(face / 64 % 3) as usize];
         Self {
@@ -1151,6 +1161,8 @@ impl Settler {
             relish: None,
             senses: Vec::new(),
             stain: None,
+            paint: None,
+            motif: None,
             ate_at: None,
             treated_at: None,
             promises: Vec::new(),

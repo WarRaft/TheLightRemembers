@@ -153,6 +153,8 @@ impl World {
                     s.boredom = (s.boredom - 25.0).max(0.0);
                 }
                 let done = s.plan.is_empty().then_some(s.goal);
+                self.dirty_hands(i, action);
+                self.handle_pot(i, action);
                 self.mishap(i, action);
                 self.surprise(i, action);
                 if let Some(goal) = done {
@@ -653,6 +655,12 @@ impl World {
                 }
                 if self.quaff(i, kind) { Done } else { Failed }
             }
+            Action::Paint(canvas) => {
+                if !labour(work, crate::dye::PAINT_TICKS) {
+                    return Going;
+                }
+                if self.adorn(i, canvas) { Done } else { Failed }
+            }
             Action::Hoard(item, n, hex) => {
                 if !labour(work, crate::hoard::HOARD_TICKS) {
                     return Going;
@@ -867,7 +875,7 @@ impl World {
                 let left = self.settlers[i].carried(item) - n;
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 let dye = (noise::hash(self.seed ^ 53, self.tick as i64, i as i64, 0) % 251) as u8;
-                self.yard.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None, wet: 0.0 });
+                self.yard.wardrobe.push(Garment { kind: wear, dye, state: 1.0, memory: None, wet: 0.0, paint: None });
                 self.stats.sewn += 1;
                 Done
             }

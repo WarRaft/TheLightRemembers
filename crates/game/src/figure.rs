@@ -299,6 +299,10 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         // Вышивка по подолу и ворот.
         pen.limb(vec2(-0.17, 0.51), vec2(0.17, 0.51), 0.035, paint(Color::new(0.90, 0.82, 0.62, 1.0)));
         pen.limb(vec2(0.0, 1.0), vec2(0.0, 0.86), 0.025, darker(shirt, 0.65));
+        if let Some(p) = s.wears(Wear::Shirt).and_then(|g| g.paint) {
+            // Полоса узора на груди, выше пояса.
+            produce::pattern(&pen, vec2(0.0, 0.755), (0.105, 0.042), &p, shirt, look);
+        }
     }
     pen.limb(vec2(-0.18, 0.63), vec2(0.18, 0.63), 0.05, paint(Color::new(0.34, 0.21, 0.13, 1.0)));
     if let Some(c) = cloak {
@@ -464,6 +468,11 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         pen.limb(mouth - vec2(0.035, 0.0), mouth + vec2(0.035, corner), 0.020, ink);
     }
 
+    if let Some(p) = s.paint {
+        // Знак на виске: нос и щёки заняты болезнью и хмелем.
+        produce::token(&pen, vec2(-0.118, -0.012), 0.040, &p, s.id, skin, look);
+    }
+
     // Чёлка и бороды.
     let cap = [
         vec2(-0.215, 0.00),
@@ -611,12 +620,16 @@ fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build:
 /// Кожа на кистях: сок и сажа красят её, пока их не смоют.
 fn stained(s: &Settler, skin: Color, look: Look) -> Color {
     let Some((stain, _)) = s.stain else { return skin };
-    let c = match stain {
+    look.paint(pigment(stain))
+}
+
+/// Цвет краски: сок, зелень, сажа.
+pub fn pigment(stain: Stain) -> Color {
+    match stain {
         Stain::Juice(hue) => darker(produce::hue(hue), 0.82),
         Stain::Sap => Color::new(0.30, 0.56, 0.20, 1.0),
         Stain::Soot => Color::new(0.13, 0.12, 0.14, 1.0),
-    };
-    look.paint(c)
+    }
 }
 
 /// Рана на ближней руке: в прорехе рукава порез, вокруг воспалившейся кожа горит. От зажившей на кисти шрам.
@@ -702,6 +715,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::Sow(..)
             | Action::Sink(_)
             | Action::Hoard(..)
+            | Action::Paint(_)
             | Action::Unhoard(_)
             | Action::Cast(_)
             | Action::Dedicate(_)
