@@ -653,6 +653,18 @@ impl World {
                 }
                 if self.quaff(i, kind) { Done } else { Failed }
             }
+            Action::Hoard(item, n, hex) => {
+                if !labour(work, crate::hoard::HOARD_TICKS) {
+                    return Going;
+                }
+                if self.bury_hoard(i, item, n, hex) { Done } else { Failed }
+            }
+            Action::Unhoard(hex) => {
+                if !labour(work, crate::hoard::HOARD_TICKS) {
+                    return Going;
+                }
+                if self.dig_hoard(i, hex) { Done } else { Failed }
+            }
             Action::Unsoak(fruit, n) => {
                 if !labour(work, TAKE_DOWN_TICKS) {
                     return Going;
@@ -2060,6 +2072,7 @@ impl World {
                 }
                 self.stumble(i);
                 self.notice_sprout(i);
+                self.notice_hoard(i);
                 self.notice_marks(i);
             } else {
                 path.clear();

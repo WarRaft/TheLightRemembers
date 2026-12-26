@@ -340,6 +340,9 @@ pub enum Goal {
     /// Замочить плоды: откуда черпать, если туеска с водой у костра ещё нет. И вынуть размокшие.
     Soak(Option<Hex>),
     Unsoak,
+    /// Закопать вещь и раскопать закопанное.
+    Hoard(Hex),
+    Unhoard(Hex),
     /// Поставить брагу, открыть готовую, выпить.
     Ferment,
     Broach(u8),
@@ -509,6 +512,8 @@ impl Goal {
             | Goal::Char(h)
             | Goal::Dump(h)
             | Goal::Sink(h)
+            | Goal::Hoard(h)
+            | Goal::Unhoard(h)
             | Goal::Rig(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
@@ -521,7 +526,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Probe(a, b, _), Goal::Probe(c, d, _)) => (a, b) == (c, d),
             (Goal::Burn(_), Goal::Burn(_)) => true,
-            (Goal::Soak(_), Goal::Soak(_)) => true,
+            (Goal::Soak(_), Goal::Soak(_)) | (Goal::Hoard(_), Goal::Hoard(_)) => true,
             (Goal::Sniff(_), Goal::Sniff(_)) | (Goal::Rub(_), Goal::Rub(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
@@ -575,6 +580,8 @@ impl Goal {
                 | Goal::TakeDown(_)
                 | Goal::Soak(_)
                 | Goal::Unsoak
+                | Goal::Hoard(_)
+                | Goal::Unhoard(_)
                 | Goal::PutBy(_)
                 | Goal::Hang(_)
                 | Goal::Sink(_)
@@ -641,6 +648,8 @@ impl Goal {
             Goal::TakeDown(_) => "снять сушёное",
             Goal::Soak(_) => "замочить плоды",
             Goal::Unsoak => "вынуть замоченное",
+            Goal::Hoard(_) => "закопать вещь",
+            Goal::Unhoard(_) => "раскопать закопанное",
             Goal::Dump(_) => "вынести гнилое",
             Goal::Ferment => "поставить плоды бродить",
             Goal::Broach(_) => "открыть пенное",
@@ -954,6 +963,8 @@ pub struct Settler {
     /// Во что верит без проверки, и пел ли, начав сажать.
     pub omens: Vec<crate::omen::Omen>,
     pub(crate) sowing_sung: bool,
+    /// Когда в последний раз хотелось есть, а было нечего.
+    pub(crate) lean_at: Option<u64>,
     /// Что видел за тенями при шуме и в тишине.
     pub(crate) heed: crate::hark::Heed,
     /// Слышал ли, как гудит горшок.
@@ -1126,6 +1137,7 @@ impl Settler {
             watch: None,
             omens: Vec::new(),
             sowing_sung: false,
+            lean_at: None,
             heed: Default::default(),
             tapped: false,
             ardour: 0.0,

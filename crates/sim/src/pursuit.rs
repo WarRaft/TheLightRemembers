@@ -68,6 +68,8 @@ impl Pursuit {
             | Goal::TakeDown(_)
             | Goal::Soak(_)
             | Goal::Unsoak
+            | Goal::Hoard(_)
+            | Goal::Unhoard(_)
             | Goal::Hang(_)
             | Goal::Sink(_)
             | Goal::Stow(_)

@@ -156,6 +156,8 @@ impl World {
                 | Action::Lay(Matter::Clay | Matter::Turf, ..)
                 | Action::Sow(..)
                 | Action::Unearth(_)
+                | Action::Hoard(..)
+                | Action::Unhoard(_)
         );
         if earthy {
             self.soil_wound(i, EARTHY);

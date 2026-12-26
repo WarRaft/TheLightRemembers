@@ -398,6 +398,12 @@ pub enum Truth {
     Softens,
     /// Горечь и вред уходят из плода в воду.
     Leaches,
+    /// Мех и трава в земле истлевают.
+    EarthEats,
+    /// Глина и уголь лежат в земле, какими были.
+    EarthSpares,
+    /// Плод в земле держится дольше.
+    EarthKeeps,
     /// Что выходит, если растереть в пальцах.
     Rubs(Rub),
     /// Знак на коре хранит знание: письменность.
@@ -422,7 +428,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 78] = [
+    pub const VITAL: [Truth; 81] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -491,6 +497,9 @@ impl Truth {
         Truth::NoseInvites,
         Truth::Softens,
         Truth::Leaches,
+        Truth::EarthEats,
+        Truth::EarthSpares,
+        Truth::EarthKeeps,
         Truth::Rubs(Rub::Herb),
         Truth::Rubs(Rub::Fruit),
         Truth::Writing,
@@ -624,6 +633,9 @@ impl Truth {
             Truth::NoseInvites => ("сладкий запах", "сладкий и на вкус"),
             Truth::Softens => ("твёрдый плод в воде", "размокает"),
             Truth::Leaches => ("горечь и вред плода", "уходят в воду"),
+            Truth::EarthEats => ("мех и трава в земле", "истлевают"),
+            Truth::EarthSpares => ("глина и уголь в земле", "лежат, какими были"),
+            Truth::EarthKeeps => ("плод, зарытый в землю", "дольше не вянет"),
             Truth::Rubs(Rub::Fruit) => ("растёртый плод", "красит пальцы"),
             Truth::Rubs(Rub::Herb) => ("растёртая трава", "пускает сок"),
             Truth::Rubs(Rub::Char) => ("растёртый уголь", "пачкает чёрным"),

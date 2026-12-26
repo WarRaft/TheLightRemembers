@@ -319,6 +319,18 @@ pub struct Stats {
     pub soaked: u32,
     pub steeped: u32,
     pub soured_wet: u32,
+    /// Сколько раз закапывали, из них еду про запас, сколько вещей истлело и сгнило в земле, сколько раз раскопали.
+    pub hoarded: u32,
+    pub reserves: u32,
+    pub mouldered: u32,
+    pub dug_up: u32,
+    /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
+    pub spotted: u32,
+    pub treasures: u32,
+    pub shared_reserves: u32,
+    pub stash_grudges: u32,
+    /// Сколько забытых в земле плодов проросло.
+    pub self_sown: u32,
     /// Хранение еды: вырыто ям, сколько плодов в них снесли, сделано крышек и сколько раз напускали дыма.
     pub pits: u32,
     pub stowed: u32,
@@ -404,6 +416,8 @@ pub struct World {
     pub(crate) lamps: Vec<Lamp>,
     /// Где игрок хочет свет.
     pub(crate) sites: Vec<Hex>,
+    /// Закопанное.
+    pub(crate) hoards: Vec<crate::Hoard>,
     /// Откуда игрок лампу убрал: сами люди туда её больше не поставят.
     pub(crate) spurned: Vec<Lamp>,
     /// Лампы, которые решили больше не заправлять: масла на все не хватит.
@@ -539,6 +553,7 @@ impl World {
             cold: HexSet::default(),
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false, fire: true }],
             sites: Vec::new(),
+            hoards: Vec::new(),
             spurned: Vec::new(),
             forsaken: Vec::new(),
             lessons: Vec::new(),
@@ -666,6 +681,7 @@ impl World {
             // Каждый судит и работает у своего костра.
             let before = self.visit(self.settlers[i].hearth);
             self.live(i);
+            self.note_lean(i);
             self.shiver(i);
             self.ail(i);
             self.digest(i);
@@ -675,6 +691,7 @@ impl World {
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
+        self.moulder();
         self.soak_up_cold();
         self.listen();
         self.observe();
@@ -878,6 +895,7 @@ impl World {
         // Где что-то было, там тьме сытнее.
         let built: HexSet = (self.lamps.iter().filter(|l| l.pos != Hex::ORIGIN).map(|l| l.pos))
             .chain(self.sites.iter().copied())
+            .chain(self.hoards.iter().map(|h| h.pos))
             .chain(self.yards().flat_map(|y| y.kiln.iter().map(|k| k.pos).chain(y.mound.iter().map(|m| m.pos))))
             .collect();
         let (mut eaten, mut rich) = (Vec::new(), 0);
@@ -899,6 +917,7 @@ impl World {
         let tiles = &self.tiles;
         self.lamps.retain(|l| l.pos == Hex::ORIGIN || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
+        self.hoards.retain(|h| tiles.contains_key(&h.pos));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
         self.forsaken.retain(|h| tiles.contains_key(h));
         // Съеденного места больше нет, и на его месте вырастет другое.

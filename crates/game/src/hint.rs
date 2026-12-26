@@ -409,6 +409,15 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     if tile.pelts > 0 {
         lines.push("Лежит тёмный мех растаявшей тени".into());
     }
+    if let Some(h) = world.hoards().iter().find(|h| h.pos == hex) {
+        // Что зарыто, говорят, только пока это помнит хоть кто-то. Что с ним стало, увидят, раскопав.
+        if h.remembered() {
+            lines.push(format!("Закопано: {} ×{}", h.item.label(), h.n));
+            lines.extend(facts(world, &[Truth::EarthEats, Truth::EarthSpares, Truth::EarthKeeps]));
+        } else if world.loose_soil(h) > 0.0 {
+            lines.push("Земля рыхлая: здесь копали".into());
+        }
+    }
     if world.still(hex) {
         lines.push("Вода стоячая, в ряске".into());
         lines.extend(facts(world, &[Truth::StillGripes, Truth::BoiledSafe]));

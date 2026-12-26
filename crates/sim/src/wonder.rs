@@ -41,6 +41,7 @@ impl Goal {
                 | Goal::TakeDown(_)
                 | Goal::Soak(_)
                 | Goal::Unsoak
+                | Goal::Hoard(_)
                 | Goal::Ferment
                 | Goal::Broach(_)
         )

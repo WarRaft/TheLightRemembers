@@ -1374,6 +1374,24 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             aged(pen, at + vec2(left - 0.012, 0.044), 0.026, PLUM, Age::default(), look);
             queasy(pen, at + vec2(right, 0.0), false, look);
         }
+        // Вещь под бугорком — и что от неё осталось.
+        Note::Truth(Truth::EarthEats) => {
+            buried(pen, at + vec2(left, 0.0), look);
+            tuft(&small(pen, at + vec2(left, -0.045), 0.10), Item::Pelt, 0.5, look);
+            for (x, y) in [(-0.05, -0.02), (-0.01, 0.015), (0.03, -0.03), (0.055, 0.01), (0.01, -0.05)] {
+                pen.dot(at + vec2(right + x, y), 0.013, look.paint(Color::new(0.30, 0.25, 0.32, 1.0)));
+            }
+        }
+        Note::Truth(Truth::EarthSpares) => {
+            buried(pen, at + vec2(left, 0.0), look);
+            soil::cube(pen, at + vec2(left, -0.05), 0.030, CLAY, look);
+            soil::cube(pen, at + vec2(right, 0.0), 0.06, CLAY, look);
+        }
+        Note::Truth(Truth::EarthKeeps) => {
+            buried(pen, at + vec2(left, 0.0), look);
+            fruit(pen, at + vec2(left, -0.05), 0.032, PLUM, look);
+            fruit(pen, at + vec2(right, 0.0), 0.055, PLUM, look);
+        }
         // Что растёрли — и ладонь в этом цвете.
         Note::Truth(Truth::Rubs(rub)) => {
             let c = at + vec2(left, 0.0);
@@ -1582,7 +1600,39 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
 /// Плод вообще, когда речь не о каком-то одном.
 const PLUM: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
 
-/// Печь величиной со знак.
+/// Перо, уменьшенное для знака.
+fn small(pen: &Pen, at: Vec2, k: f32) -> Pen {
+    Pen { at: pen.to_screen(at), scale: pen.scale * k, ..*pen }
+}
+
+/// Срез земли для знака: бугорок сверху, а под ним тёмная ямка для вещи.
+fn buried(pen: &Pen, at: Vec2, look: Look) {
+    let earth = look.paint(soil::color(Cube { matter: Matter::Turf, grade: 1 }));
+    pen.oval(at + vec2(0.0, 0.035), vec2(0.060, 0.035), earth);
+    pen.limb(at + vec2(-0.10, 0.02), at + vec2(0.10, 0.02), 0.028, earth);
+    pen.oval(at + vec2(0.0, -0.045), vec2(0.075, 0.050), look.paint(Color::new(0.16, 0.10, 0.07, 1.0)));
+}
+
+/// Закопанное место: свежий бугорок голой земли оседает, а камешек-метку видно, пока место помнят.
+pub fn hoard(pen: &Pen, top: Cube, loose: f32, marked: bool, look: Look) {
+    let bare = blend(soil::color(top), Color::new(0.30, 0.20, 0.13, 1.0), 0.75);
+    if loose > 0.0 {
+        // Кучка неровная: два горба, один выше. Оседая, она расплющивается.
+        let (low, tall) = (look.paint(darker(bare, 0.72)), 0.05 + 0.13 * loose);
+        pen.oval(vec2(0.0, -0.05), vec2(0.36, 0.10), low);
+        pen.oval(vec2(-0.10, 0.4 * tall - 0.03), vec2(0.21, tall), look.paint(bare));
+        pen.oval(vec2(0.14, 0.2 * tall - 0.05), vec2(0.18, 0.7 * tall), look.paint(darker(bare, 0.88)));
+        // Рассыпанная вокруг земля: чем свежее, тем её больше.
+        let crumbs = [(0.45, -0.17, 0.040), (-0.50, -0.07, 0.026), (0.30, -0.23, 0.022), (-0.29, -0.21, 0.034)];
+        for &(x, y, r) in crumbs.iter().take((4.0 * loose).ceil() as usize) {
+            pen.dot(vec2(x, y), r, look.paint(bare));
+        }
+    }
+    if marked {
+        pen.oval(vec2(0.24, -0.10), vec2(0.075, 0.055), look.paint(Color::new(0.62, 0.62, 0.60, 1.0)));
+    }
+}
+
 /// Маленький туесок для знака. `murk` — насколько помутнела вода.
 fn crock_of_water(pen: &Pen, at: Vec2, murk: f32, look: Look) {
     pail(pen, at, 0.075, look);
@@ -1590,6 +1640,7 @@ fn crock_of_water(pen: &Pen, at: Vec2, murk: f32, look: Look) {
     pen.oval(at + vec2(0.0, 0.056), vec2(0.060, 0.021), look.paint(water));
 }
 
+/// Печь величиной со знак.
 fn small_kiln(pen: &Pen, at: Vec2, look: Look) {
     let brick = Cube { matter: Matter::Brick, ..CLAY };
     let small = Pen { at: pen.to_screen(at - vec2(0.0, 0.05)), scale: pen.scale * 0.11, ..*pen };

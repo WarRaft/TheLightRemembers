@@ -67,6 +67,8 @@ impl Action {
             | Action::Whittle
             | Action::Stretch
             | Action::Unearth(_)
+            | Action::Hoard(..)
+            | Action::Unhoard(_)
             | Action::Carve(..)
             | Action::Inscribe(_)
             | Action::Shift(_) => 3,

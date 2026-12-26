@@ -103,6 +103,9 @@ pub enum Action {
     TakeDown(u8),
     /// Вынуть размокшие плоды из туеска.
     Unsoak(Fruit, u32),
+    /// Закопать вещь и раскопать закопанное.
+    Hoard(Item, u32, Hex),
+    Unhoard(Hex),
     /// Снять лампу и забрать с собой.
     Unmount(Hex),
     /// Отломить светящийся кусок трухлявого бревна.
@@ -438,7 +441,7 @@ impl Sketch<'_> {
             }
             Action::Rig(_) => self.rope = false,
             Action::Cast(_) => self.soft = false,
-            Action::Lay(_, n, _) => self.spend(n),
+            Action::Lay(_, n, _) | Action::Hoard(_, n, _) => self.spend(n),
             Action::Sow(..) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Whittle => (self.wedge, self.stick) = (true, false),
@@ -532,7 +535,10 @@ impl Action {
             Action::TakeDown(_) | Action::Unsoak(..) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
                 vec![Fact::HandsFree, by_fire]
             }
-            Action::Unearth(hex) | Action::Unmount(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Hoard(item, n, hex) => vec![Fact::Holding(item, n), Fact::Near(hex, 1)],
+            Action::Unearth(hex) | Action::Unmount(hex) | Action::Unhoard(hex) => {
+                vec![Fact::HandsFree, Fact::Near(hex, 1)]
+            }
             Action::Brood => vec![],
             Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
             Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(home, 2)],
@@ -638,6 +644,8 @@ impl Action {
             | Action::Kindle(_)
             | Action::TakeDown(_)
             | Action::Unsoak(..)
+            | Action::Hoard(..)
+            | Action::Unhoard(_)
             | Action::Broach(_)
             | Action::Quaff(_)
             | Action::Drum(_)
@@ -730,7 +738,8 @@ impl Action {
             Action::Chant(_) => "подпевать",
             Action::Lull(_) => "петь колыбельную",
             Action::Recall(_) => "петь у огня",
-            Action::Unearth(_) => "раскапывать",
+            Action::Unearth(_) | Action::Unhoard(_) => "раскапывать",
+            Action::Hoard(..) => "закапывать",
             Action::TakeDown(_) => "снимать",
             Action::Unsoak(..) => "вынимать",
             Action::Broach(_) => "открывать",
@@ -871,6 +880,8 @@ impl Action {
             Action::Stretch => "кожу".into(),
             Action::Brood => String::new(),
             Action::Unearth(_) => "остывшую кучу".into(),
+            Action::Hoard(item, ..) => item.label(),
+            Action::Unhoard(_) => "закопанное".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Unsoak(..) => "плоды из воды".into(),
             Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
@@ -1153,6 +1164,7 @@ impl World {
             Goal::Quaff => vec![Fact::Done(Action::Quaff(self.cup()?))],
             Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
             Goal::Soak(_) | Goal::Unsoak => self.soak_steps(s, goal)?,
+            Goal::Hoard(_) | Goal::Unhoard(_) => vec![Fact::Done(self.hoard_step(s, goal)?)],
             Goal::Dump(hex) => {
                 let (item, n) = self.rot_to_dump(s)?;
                 vec![Fact::Done(Action::Put(item, n, Into::Soil(hex)))]

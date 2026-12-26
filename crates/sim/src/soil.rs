@@ -373,6 +373,9 @@ impl World {
         if dug && self.asked_of(hex, Chore::Dig) {
             self.fulfil(i, hex);
         }
+        if dug {
+            self.strike_hoard(i, hex);
+        }
         self.seep(i, hex);
     }
 

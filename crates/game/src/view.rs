@@ -725,6 +725,7 @@ impl View {
             Tablet(&'a Tablet),
             Gift(&'a Offering),
             Bell(&'a tlr_sim::Bell),
+            Hoard(&'a tlr_sim::Hoard),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -793,6 +794,9 @@ impl View {
         }
         for o in world.offerings() {
             things.push((o.hex.to_plane().into(), Thing::Gift(o)));
+        }
+        for h in world.hoards().iter().filter(|h| h.remembered() || world.loose_soil(h) > 0.0) {
+            things.push((Vec2::from(h.pos.to_plane()) + vec2(0.0, -0.3), Thing::Hoard(h)));
         }
         for b in world.bells() {
             things.push((b.pos.to_plane().into(), Thing::Bell(b)));
@@ -878,6 +882,12 @@ impl View {
                     let look = self.look(hex);
                     let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
                     pen.trace(look.ink(), |pen| produce::pit(pen, fruit, look));
+                }
+                Thing::Hoard(h) => {
+                    let Some(top) = world.tile(h.pos).and_then(|t| t.top()) else { continue };
+                    let (look, pen) = (self.look(h.pos), Pen::new(camera.to_screen(h.pos.to_plane()), camera.zoom));
+                    let loose = world.loose_soil(h);
+                    pen.trace(look.ink(), |pen| produce::hoard(pen, top, loose, h.remembered(), look));
                 }
                 Thing::Bell(b) => {
                     let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
@@ -1880,6 +1890,8 @@ impl View {
             | Action::Wash(Some(h))
             | Action::Cull(_, h)
             | Action::Sink(h)
+            | Action::Hoard(_, _, h)
+            | Action::Unhoard(h)
             | Action::Rig(h)
             | Action::Dedicate(h)
             | Action::Draw(_, _, h)
