@@ -6,15 +6,12 @@
 //! Помощь не всегда к добру: кто не знает о стоячей воде, принесёт её, а сидя вплотную к кашляющему, заболеешь сам.
 
 use crate::cold::COUGH;
-use crate::gut::GRIPE;
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::settler::Trait;
 use crate::society::Deed;
-use crate::{Goal, Hex, Item, Settler, World};
+use crate::{Ail, Goal, Hex, Item, Settler, World};
 
-/// С такой глубины рана видна и нездешнему глазу: больному помогают.
-const DEEP: f32 = 22.0;
 /// Сколько заботы прибавляет каждое дело; вся посиделка — столько же, сколько кружка и миска.
 const CUPFUL: f32 = 0.25;
 const RINSED: f32 = 0.25;
@@ -77,11 +74,11 @@ pub struct Care {
 }
 
 impl Settler {
-    /// Насколько болен на вид, из 100; 0 — со стороны не заметно.
+    /// Насколько болен на вид, из 100; 0 — со стороны не заметно. Болезни складываются: каждая следующая
+    /// отнимает долю тех сил, что оставили прежние.
     pub fn illness(&self) -> f32 {
-        let seen = |ill: f32, from: f32| if ill >= from { ill } else { 0.0 };
-        let wound = self.wound.map_or(0.0, |w| seen(w.depth, DEEP).max(w.fester));
-        seen(self.cold, COUGH).max(seen(self.gut, GRIPE)).max(wound)
+        let strength: f32 = Ail::ALL.into_iter().map(|a| 1.0 - (self.suffers(a) / 100.0).min(1.0)).product();
+        100.0 * (1.0 - strength)
     }
 
     pub fn ailing(&self) -> bool {

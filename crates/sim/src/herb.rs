@@ -35,7 +35,7 @@ const RECENT: u64 = 2_000;
 const EARSHOT: u32 = 6;
 /// Сколько заботы в том, что лечит другой.
 const TENDED: f32 = 0.20;
-/// Мельче этого рана уже не беспокоит.
+/// Мельче этого рана уже не беспокоит, и со стороны её не видно.
 const DEEP: f32 = 22.0;
 
 /// Трава, какой её видно. Названий у неё нет.
@@ -191,9 +191,9 @@ impl Settler {
         known.map(|c| (if c.faith >= FIRM { "Верит" } else { "Думает" }, c.remedy, c.ail))
     }
 
-    /// Чем лечится прямо сейчас.
-    pub fn treated(&self) -> Option<Remedy> {
-        self.physic.cure.map(|c| c.remedy)
+    /// Чем и от чего лечится прямо сейчас.
+    pub fn treated(&self) -> Option<(Remedy, Ail)> {
+        self.physic.cure.map(|c| (c.remedy, c.ail))
     }
 
     /// Свой опыт убедил его, что это не помогает.
@@ -271,34 +271,38 @@ impl World {
             return;
         }
         for o in self.settlers.iter().filter(|o| o.pos.distance(s.pos) <= REACH) {
-            let mine = o.id == s.id;
-            let worst = Ail::ALL.into_iter().filter(|&a| self.curable(o, a));
-            let Some(ail) = worst.max_by(|a, b| o.suffers(*a).total_cmp(&o.suffers(*b))) else { continue };
             let taken = |x: &Settler| x.id != s.id && matches!(x.goal, Goal::Cure(id, ..) if id == o.id);
             if self.settlers.iter().any(taken) {
                 continue;
             }
-            let hurts = 0.2 * o.suffers(ail) / 100.0;
-            if !mine && self.pleads(o, s.id) {
-                // Попросили сами: можно дать и то, в чём не уверен.
-                if let Some(remedy) = self.prescribe(s, o, ail) {
-                    options.push((Goal::Cure(o.id, ail, remedy), 0.68 + hurts));
-                }
-            } else if let Some((remedy, faith)) = self.trusted(s, o, ail) {
-                let regard = self.regard(s.id, o.id);
-                let warmth = if s.is(Trait::Kind) { 0.1 } else { 0.0 } + (regard.liking + regard.trust) / 500.0;
-                let pull = 0.40 + 0.25 * faith + hurts + if mine { 0.1 } else { warmth };
-                options.push((Goal::Cure(o.id, ail, remedy), pull));
-            } else if mine
-                && !self.awaits_healer(s)
-                && let Some(herb) = self.untried(s, ail)
-            {
-                // Незнакомое жуёт смелый и любопытный, а осторожный терпит дольше.
-                let nerve = 0.1 * (s.cares(Value::Daring) - s.cares(Value::Safety));
-                let curious = if s.is(Trait::Curious) { 0.15 } else { 0.0 };
-                options.push((Goal::Cure(o.id, ail, Remedy::Herb(herb)), 0.34 + nerve + curious + hurts));
-            }
+            // Болеть можно всем сразу, а лечат по одной. Нечем помочь от худшей — берутся за другую.
+            let ails = Ail::ALL.into_iter().filter(|&a| self.curable(o, a));
+            let ways = ails.filter_map(|a| self.treatment(s, o, a));
+            options.extend(ways.max_by(|a, b| a.1.total_cmp(&b.1)));
         }
+    }
+
+    /// Чем этот человек взялся бы лечить того от этой болезни и насколько его к этому тянет.
+    fn treatment(&self, s: &Settler, o: &Settler, ail: Ail) -> Option<(Goal, f32)> {
+        let mine = o.id == s.id;
+        // Сначала к тому, кому хуже всех, а у него — от того, что мучает сильнее.
+        let hurts = 0.1 * (o.suffers(ail) + o.illness()) / 100.0;
+        let (remedy, pull) = if !mine && self.pleads(o, s.id) {
+            // Попросили сами: можно дать и то, в чём не уверен.
+            (self.prescribe(s, o, ail)?, 0.68)
+        } else if let Some((remedy, faith)) = self.trusted(s, o, ail) {
+            let regard = self.regard(s.id, o.id);
+            let warmth = if s.is(Trait::Kind) { 0.1 } else { 0.0 } + (regard.liking + regard.trust) / 500.0;
+            (remedy, 0.40 + 0.25 * faith + if mine { 0.1 } else { warmth })
+        } else if mine && !self.awaits_healer(s) {
+            // Незнакомое жуёт смелый и любопытный, а осторожный терпит дольше.
+            let nerve = 0.1 * (s.cares(Value::Daring) - s.cares(Value::Safety));
+            let curious = if s.is(Trait::Curious) { 0.15 } else { 0.0 };
+            (Remedy::Herb(self.untried(s, ail)?), 0.34 + nerve + curious)
+        } else {
+            return None;
+        };
+        Some((Goal::Cure(o.id, ail, remedy), pull + hurts))
     }
 
     /// Сорвать траву на этом гексе.

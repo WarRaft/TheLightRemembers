@@ -58,14 +58,13 @@ impl World {
     pub(crate) fn weigh_plea(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         let Some(id) = s.healer else { return };
-        let Some(worst) = Ail::ALL.into_iter().filter(|&a| self.curable(s, a)).map(|a| s.suffers(a)).reduce(f32::max)
-        else {
+        if !Ail::ALL.into_iter().any(|a| self.curable(s, a)) {
             return;
-        };
+        }
         let lately = s.physic.plea.is_some_and(|p| self.tick < p.at + AGAIN_TICKS);
         let fit = s.carry.is_none() && s.torch == 0 && !self.on_watch(s.id) && !self.is_high();
         if fit && !lately && self.within_call(s, id) {
-            options.push((Goal::Complain(id), 0.52 + 0.2 * worst / 100.0));
+            options.push((Goal::Complain(id), 0.52 + 0.2 * s.illness() / 100.0));
         }
     }
 
@@ -99,7 +98,11 @@ impl World {
             self.change_regard(me, healer, if helped { (3.0, 6.0, 8.0) } else { (0.0, -3.0, -5.0) });
             self.stats.doctored += 1;
         }
-        self.settlers[i].physic.plea = None;
+        // Одно лечение кончилось, а болит ещё и другое: второй раз просить не надо, лекарь берётся за следующее.
+        let now = self.tick;
+        let s = &mut self.settlers[i];
+        let more = Ail::ALL.into_iter().any(|a| a != c.ail && s.suffers(a) > 0.0);
+        s.physic.plea = s.physic.plea.filter(|p| more && p.to == c.by).map(|p| Plea { at: now, ..p });
     }
 
     /// Выходил больного: это тоже видят.

@@ -6421,7 +6421,7 @@ mod tests {
         world.believe(1, Remedy::Chant, Ail::Belly, true);
         world.settlers[1].physic.credos[0].faith = 0.6;
         until(&mut world, 3_000, "напев над больным", |w| {
-            w.settlers[0].treated() == Some(Remedy::Chant)
+            w.settlers[0].treated().is_some_and(|x| x.0 == Remedy::Chant)
         });
         world.settlers[0].care = Default::default();
         assert_eq!(world.eases(0, Ail::Belly), plain);
@@ -6512,7 +6512,7 @@ mod tests {
             w.settlers[0].physic.cure.is_some_and(|c| c.by == healer)
         });
         assert!(world.stats.pleas > 0);
-        assert_eq!(world.settlers[0].treated(), Some(Remedy::Herb(empty)));
+        assert_eq!(world.settlers[0].treated(), Some((Remedy::Herb(empty), Ail::Belly)));
         // Подвёл раз, другой, третий — и к нему больше не ходят.
         for _ in 0..6 {
             world.cure_over(0, cure, false);
@@ -6540,6 +6540,56 @@ mod tests {
         let mut own = Vec::new();
         world.weigh_cures(0, &mut own);
         assert!(own.is_empty(), "пока ждёт лекаря, сам не пробует");
+    }
+
+    #[test]
+    fn illnesses_add_up_but_never_past_the_limit() {
+        let ill = |gut: f32, cold: f32, fester: f32| {
+            let mut world = ward();
+            let s = &mut world.settlers[0];
+            (s.gut, s.cold) = (gut, cold);
+            s.wound.insert(Default::default()).fester = fester;
+            s.illness()
+        };
+        let (one, two, all) = (ill(50.0, 0.0, 0.0), ill(50.0, 50.0, 0.0), ill(50.0, 50.0, 50.0));
+        assert!((one - 50.0).abs() < 0.01 && (two - 75.0).abs() < 0.01 && (all - 87.5).abs() < 0.01);
+        assert!(ill(100.0, 100.0, 100.0) <= 100.0);
+        assert_eq!(ill(0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_healer_treats_every_illness_one_at_a_time() {
+        use crate::{Ail, Herb, Remedy};
+        let mut world = practice();
+        let (id, healer) = (world.settlers[0].id, world.settlers[1].id);
+        world.settlers[0].healer = Some(healer);
+        (world.settlers[0].gut, world.settlers[0].cold) = (50.0, 80.0);
+        let offer = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_cures(1, &mut options);
+            assert!(options.len() <= 1, "за раз одна болезнь: {options:?}");
+            options.first().map(|o| o.0)
+        };
+        *world.stock_mut(Item::Herb(Herb::Round)) = 4;
+        let belly = Goal::Cure(id, Ail::Belly, Remedy::Herb(Herb::Round));
+        assert_eq!(offer(&world), Some(belly), "от кашля средства не знает, но живот вылечит");
+        world.believe(1, Remedy::Herb(Herb::Star), Ail::Cough, true);
+        *world.stock_mut(Item::Herb(Herb::Star)) = 4;
+        assert!(world.complain(0, healer));
+        assert_eq!(offer(&world), Some(Goal::Cure(id, Ail::Cough, Remedy::Herb(Herb::Star))), "сперва худшее");
+        // Пока лечат одно, за другое не берутся.
+        let cure = crate::Cure { remedy: Remedy::Herb(Herb::Star), ail: Ail::Cough, by: healer, until: u64::MAX };
+        world.settlers[0].physic.cure = Some(cure);
+        assert_eq!(offer(&world), None);
+        // Кашель прошёл не скоро, но просить заново не нужно.
+        world.tick += 5_000;
+        world.settlers[0].cold = 0.0;
+        world.cure_over(0, cure, true);
+        assert!(world.pleads(&world.settlers[0], healer));
+        assert_eq!(offer(&world), Some(belly));
+        world.settlers[0].gut = 0.0;
+        world.cure_over(0, crate::Cure { ail: Ail::Belly, ..cure }, true);
+        assert!(!world.pleads(&world.settlers[0], healer), "всё прошло — просьба закрыта");
     }
 
     /// Палата, где второй прослыл лекарем и верит в круглолистную траву от живота.
@@ -6606,9 +6656,8 @@ mod tests {
         world.settlers[0].gut = 60.0;
         world.settlers[1].goal = Goal::Idle;
         until(&mut world, 3_000, "лечение сушёной травой", |w| {
-            w.settlers[0].treated() == Some(Remedy::Herb(Herb::Round))
+            w.settlers[0].treated() == Some((Remedy::Herb(Herb::Round), Ail::Belly))
         });
-        assert!(world.settlers[0].physic.cure.is_some_and(|c| c.ail == Ail::Belly));
         assert_eq!(world.stock(Item::Herb(Herb::Round)), 0);
     }
 

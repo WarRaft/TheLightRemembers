@@ -770,8 +770,11 @@ impl Hud {
             self.text(line, x, y + 4.0, 15.0, FLAME);
             y += 20.0;
         }
-        if let Some(remedy) = s.treated() {
-            self.text(&format!("Лечение: {}", remedy.label()), x, y + 4.0, 15.0, PALE);
+        if let Some((remedy, ail)) = s.treated() {
+            let line = format!("Лечение {}: {}", ail.against(), remedy.label());
+            // Длинная строка сжимается ровно настолько, чтобы влезть.
+            let size = 15.0 * (width / self.width(&line, 15.0)).min(1.0);
+            self.text(&line, x, y + 4.0, size, PALE);
             y += 20.0;
         }
         if let Some(line) = helpers(world, s) {
