@@ -361,8 +361,6 @@ pub enum Truth {
     Barefoot,
     /// Кашель и озноб проходят в тепле и покое.
     ColdPasses,
-    /// Кашель переходит к тем, кто рядом.
-    ColdSpreads,
     /// От гнилого крутит живот.
     RotGripes,
     /// От стоячей воды тоже.
@@ -419,7 +417,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 77] = [
+    pub const VITAL: [Truth; 76] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -470,7 +468,6 @@ impl Truth {
         Truth::WetChills,
         Truth::Barefoot,
         Truth::ColdPasses,
-        Truth::ColdSpreads,
         Truth::RotGripes,
         Truth::StillGripes,
         Truth::BoiledSafe,
@@ -603,7 +600,6 @@ impl Truth {
             Truth::WetChills => ("мокрая одежда", "холодит"),
             Truth::Barefoot => ("лапти в руке вброд", "остаются сухими"),
             Truth::ColdPasses => ("кашель и озноб", "проходят в тепле и покое"),
-            Truth::ColdSpreads => ("кашель соседа", "переходит к тем, кто рядом"),
             Truth::RotGripes => ("гнилая еда", "крутит живот"),
             Truth::StillGripes => ("стоячая вода", "крутит живот"),
             Truth::BoiledSafe => ("вода, что кипела", "живот не крутит"),

@@ -825,9 +825,8 @@ pub struct Settler {
     /// Сколько тиков болеет и сколько из них в тепле и покое.
     pub(crate) cold_ticks: u32,
     pub(crate) cold_rest: u32,
-    /// Сколько намёрз и сколько пробыл вплотную к кашляющему с тех пор, как отпустило.
+    /// Сколько намёрз с тех пор, как отпустило.
     pub(crate) chill_dose: f32,
-    pub(crate) near_dose: f32,
     /// Что видел, но ещё не понял: сколько раз. Чем чаще, тем вернее догадка.
     pub(crate) seen: Vec<(crate::odds::Glimpse, u32)>,
     /// Самая крупная тень и больше всего теней разом, что видел, и сколько тогда было брошено земли
@@ -1044,7 +1043,6 @@ impl Settler {
             cold_ticks: 0,
             cold_rest: 0,
             chill_dose: 0.0,
-            near_dose: 0.0,
             seen: Vec::new(),
             dark_seen: None,
             edge_seen: None,

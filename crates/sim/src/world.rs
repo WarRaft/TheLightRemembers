@@ -671,7 +671,7 @@ impl World {
             self.visit(before);
         }
         self.at_every_fire(World::air_out);
-        self.spread();
+        self.soak_up_cold();
         self.listen();
         self.observe();
         self.tend_pacts();
@@ -5233,18 +5233,18 @@ mod tests {
         world.settlers[0].pos = Hex::new(10, 0);
         // В мокром на холоде копится быстрее, чем в сухом.
         world.settlers[0].chill = 80.0;
-        world.spread();
+        world.soak_up_cold();
         let wet = world.settlers[0].chill_dose;
         for g in &mut world.settlers[0].garments {
             g.wet = 0.0;
         }
-        world.spread();
+        world.soak_up_cold();
         assert!(wet > 2.0 * (world.settlers[0].chill_dose - wet));
         // Высушился и согрелся — накопленное уходит.
         world.settlers[0].chill_dose = 300.0;
         world.settlers[0].chill = 10.0;
         for _ in 0..100 {
-            world.spread();
+            world.soak_up_cold();
         }
         assert!(world.settlers[0].chill_dose < 300.0 - 40.0);
         // Долго в мокром на холоде — рано или поздно закашляет.
@@ -5255,7 +5255,7 @@ mod tests {
             for g in &mut world.settlers[0].garments {
                 g.wet = 1.0;
             }
-            world.spread();
+            world.soak_up_cold();
             if world.settlers[0].cold > 0.0 {
                 break;
             }
@@ -5288,7 +5288,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cough_passes_to_the_one_beside_and_rest_is_learned_from_recovery() {
+    fn a_cough_stays_with_its_owner_and_rest_is_learned_from_recovery() {
         let mut world = river(1);
         world.spawn(Hex::new(2, 0));
         (world.settlers[0].pos, world.settlers[1].pos) = (Hex::new(1, 0), Hex::new(2, 0));
@@ -5296,14 +5296,9 @@ mod tests {
         for k in 1..=20_000 {
             world.tick = k;
             world.settlers[0].cold = 80.0;
-            world.spread();
-            if world.settlers[1].cold > 0.0 {
-                break;
-            }
+            world.soak_up_cold();
         }
-        assert!(world.settlers[1].cold > 0.0, "от кашляющего рядом заражаются");
-        // Сам не мёрз, а заболел — значит, от соседа.
-        assert!(world.settlers[1].holds(Truth::ColdSpreads));
+        assert_eq!(world.settlers[1].cold, 0.0, "сухой и в тепле рядом с кашляющим не заболеет");
         // Переболев в тепле, понимают, что простуда проходит в покое.
         for episode in 0..20 {
             for s in &mut world.settlers {
@@ -6598,7 +6593,7 @@ mod tests {
     }
 
     #[test]
-    fn a_nurse_carries_the_water_there_and_keeps_away_from_a_cough() {
+    fn a_nurse_carries_the_water_there() {
         let mut world = ward();
         (world.settlers[0].gut, world.settlers[0].thirst) = (80.0, 30.0);
         let id = world.settlers[0].id;
@@ -6610,12 +6605,6 @@ mod tests {
             assert_eq!(plan.back(), Some(&Action::Nurse(id, aid)), "{plan:?}");
         }
         world.yard.boiled = 0;
-        let (s, o) = (&world.settlers[1], &world.settlers[0]);
-        assert_eq!(world.bedside(s, o), 1);
-        world.settlers[0].cold = 50.0;
-        world.settlers[1].realize(Truth::ColdSpreads, Source::Seen);
-        assert_eq!(world.bedside(&world.settlers[1], &world.settlers[0]), 2);
-        world.settlers[0].cold = 0.0;
         until(&mut world, 4_000, "уход за больным", |w| w.stats.nursed + w.stats.sat_by > 0);
     }
 

@@ -1298,7 +1298,7 @@ impl World {
                     Some(Some(hex)) => vec![Fact::Done(Action::Scoop(self.vessel(s)?, hex)), help],
                     None => {
                         let o = self.person(id)?;
-                        vec![Fact::HandsFree, Fact::Near(o.pos, self.bedside(s, o)), help]
+                        vec![Fact::HandsFree, Fact::Near(o.pos, 1), help]
                     }
                 }
             }
