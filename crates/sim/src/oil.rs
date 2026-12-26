@@ -36,7 +36,8 @@ const TAKE_BACK: f32 = YIELD as f32 * OIL_FIRE;
 impl Settler {
     /// Знает ли человек, что этот плод жирный.
     pub(crate) fn knows_fat(&self, kind: Kind) -> bool {
-        [false, true].into_iter().any(|stewed| self.belief(Food { kind, stewed }).is_some_and(|b| b.savour.oily))
+        self.touch(kind).is_some_and(|t| t.oily)
+            || [false, true].into_iter().any(|stewed| self.belief(Food { kind, stewed }).is_some_and(|b| b.savour.oily))
     }
 }
 

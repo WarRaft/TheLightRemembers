@@ -10,6 +10,7 @@ use crate::craft::Craft;
 use crate::fruit::State;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
+use crate::sense::Rub;
 use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World};
 
 const FEELING_TICKS: u64 = 1_500;
@@ -25,6 +26,8 @@ impl Goal {
             self,
             Goal::Probe(..)
                 | Goal::Burn(_)
+                | Goal::Sniff(_)
+                | Goal::Rub(_)
                 | Goal::Bind
                 | Goal::Whittle
                 | Goal::Stretch
@@ -52,7 +55,7 @@ impl World {
         options: &mut Vec<(Goal, f32)>,
     ) {
         let s = &self.settlers[i];
-        if safe && matches!(s.goal, Goal::Burn(_)) {
+        if safe && matches!(s.goal, Goal::Burn(_) | Goal::Sniff(_) | Goal::Rub(_)) {
             // С вещью в руках у огня не передумывают.
             options.push((s.goal, 0.8));
             return;
@@ -130,6 +133,10 @@ impl World {
             if fading > 0.45 {
                 options.push((Goal::Burn(item), 1.2 * fading.powi(2)));
             }
+        }
+        // Незнакомое нюхают и мнут в пальцах.
+        if s.carry.is_none() {
+            ideas.extend(self.curious_of(s).into_iter().flatten());
         }
         // Скол режет, но ствола не берёт, а палкой удар сильнее. Отсюда и мысль их связать.
         let hint = [(Tool::Flake, Thing::Trunk), (Tool::Stick, Thing::Tree), (Tool::Hand, Thing::Fiber)];
@@ -282,6 +289,7 @@ impl World {
             Action::Pick(_, hex) if self.tiles.get(&hex).is_some_and(|t| t.terrain == Terrain::Grass) => {
                 (Truth::Yields(Tool::Hand, Thing::Turf), "Вывернулся целый ком земли!")
             }
+            Action::Cull(..) => (Truth::Rubs(Rub::Herb), "Помялась, и пальцы в соку!"),
             Action::Extract(_, Thing::Grass, _) | Action::Stuff(_) => {
                 (Truth::Yields(Tool::Hand, Thing::Fiber), "Трава скрутилась в жгут!")
             }
@@ -311,6 +319,7 @@ impl World {
         let key = match truth {
             Truth::Yields(tool, thing) => tool as i64 * 16 + thing as i64,
             Truth::Burns(fuel) => 200 + fuel as i64,
+            Truth::Rubs(rub) => 310 + rub as i64,
             Truth::RichSoil => 301,
             Truth::DenseClay => 302,
             _ => 300,

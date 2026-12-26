@@ -310,6 +310,11 @@ pub struct Stats {
     pub withered: u32,
     pub hung: u32,
     pub shown: u32,
+    /// Сколько раз нюхали, раздумали есть из-за запаха, растирали в пальцах и растирали траву для больного.
+    pub sniffed: u32,
+    pub spared: u32,
+    pub rubbed: u32,
+    pub mashed: u32,
     /// Хранение еды: вырыто ям, сколько плодов в них снесли, сделано крышек и сколько раз напускали дыма.
     pub pits: u32,
     pub stowed: u32,
@@ -1035,6 +1040,7 @@ impl World {
         s.moodlets.retain(|m| m.until > now);
         s.speech = s.speech.filter(|&(_, until)| until > now);
         s.relish = s.relish.filter(|r| r.until > now);
+        s.stain = s.stain.filter(|x| x.1 > now);
         s.listening = s.listening.filter(|&(_, until)| until > now && safe);
 
         if dawning {
@@ -1941,6 +1947,7 @@ mod tests {
         furnish(&mut world, Piece::Table, table, None);
         let bench = world.spot_for(&world.settlers[0], Piece::Bench).unwrap();
         furnish(&mut world, Piece::Bench, bench, Some(0));
+        world.settlers[0].sniff_all();
         let steps = chain(&world, Goal::Eat);
         let fruit = steps[0].strip_prefix("взять ").and_then(|s| s.strip_suffix(" ×1")).unwrap().to_string();
         assert_eq!(steps, [format!("взять {fruit} ×1"), "идти лавка".into(), format!("есть {fruit}")]);
@@ -2138,6 +2145,7 @@ mod tests {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(4, 0);
         world.settlers[0].carry = Some((Item::Wood(Cut::Stick), 4));
+        world.settlers[0].sniff_all();
         let meal = world.food_for(&Settler::new(1, 0, Hex::new(1, 0))).unwrap().label();
         assert_eq!(
             chain(&world, Goal::Eat),
@@ -6775,7 +6783,7 @@ mod tests {
         let mut world = ward();
         let healer = world.settlers[1].id;
         let empty = Herb::ALL.into_iter().find(|&h| h != world.healing(Ail::Belly)).unwrap();
-        let cure = Cure { remedy: Remedy::Herb(empty), ail: Ail::Belly, by: healer, until: 0 };
+        let cure = Cure { remedy: Remedy::Herb(empty), ail: Ail::Belly, mashed: false, by: healer, until: 0 };
         for _ in 0..3 {
             world.cure_over(0, cure, true);
             world.tend_healers();
@@ -6856,7 +6864,13 @@ mod tests {
         assert!(world.complain(0, healer));
         assert_eq!(offer(&world), Some(Goal::Cure(id, Ail::Cough, Remedy::Herb(Herb::Star))), "сперва худшее");
         // Пока лечат одно, за другое не берутся.
-        let cure = crate::Cure { remedy: Remedy::Herb(Herb::Star), ail: Ail::Cough, by: healer, until: u64::MAX };
+        let cure = crate::Cure {
+            remedy: Remedy::Herb(Herb::Star),
+            ail: Ail::Cough,
+            mashed: false,
+            by: healer,
+            until: u64::MAX,
+        };
         world.settlers[0].physic.cure = Some(cure);
         assert_eq!(offer(&world), None);
         // Кашель прошёл не скоро, но просить заново не нужно.

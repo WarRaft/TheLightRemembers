@@ -154,7 +154,7 @@ impl Settler {
         if self.promises.contains(&(of, deed)) || self.abides(deed) { 2.0 } else { 0.4 * self.cares(Value::Fairness) }
     }
 
-    fn pull_face(&mut self, kind: Kind, likes: bool, until: u64) {
+    pub(crate) fn pull_face(&mut self, kind: Kind, likes: bool, until: u64) {
         self.relish = Some(Relish { kind, likes, until });
     }
 }

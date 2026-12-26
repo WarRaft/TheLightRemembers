@@ -434,6 +434,7 @@ impl World {
             }
             // Жевать это бесполезно, хоть умирай.
             Some(b) if !b.savour.edible && b.told_by.is_none() => false,
+            _ if !food.stewed && s.touch(food.kind).is_some_and(|t| t.tough) => false,
             _ => s.hunger > STARVING || self.esteem(s, food) > 0.0,
         })
     }
@@ -491,6 +492,7 @@ impl World {
     /// Знает ли человек, что сырым это не съесть.
     fn too_tough(&self, s: &Settler, kind: Kind) -> bool {
         s.belief(Food { kind, stewed: false }).is_some_and(|b| !b.savour.edible)
+            || s.touch(kind).is_some_and(|t| t.tough)
     }
 
     /// Сколько порций выйдет из того, что сырым не съесть, когда есть в чём варить.
@@ -631,6 +633,9 @@ impl World {
         if unheard {
             self.stats.tasted += 1;
             self.log(format!("{name}, новый вкус: {} = {}", food.label(), savour.label()));
+        }
+        if !food.stewed {
+            self.heed_nose(i, food.kind);
         }
     }
 }

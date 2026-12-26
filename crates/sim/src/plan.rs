@@ -172,6 +172,10 @@ pub enum Action {
     Harden,
     PickUp(Hex),
     Eat(Item),
+    /// Поднести к носу.
+    Sniff(Fruit),
+    /// Растереть в пальцах.
+    Rub(Item),
     Sleep,
     Cook,
     LightTorch,
@@ -582,7 +586,8 @@ impl Action {
                 vec![Fact::Near(home, 2)]
             }
             Action::Pastime(_) => vec![],
-            Action::Eat(item) => vec![Fact::Holding(item, 1)],
+            Action::Eat(item) | Action::Rub(item) => vec![Fact::Holding(item, 1)],
+            Action::Sniff(fruit) => vec![Fact::Holding(Item::Fruit(fruit), 1)],
             Action::Sleep => vec![Fact::Near(home, 4)],
             Action::Cook => vec![Fact::PotFilled, Fact::FireStoked, Fact::HandsFree, by_fire],
             Action::LightTorch | Action::DouseTorch => vec![by_fire],
@@ -636,6 +641,7 @@ impl Action {
             | Action::Bake(_)
             | Action::Forge
             | Action::Cast(_)
+            | Action::Rub(_)
             | Action::Rig(_)
             | Action::Stoke
             | Action::Haft
@@ -673,6 +679,7 @@ impl Action {
             Action::Pastime(p) => PASTIMES[p as usize].slots,
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
+            Action::Sniff(_) => Slots::HEAD.and(Slots::HANDS),
             Action::Peer | Action::Beckon | Action::Read(_) | Action::Inquire(_) => Slots::LEGS.and(Slots::HEAD),
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             // Сидя с больным, можно и поболтать, и поесть.
@@ -744,6 +751,8 @@ impl Action {
             Action::Pick(..) => "собирать",
             Action::PickUp(_) => "поднять",
             Action::Eat(_) => "есть",
+            Action::Sniff(_) => "нюхать",
+            Action::Rub(_) => "растирать",
             Action::Sleep => "спать",
             Action::Cook => "варить",
             Action::LightTorch => "зажечь",
@@ -876,7 +885,8 @@ impl Action {
             .into(),
             Action::Beckon => "«посветите!»".into(),
             Action::Eat(Item::Stew(_)) => "похлёбку".into(),
-            Action::Eat(item) => item.label(),
+            Action::Eat(item) | Action::Rub(item) => item.label(),
+            Action::Sniff(fruit) => Item::Fruit(fruit).label(),
             Action::Sleep => "себя".into(),
             Action::Cook => "похлёбку".into(),
             Action::LightTorch if world.lamp_ready() => "лампу".into(),
@@ -1022,12 +1032,13 @@ impl World {
             Goal::Eat => {
                 let food = self.food_for(s)?;
                 let eat = Fact::Done(Action::Eat(food));
+                let sniff = s.sniffs_first(food).map(|f| Fact::Done(Action::Sniff(f)));
                 match self.seat_for(s) {
                     // Что уже в руках, жуют на ходу, а от запаса идут к столу.
                     Some(seat) if s.carried(food) == 0 => {
-                        vec![Fact::Holding(food, 1), Fact::Near(seat, 0), eat]
+                        [Fact::Holding(food, 1), Fact::Near(seat, 0)].into_iter().chain(sniff).chain([eat]).collect()
                     }
-                    _ => vec![eat],
+                    _ => sniff.into_iter().chain([eat]).collect(),
                 }
             }
             Goal::Sleep => {
@@ -1151,6 +1162,8 @@ impl World {
             Goal::Harden => vec![Fact::Done(Action::Harden)],
             Goal::Probe(tool, thing, hex) => vec![Fact::Done(Action::Extract(tool, thing, hex))],
             Goal::Fell(hex) => vec![Fact::Done(Action::Extract(Tool::Axe, Thing::Trunk, hex))],
+            Goal::Sniff(fruit) => vec![Fact::Done(Action::Sniff(fruit))],
+            Goal::Rub(item) => vec![Fact::Done(Action::Rub(item))],
             Goal::Burn(item) => vec![Fact::Done(Action::Put(item, 1, Into::Lamp(self.yard.pos)))],
             Goal::Warm => vec![Fact::Done(Action::WarmUp)],
             Goal::Drink(hex) => vec![Fact::Done(Action::Drink(hex))],

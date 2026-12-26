@@ -729,6 +729,25 @@ impl World {
                 }
                 Done
             }
+            Action::Sniff(fruit) => {
+                if self.settlers[i].carried(Item::Fruit(fruit)) == 0 {
+                    return Failed;
+                }
+                if !labour(work, crate::sense::SNIFF_TICKS) {
+                    return Going;
+                }
+                // Учуяв дурное, есть раздумывают: выбирать придётся заново.
+                if self.sniff(i, fruit) && self.settlers[i].goal == Goal::Eat { Failed } else { Done }
+            }
+            Action::Rub(item) => {
+                if self.settlers[i].carried(item) == 0 {
+                    return Failed;
+                }
+                if !labour(work, crate::sense::RUB_TICKS) {
+                    return Going;
+                }
+                if self.rub(i, item) { Done } else { Failed }
+            }
             Action::Sleep => {
                 *work += 1;
                 self.settlers[i].speech = None;
@@ -874,6 +893,7 @@ impl World {
                     return Going;
                 }
                 self.settlers[i].carry = Some((Item::Water, 1));
+                self.settlers[i].rinse_hands();
                 Done
             }
             Action::Boil => {

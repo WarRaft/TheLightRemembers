@@ -6,8 +6,8 @@ use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
-    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Matter, Note, Rack, Settler, Thing, Tool,
-    Truth, Vat, Wear,
+    Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Matter, Note, Rack, Rub, Settler, Thing,
+    Tool, Truth, Vat, Wear,
 };
 
 use crate::figure::darker;
@@ -1309,6 +1309,51 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             for x in [-0.03, 0.03] {
                 pen.dot(at + vec2(right + x, 0.012), 0.014, paint(0.95, 0.90, 0.70));
             }
+        }
+        // Плод с колючими завитками — и крест.
+        Note::Truth(Truth::NoseWarns) => {
+            fruit(pen, at + vec2(left, -0.03), 0.05, PLUM, look);
+            for x in [-0.035, 0.0, 0.035] {
+                let c = at + vec2(left + x, 0.055);
+                pen.limb(c + vec2(-0.010, -0.022), c + vec2(0.010, 0.0), 0.009, paint(0.44, 0.56, 0.10));
+                pen.limb(c + vec2(0.010, 0.0), c + vec2(-0.010, 0.022), 0.009, paint(0.44, 0.56, 0.10));
+            }
+            let (c, red) = (at + vec2(right, 0.0), paint(0.72, 0.12, 0.10));
+            pen.limb(c + vec2(-0.05, -0.05), c + vec2(0.05, 0.05), 0.026, red);
+            pen.limb(c + vec2(-0.05, 0.05), c + vec2(0.05, -0.05), 0.026, red);
+        }
+        // Плод с мягкими клубами запаха — и довольное лицо.
+        Note::Truth(Truth::NoseInvites) => {
+            fruit(pen, at + vec2(left, -0.03), 0.05, PLUM, look);
+            for (x, y) in [(-0.03, 0.045), (0.0, 0.065), (0.03, 0.045)] {
+                pen.dot(at + vec2(left + x, y), 0.014, paint(0.95, 0.62, 0.66));
+            }
+            queasy(pen, at + vec2(right, 0.0), false, look);
+        }
+        // Что растёрли — и ладонь в этом цвете.
+        Note::Truth(Truth::Rubs(rub)) => {
+            let c = at + vec2(left, 0.0);
+            let stain = match rub {
+                Rub::Fruit => {
+                    fruit(pen, c, 0.05, PLUM, look);
+                    look.paint(hue(PLUM.hue))
+                }
+                Rub::Herb => {
+                    herb(pen, c - vec2(0.0, 0.06), 0.13, Herb::Round, 0.0, look);
+                    paint(0.30, 0.56, 0.20)
+                }
+                Rub::Char => {
+                    char_lumps(pen, c, 0.04, 3, look);
+                    paint(0.13, 0.12, 0.14)
+                }
+            };
+            let palm = at + vec2(right, -0.015);
+            for x in [-0.030, -0.010, 0.010, 0.030] {
+                pen.limb(palm + vec2(x, 0.02), palm + vec2(1.3 * x, 0.075), 0.016, stain);
+            }
+            pen.limb(palm + vec2(0.03, -0.01), palm + vec2(0.065, 0.02), 0.016, stain);
+            pen.dot(palm, 0.040, paint(0.93, 0.76, 0.62));
+            pen.dot(palm, 0.024, stain);
         }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {

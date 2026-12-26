@@ -6,7 +6,8 @@ use macroquad::prelude::*;
 use tlr_sim::custom::Way;
 use tlr_sim::rhythm::{STEPS, Surface};
 use tlr_sim::{
-    Action, Aid, Ail, Cut, Garment, Item, Outburst, Pursuit, Remedy, Settler, Slots, Spell, Thing, Tool, Wear, strain,
+    Action, Aid, Ail, Cut, Garment, Item, Outburst, Pursuit, Remedy, Settler, Slots, Spell, Stain, Thing, Tool, Wear,
+    strain,
 };
 
 use crate::pen::{LINE, Pen};
@@ -276,10 +277,11 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
 
     let hands = hands(s, motion, t);
     let sleeve = darker(shirt, 0.82);
+    let palm = stained(s, skin, look);
     // Дальняя рука прячется за телом.
     // Сильного видно по плечам.
     let build = 1.0 + 0.75 * (s.might() - 1.0);
-    arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, skin, build);
+    arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, palm, build);
 
     let chest = breath + 0.19 * build;
     let torso = [
@@ -346,7 +348,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.limb(vec2(0.08, 0.57), vec2(0.22, 0.57), 0.035, paint(darker(hide, 0.75)));
     }
     held_behind(&pen, s, look);
-    arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
+    arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), palm, build);
     gash(&pen, vec2(0.17 * build, 0.93), hands.1, s, look, build);
     held(&pen, s, look, hands.1, motion, t);
     // Вспоминая, склоняют голову.
@@ -361,10 +363,10 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     // Ладони у лица ложатся поверх него.
     let crying = s.work > 0 && s.plan.front() == Some(&Action::Break(Outburst::Cry));
     if crying {
-        arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, skin, build);
+        arm(&pen, vec2(-0.17 * build, 0.93), hands.0, sleeve, palm, build);
     }
     if crying || (s.work > 0 && s.doing(Slots::HEAD) == Some(Action::Peer)) {
-        arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), skin, build);
+        arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), palm, build);
     }
     let soggy = tlr_sim::damp::soggy(s);
     drips(&pen, &[vec2(-0.16, 0.45), vec2(0.05, 0.45), vec2(0.18, 0.45)], soggy / 0.6, t, look);
@@ -606,6 +608,17 @@ fn arm(pen: &Pen, shoulder: Vec2, hand: Vec2, sleeve: Color, skin: Color, build:
     pen.dot(hand, 0.055, skin);
 }
 
+/// Кожа на кистях: сок и сажа красят её, пока их не смоют.
+fn stained(s: &Settler, skin: Color, look: Look) -> Color {
+    let Some((stain, _)) = s.stain else { return skin };
+    let c = match stain {
+        Stain::Juice(hue) => darker(produce::hue(hue), 0.82),
+        Stain::Sap => Color::new(0.30, 0.56, 0.20, 1.0),
+        Stain::Soot => Color::new(0.13, 0.12, 0.14, 1.0),
+    };
+    look.paint(c)
+}
+
 /// Рана на ближней руке: в прорехе рукава порез, вокруг воспалившейся кожа горит. От зажившей на кисти шрам.
 fn gash(pen: &Pen, shoulder: Vec2, hand: Vec2, s: &Settler, look: Look, build: f32) {
     let paint = |r, g, b| look.pure().paint(Color::new(r, g, b, 1.0));
@@ -698,6 +711,13 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         Some(Action::Cook | Action::Boil) if working => {
             let (sin, cos) = (t * 4.0).sin_cos();
             (vec2(0.18, 0.62), vec2(0.38 + cos * 0.07, 0.74 + sin * 0.04))
+        }
+        // Плод держат у самого носа и чуть водят им.
+        Some(Action::Sniff(_)) if working => (vec2(0.14, 0.70), SNIFFED - vec2(0.0, 0.07 - 0.012 * (t * 3.0).sin())),
+        // Ладони ходят одна по другой.
+        Some(Action::Rub(_)) if working => {
+            let rub = (t * 8.0).sin() * 0.05;
+            (vec2(0.17 + rub, 0.68), vec2(0.31 - rub, 0.72))
         }
         // Мнут с двух сторон.
         Some(Action::Mould | Action::Lamp) if working => {
@@ -904,6 +924,9 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
     let paint = |r, g, b| look.paint(Color::new(r, g, b, 1.0));
     match s.carry {
         Some((Item::Wood(cut), n)) => produce::bundle(pen, cut, n, s, look),
+        // Что нюхают и мнут, видно в пальцах, см. `held`.
+        Some((Item::Fruit(_) | Item::Herb(_) | Item::Char, 1))
+            if s.work > 0 && matches!(s.plan.front(), Some(Action::Sniff(_) | Action::Rub(_))) => {}
         Some((Item::Fruit(f), n)) => {
             // Сунутый в огонь плод меняется на глазах.
             let trying = s.work > 0
@@ -1003,6 +1026,8 @@ fn trinket(pen: &Pen, pursuit: Pursuit, look: Look, hand: Vec2, t: f32) {
     }
 }
 
+/// Где держат то, что нюхают.
+const SNIFFED: Vec2 = vec2(0.30, 1.13);
 /// Кисть с огнём: она всегда поднята.
 const TORCH_HAND: Vec2 = vec2(0.36, 0.92);
 /// Где в этой руке держат лампу.
@@ -1075,6 +1100,32 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
                         );
                     }
                 }
+            }
+        }
+        Some(Action::Sniff(f)) => {
+            let at = SNIFFED + vec2(0.0, 0.012 * (t * 3.0).sin());
+            let r = produce::radius(f.size).min(0.10);
+            produce::aged(grip, at, r, f.kind, Age::of(f.state), look);
+            // Запах тянется к носу завитками.
+            let wisp = look.paint(Color::new(0.93, 0.90, 0.78, 1.0));
+            for k in 0..3 {
+                let rise = (t * 0.7 + k as f32 / 3.0).fract();
+                let p = at + vec2(0.06 - 0.10 * rise, r + 0.02 + 0.16 * rise);
+                let bend = vec2(0.018 * (t * 4.0 + k as f32 * 2.0).sin(), 0.030);
+                pen.limb(p - bend, p + bend, 0.014, wisp.with_alpha(0.75 * (1.0 - rise)));
+            }
+        }
+        Some(Action::Rub(item)) => {
+            let (at, c) = match item {
+                Item::Fruit(f) => (vec2(0.24, 0.72), produce::hue(f.kind.hue)),
+                Item::Herb(_) => (vec2(0.24, 0.72), Color::new(0.36, 0.62, 0.24, 1.0)),
+                _ => (vec2(0.24, 0.72), Color::new(0.14, 0.13, 0.15, 1.0)),
+            };
+            let c = look.paint(c);
+            pen.oval(at, vec2(0.060, 0.042 + 0.008 * (t * 8.0).sin()), c);
+            for k in 0..2 {
+                let fall = (t * 1.3 + k as f32 / 2.0).fract();
+                pen.oval(at + vec2(0.05 * k as f32 - 0.02, -0.05 - 0.34 * fall), vec2(0.014, 0.022), darker(c, 0.9));
             }
         }
         Some(Action::Sip) => {

@@ -220,6 +220,7 @@ impl World {
 
     /// Пьёт с ладони, и рука в воде.
     pub(crate) fn splash(&mut self, i: usize, hex: Hex) {
+        self.settlers[i].rinse_hands();
         let rest = if self.still(hex) { FROM_POOL } else { FROM_RIVER };
         if let Some(w) = &mut self.settlers[i].wound {
             w.rinse(rest, SPLASH);
@@ -249,6 +250,7 @@ impl World {
         let Some(w) = &mut self.settlers[i].wound else { return false };
         w.rinse(rest, 1.0);
         w.washed_at = Some(self.tick);
+        self.settlers[i].rinse_hands();
         self.stats.washed += 1;
         self.log(format!("{}: рана промыта", self.settlers[i].name));
         true

@@ -88,7 +88,7 @@ impl Pursuit {
             | Goal::Shift(_)
             | Goal::Refit(..)
             | Goal::Span(..) => Pursuit::Making,
-            Goal::Probe(..) | Goal::Burn(_) | Goal::Bind => Pursuit::Trials,
+            Goal::Probe(..) | Goal::Burn(_) | Goal::Sniff(_) | Goal::Rub(_) | Goal::Bind => Pursuit::Trials,
             Goal::Talk(..)
             | Goal::Gathering
             | Goal::Quaff

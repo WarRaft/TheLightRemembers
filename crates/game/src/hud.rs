@@ -14,8 +14,8 @@ use tlr_sim::lore::Source;
 use tlr_sim::society::Grudge;
 use tlr_sim::wood::Crown;
 use tlr_sim::{
-    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Sap, Settler, Slots, Tool, Truth, Wear,
-    World, world,
+    Belief, Craft, Cut, Food, Guess, Hex, Item, Make, Matter, Piece, Regard, Sap, Sense, Settler, Slots, Tool, Truth,
+    Wear, World, world,
 };
 
 use crate::figure;
@@ -67,6 +67,8 @@ const TUNE: f32 = 56.0;
 const SOUL_LINES: usize = 5;
 const LORE_LINES: usize = 9;
 const GUESS_LINES: usize = 5;
+/// Сколько плодов, что нюхал и щупал, показывать разом.
+const SENSE_LINES: usize = 3;
 /// Сколько видов еды видно в запасе сразу.
 const LARDER: usize = 12;
 const MARGIN: f32 = 14.0;
@@ -612,13 +614,15 @@ impl Hud {
             }
             Tab::Food => {
                 let (guesses, known) = (guesses(world, s).len(), lore_lines(world, s));
-                let empty = if guesses + known == 0 { 33.0 } else { 0.0 };
+                let sensed = sensed(world, s).len();
+                let empty = if guesses + known + sensed == 0 { 33.0 } else { 0.0 };
                 let palates = palates(world, s).len();
                 142.0
                     + 22.0 * own_tastes(s).len() as f32
                     + 11.0
                     + part(palates, 18.0)
                     + part(guesses, 37.0)
+                    + part(sensed, 37.0)
                     + part(known, 37.0)
                     + empty
             }
@@ -1174,7 +1178,19 @@ impl Hud {
             y += 11.0;
         }
         let guesses = guesses(world, s);
-        if s.lore.is_empty() && guesses.is_empty() {
+        let sensed = sensed(world, s);
+        if !sensed.is_empty() {
+            self.text("На нюх и на ощупь", x, y, 14.0, DIM);
+            y += 22.0;
+            for sense in &sensed {
+                food_icon(Food { kind: sense.kind, stewed: false }, State::Fresh, vec2(x + 10.0, y + 3.0), 11.0);
+                self.text(&sense.kind.label(), x + 28.0, y, 14.0, PALE);
+                self.text(&sense.label(), x + 28.0, y + 16.0, 12.0, DIM);
+                y += 37.0;
+            }
+            y += 11.0;
+        }
+        if s.lore.is_empty() && guesses.is_empty() && sensed.is_empty() {
             self.text("Ещё ничего не попробовано", x, y, 15.0, DIM);
         }
         if !guesses.is_empty() {
@@ -1395,7 +1411,8 @@ fn lore_lines(world: &World, s: &Settler) -> usize {
     let above = 240.0
         + 22.0 * own_tastes(s).len() as f32
         + 18.0 * palates(world, s).len() as f32
-        + 37.0 * guesses(world, s).len() as f32;
+        + 33.0 * (!sensed(world, s).is_empty()) as u32 as f32
+        + 37.0 * (guesses(world, s).len() + sensed(world, s).len()) as f32;
     let room = ((screen_height() - 2.0 * MARGIN - above) / 37.0).max(1.0) as usize;
     s.lore.len().min(LORE_LINES).min(room)
 }
@@ -1477,6 +1494,15 @@ fn hearsay(world: &World, b: &Belief) -> String {
 
 fn carved_by(world: &World, id: u32) -> String {
     world.name_of(id).map_or("с резной доски".into(), |name| format!("с доски: {name}"))
+}
+
+/// Что учуял и нащупал: сперва то, что лежит в запасе.
+fn sensed<'a>(world: &World, s: &'a Settler) -> Vec<&'a Sense> {
+    let mut all: Vec<&Sense> = s.sensed().collect();
+    all.reverse();
+    all.sort_by_key(|x| !world.larder().any(|f| f.kind == x.kind));
+    all.truncate(SENSE_LINES);
+    all
 }
 
 /// Догадки о том, что лежит в запасе и ждёт первой пробы.

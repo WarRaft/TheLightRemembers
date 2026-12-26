@@ -8,8 +8,10 @@
 
 use crate::cold::COUGH;
 use crate::gut::GRIPE;
+use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::rhythm::BAR;
+use crate::sense::Rub;
 use crate::settler::Trait;
 use crate::society::{Deed, Value};
 use crate::world::GROWTH_MAX;
@@ -102,6 +104,8 @@ impl Remedy {
 pub struct Cure {
     pub remedy: Remedy,
     pub ail: Ail,
+    /// Растёрта ли трава.
+    pub(crate) mashed: bool,
     /// Кто лечит: его вера тоже зависит от исхода.
     pub(crate) by: u32,
     pub(crate) until: u64,
@@ -211,8 +215,11 @@ impl World {
     /// Во сколько раз быстрее отпускает болезнь: от ухода и от верной травы.
     pub(crate) fn eases(&self, i: usize, ail: Ail) -> f32 {
         let right = Remedy::Herb(self.healing(ail));
-        let works = self.settlers[i].physic.cure.is_some_and(|c| (c.ail, c.remedy) == (ail, right));
-        self.nursed(i) * if works { 1.0 + self.law_of(Law::HerbHeals, ail as i64) } else { 1.0 }
+        let works = self.settlers[i].physic.cure.filter(|c| (c.ail, c.remedy) == (ail, right));
+        let helps = works.map_or(0.0, |c| {
+            self.law_of(Law::HerbHeals, ail as i64) * if c.mashed { self.law(Law::MashHelps) } else { 1.0 }
+        });
+        self.nursed(i) * (1.0 + helps)
     }
 
     /// Ближняя такая трава на свету.
@@ -349,11 +356,17 @@ impl World {
         if *work < ticks {
             return Some(false);
         }
+        // Сухая крошится, а сока не даёт.
+        let fresh = matches!(self.settlers[i].carry, Some((Item::Herb(_), _)));
         if let (Remedy::Herb(_), Some((item, n))) = (remedy, self.settlers[i].carry) {
             self.settlers[i].carry = (n > 1).then_some((item, n - 1));
         }
+        let mashed = matches!(remedy, Remedy::Herb(_)) && fresh && self.settlers[i].holds(Truth::Rubs(Rub::Herb));
+        if mashed {
+            self.mash(i);
+        }
         let until = now + self.law(Law::CureWaits) as u64;
-        self.settlers[j].physic.cure = Some(Cure { remedy, ail, by: me, until });
+        self.settlers[j].physic.cure = Some(Cure { remedy, ail, mashed, by: me, until });
         self.stats.cures += 1;
         let (name, other) = (self.settlers[i].name, self.settlers[j].name);
         let what = format!("{name}: {} {}", remedy.label(), ail.against());

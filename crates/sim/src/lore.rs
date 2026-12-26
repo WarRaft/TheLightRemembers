@@ -8,6 +8,7 @@ use crate::fruit::State;
 use crate::fruit::{Food, Gift, Kind, Savour};
 use crate::mound::CHAR_FIRE;
 use crate::oil::OIL_FIRE;
+use crate::sense::Rub;
 use crate::soil::{LAYER, Matter};
 use crate::wood::{BILLETS_PER_LOG, Cut};
 use crate::{Item, Settler, Terrain, Tile, Value, World};
@@ -390,6 +391,12 @@ pub enum Truth {
     Rings,
     /// Бубенец на краю двора выдаёт того, кто прошёл мимо.
     BellGuards,
+    /// Что едко пахнет, то не к добру.
+    NoseWarns,
+    /// Что пахнет сладко, то и на вкус сладкое.
+    NoseInvites,
+    /// Что выходит, если растереть в пальцах.
+    Rubs(Rub),
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -412,7 +419,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 73] = [
+    pub const VITAL: [Truth; 77] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -478,6 +485,10 @@ impl Truth {
         Truth::BellGuards,
         Truth::Casts,
         Truth::Rings,
+        Truth::NoseWarns,
+        Truth::NoseInvites,
+        Truth::Rubs(Rub::Herb),
+        Truth::Rubs(Rub::Fruit),
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -606,6 +617,11 @@ impl Truth {
             Truth::Casts => ("мягкий металл в ямке", "застывает, какой была ямка"),
             Truth::Rings => ("отливка, пустая внутри", "звенит"),
             Truth::BellGuards => ("бубенец на краю двора", "выдаёт, кто идёт мимо"),
+            Truth::NoseWarns => ("едкий запах", "не к добру"),
+            Truth::NoseInvites => ("сладкий запах", "сладкий и на вкус"),
+            Truth::Rubs(Rub::Fruit) => ("растёртый плод", "красит пальцы"),
+            Truth::Rubs(Rub::Herb) => ("растёртая трава", "пускает сок"),
+            Truth::Rubs(Rub::Char) => ("растёртый уголь", "пачкает чёрным"),
             Truth::CareHeals => ("больной под присмотром", "выздоравливает скорее"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
@@ -723,7 +739,12 @@ impl World {
     pub(crate) fn esteem(&self, s: &Settler, food: Food) -> f32 {
         // Неизвестное манит смелых и пугает осторожных.
         let nerve = s.cares(Value::Daring) - s.cares(Value::Safety);
+        // Твёрдое, как камень, и пробовать незачем.
+        if !food.stewed && !s.tasted(food) && s.touch(food.kind).is_some_and(|t| t.tough) {
+            return -0.6 + s.fancy(food.kind);
+        }
         let unknown = 0.5 + 0.25 * nerve + if food.stewed { 0.2 } else { 0.0 };
+        let whiff = s.whiff(food);
         let (savour, faith) = match (s.belief(food), s.guess(food)) {
             (Some(b), _) => {
                 // Слову верят настолько, насколько верят человеку.
@@ -731,9 +752,9 @@ impl World {
                 (b.savour, if b.sure { trust } else { trust * HEARSAY })
             }
             (None, Some(g)) => (g.alike.savour, g.faith),
-            (None, None) => return unknown + s.fancy(food.kind),
+            (None, None) => return unknown + s.fancy(food.kind) + whiff,
         };
-        faith * worth(s, &savour) + (1.0 - faith) * unknown + s.fancy(food.kind)
+        faith * worth(s, &savour) + (1.0 - faith) * unknown + s.fancy(food.kind) + whiff
     }
 
     /// О какой еде первый мог бы рассказать второму. Начинают с самого важного,

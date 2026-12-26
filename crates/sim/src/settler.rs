@@ -368,6 +368,10 @@ pub enum Goal {
     Recall(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
+    /// Понюхать незнакомый плод.
+    Sniff(crate::Fruit),
+    /// Растереть в пальцах и посмотреть, что будет.
+    Rub(Item),
     /// Уйти с факелом во тьму искать предмет.
     Explore(Quest, Hex),
     /// Позвать кого-нибудь посветить: находку не унести одной рукой.
@@ -513,6 +517,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Probe(a, b, _), Goal::Probe(c, d, _)) => (a, b) == (c, d),
             (Goal::Burn(_), Goal::Burn(_)) => true,
+            (Goal::Sniff(_), Goal::Sniff(_)) | (Goal::Rub(_), Goal::Rub(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
             (Goal::Drink(_), Goal::Drink(_)) | (Goal::Boil(_), Goal::Boil(_)) | (Goal::Wash(_), Goal::Wash(_)) => true,
@@ -674,6 +679,8 @@ impl Goal {
             Goal::Probe(_, Thing::Clay, _) => "помять глину",
             Goal::Probe(_, Thing::Turf, _) => "поковырять землю",
             Goal::Probe(_, Thing::Vein, _) => "расковырять жилу",
+            Goal::Sniff(_) => "понюхать незнакомое",
+            Goal::Rub(_) => "растереть в пальцах",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Escort(_) => "посветить",
@@ -958,6 +965,10 @@ pub struct Settler {
     pub palates: Vec<Palate>,
     /// Что сейчас написано на лице о еде.
     pub relish: Option<Relish>,
+    /// Что учуял и нащупал в плодах.
+    pub(crate) senses: Vec<crate::Sense>,
+    /// Чем испачканы пальцы и до какого тика.
+    pub stain: Option<(crate::Stain, u64)>,
     /// Когда в последний раз ел.
     pub(crate) ate_at: Option<u64>,
     /// Когда в последний раз угощали.
@@ -1119,6 +1130,8 @@ impl Settler {
             grudges: Vec::new(),
             palates: Vec::new(),
             relish: None,
+            senses: Vec::new(),
+            stain: None,
             ate_at: None,
             treated_at: None,
             promises: Vec::new(),
