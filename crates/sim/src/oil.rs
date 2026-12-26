@@ -37,7 +37,9 @@ impl Settler {
     /// Знает ли человек, что этот плод жирный.
     pub(crate) fn knows_fat(&self, kind: Kind) -> bool {
         self.touch(kind).is_some_and(|t| t.oily)
-            || [false, true].into_iter().any(|stewed| self.belief(Food { kind, stewed }).is_some_and(|b| b.savour.oily))
+            || crate::fruit::Prep::ALL
+                .into_iter()
+                .any(|prep| self.belief(Food { kind, prep }).is_some_and(|b| b.savour.oily))
     }
 }
 
@@ -242,7 +244,7 @@ impl World {
     pub(crate) fn drip(&mut self, i: usize, kind: Kind) {
         // Капает, может, и всякий раз, но заметят тем вернее, чем чаще варили жирное.
         let odds = self.odds(crate::odds::Chance::Drip);
-        if self.savour(Food { kind, stewed: true }).oily
+        if self.savour(Food::stewed(kind)).oily
             && !self.settlers[i].holds(Truth::FatBurns)
             && self.dawns(i, crate::odds::Glimpse::Truth(Truth::FatBurns), odds)
         {

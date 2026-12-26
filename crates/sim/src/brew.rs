@@ -67,8 +67,8 @@ impl World {
 
     /// Крепость браги из такого плода. Несладкое не бродит вовсе.
     pub(crate) fn strength(&self, kind: Kind) -> Option<f32> {
-        let taste = |stewed| Some(self.savour(Food { kind, stewed })).filter(|s| s.edible).map_or(0.0, |s| s.taste);
-        let sugar = taste(false).max(taste(true));
+        let taste = |food| Some(self.savour(food)).filter(|s| s.edible).map_or(0.0, |s| s.taste);
+        let sugar = taste(Food::raw(kind)).max(taste(Food::stewed(kind)));
         (sugar > FAINT).then_some(0.4 + 0.6 * sugar)
     }
 
@@ -124,8 +124,8 @@ impl World {
     /// Сладкие плоды, без которых обойдутся. Вялые идут первыми: для браги они не хуже.
     pub(crate) fn fruit_to_brew(&self, s: &Settler) -> Option<(Item, u32)> {
         let sweet = |kind| {
-            let known = |stewed| s.belief(Food { kind, stewed }).filter(|b| b.savour.edible).map(|b| b.savour.taste);
-            known(false).into_iter().chain(known(true)).fold(0.0, f32::max)
+            let known = |food| s.belief(food).filter(|b| b.savour.edible).map(|b| b.savour.taste);
+            known(Food::raw(kind)).into_iter().chain(known(Food::stewed(kind))).fold(0.0, f32::max)
         };
         let worth = |item: Item| {
             let Item::Fruit(f) = item else { return None };

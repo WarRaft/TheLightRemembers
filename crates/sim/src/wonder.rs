@@ -39,6 +39,8 @@ impl Goal {
                 | Goal::Lamp
                 | Goal::Dry
                 | Goal::TakeDown(_)
+                | Goal::Soak(_)
+                | Goal::Unsoak
                 | Goal::Ferment
                 | Goal::Broach(_)
         )
@@ -251,7 +253,9 @@ impl World {
         let at = |h: Hex| self.tiles.get(&h).and_then(|t| Thing::at(t).map(|thing| (thing, t.bare)));
         let beside = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Rock));
         let vein = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Vein));
+        let fallen = !s.holds(Truth::Softens) && self.fallen_in_water(s.pos);
         let (truth, line) = match at(s.pos) {
+            _ if fallen => (Truth::Softens, "На ветке твёрдый, а в воде размяк!"),
             _ if vein && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Vein), "Блестит! Тяжёлый какой!"),
             _ if beside && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Rock), "Камень упал и раскололся!"),
             _ if beside => (Truth::Yields(Tool::Hand, Thing::Rock), "От скалы отвалился камень!"),
@@ -320,6 +324,7 @@ impl World {
             Truth::Yields(tool, thing) => tool as i64 * 16 + thing as i64,
             Truth::Burns(fuel) => 200 + fuel as i64,
             Truth::Rubs(rub) => 310 + rub as i64,
+            Truth::Softens => 303,
             Truth::RichSoil => 301,
             Truth::DenseClay => 302,
             _ => 300,

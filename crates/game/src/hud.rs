@@ -4,7 +4,7 @@
 
 use crate::produce::Age;
 use std::cell::RefCell;
-use tlr_sim::fruit::State;
+use tlr_sim::fruit::{Prep, State};
 use tlr_sim::rhythm::STEPS;
 use tlr_sim::song::Theme;
 use tlr_sim::spirit::Solace;
@@ -522,7 +522,7 @@ impl Hud {
                 }
                 placed.push(r);
                 rounded(r, 12.0, paper);
-                food_icon(Food { kind: relish.kind, stewed: false }, State::Fresh, vec2(r.x + 15.0, r.y + 14.0), 12.0);
+                food_icon(Food::raw(relish.kind), State::Fresh, vec2(r.x + 15.0, r.y + 14.0), 12.0);
                 verdict_mark(vec2(r.x + 35.0, r.y + 14.0), relish.likes);
             }
         }
@@ -1183,7 +1183,7 @@ impl Hud {
             self.text("На нюх и на ощупь", x, y, 14.0, DIM);
             y += 22.0;
             for sense in &sensed {
-                food_icon(Food { kind: sense.kind, stewed: false }, State::Fresh, vec2(x + 10.0, y + 3.0), 11.0);
+                food_icon(Food::raw(sense.kind), State::Fresh, vec2(x + 10.0, y + 3.0), 11.0);
                 self.text(&sense.kind.label(), x + 28.0, y, 14.0, PALE);
                 self.text(&sense.label(), x + 28.0, y + 16.0, 12.0, DIM);
                 y += 37.0;
@@ -1201,11 +1201,16 @@ impl Hud {
                 let hope = g.alike.savour.gist();
                 self.text(&format!("{} = {hope}?", g.food.kind.label()), x + 28.0, y, 14.0, FAIR);
                 let like = if g.alike.food.kind == g.food.kind {
-                    if g.food.stewed { "таким был сырой" } else { "таким был варёный" }.into()
+                    match g.alike.food.prep {
+                        Prep::Raw => "таким был сырой",
+                        Prep::Soaked => "таким был замоченный",
+                        Prep::Stewed => "таким был варёный",
+                    }
+                    .into()
                 } else {
                     format!("похож на {}", g.alike.food.kind.label())
                 };
-                let like = if g.food.stewed { format!("варёный; {like}") } else { like };
+                let like = g.food.prep.label().map_or(like.clone(), |how| format!("{how}; {like}"));
                 self.text(&like, x + 28.0, y + 16.0, 12.0, DIM);
                 y += 37.0;
             }
@@ -1228,7 +1233,7 @@ impl Hud {
                 };
                 self.text(&format!("{} = {first}", b.food.kind.label()), x + 28.0, y, 14.0, color);
                 let rest = if rest.is_empty() { String::new() } else { format!("{rest}; ") };
-                let rest = if b.food.stewed { format!("варёный, {rest}") } else { rest };
+                let rest = b.food.prep.label().map_or(rest.clone(), |how| format!("{how}, {rest}"));
                 self.text(&format!("{rest}{}", hearsay(world, b)), x + 28.0, y + 16.0, 12.0, DIM);
                 y += 37.0;
             }
@@ -1448,9 +1453,10 @@ fn palates(world: &World, s: &Settler) -> Vec<String> {
 
 fn food_icon(food: Food, state: State, at: Vec2, size: f32) {
     let pen = Pen::new(at, 1.0);
-    if food.stewed {
+    if food.prep == Prep::Stewed {
         produce::bowl(&pen, Vec2::ZERO, size, food.kind, BRIGHT);
     } else {
+        let state = if food.prep == Prep::Soaked { State::Soaked } else { state };
         produce::aged(&pen, Vec2::ZERO, size * 0.72, food.kind, Age::of(state), BRIGHT);
     }
 }

@@ -8,7 +8,7 @@
 //! Растирая, узнают, жирный ли плод и поддастся ли он зубам. Сок красит пальцы, пока его не смоет вода,
 //! а растёртая трава пускает сок и лечит вернее.
 
-use crate::fruit::{Hue, STARVING, Savour, State};
+use crate::fruit::{Hue, Prep, STARVING, Savour, State};
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::settler::Trait;
@@ -100,10 +100,10 @@ fn edible_raw(f: Fruit) -> bool {
 }
 
 fn raw(kind: Kind) -> Food {
-    Food { kind, stewed: false }
+    Food::raw(kind)
 }
 
-fn nasty(s: &Savour) -> bool {
+pub(crate) fn nasty(s: &Savour) -> bool {
     s.edible && (s.force < -HARM || s.taste < -STRONG)
 }
 
@@ -135,7 +135,7 @@ impl Settler {
 
     /// Обжёгся ли уже на незнакомом: после этого сперва нюхают.
     fn burnt(&self) -> bool {
-        self.lore.iter().any(|b| b.told_by.is_none() && !b.food.stewed && nasty(&b.savour))
+        self.lore.iter().any(|b| b.told_by.is_none() && b.food.prep == Prep::Raw && nasty(&b.savour))
     }
 
     /// Понюхает ли это, прежде чем съесть.
@@ -148,7 +148,7 @@ impl Settler {
 
     /// Насколько запах меняет ожидания от сырого плода, которого сам не ел.
     pub(crate) fn whiff(&self, food: Food) -> f32 {
-        if food.stewed || self.tasted(food) {
+        if food.prep != Prep::Raw || self.tasted(food) {
             return 0.0;
         }
         match self.scent(food.kind) {

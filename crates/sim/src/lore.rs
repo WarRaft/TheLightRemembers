@@ -4,8 +4,7 @@
 //! вместе с ним, если не успел разойтись в разговорах. О незнакомом судят по
 //! сходству — цвету и форме — и поэтому нередко ошибаются.
 
-use crate::fruit::State;
-use crate::fruit::{Food, Gift, Kind, Savour};
+use crate::fruit::{Food, Gift, Kind, Prep, Savour, State};
 use crate::mound::CHAR_FIRE;
 use crate::oil::OIL_FIRE;
 use crate::sense::Rub;
@@ -18,6 +17,8 @@ use crate::{Item, Settler, Terrain, Tile, Value, World};
 const HEARSAY: f32 = 0.7;
 /// Догадку слабее этой держат при себе: одной общей формы мало.
 const WORTH_SAYING: f32 = 0.3;
+/// Сколько горечи, по прикидке людей, уносит вода. Сколько на самом деле, решает мир.
+const EXPECTED_LEACH: f32 = 0.6;
 
 /// То, в чём человек уверен.
 #[derive(Clone, Copy, Debug)]
@@ -393,6 +394,10 @@ pub enum Truth {
     NoseWarns,
     /// Что пахнет сладко, то и на вкус сладкое.
     NoseInvites,
+    /// Твёрдый плод в воде размокает.
+    Softens,
+    /// Горечь и вред уходят из плода в воду.
+    Leaches,
     /// Что выходит, если растереть в пальцах.
     Rubs(Rub),
     /// Знак на коре хранит знание: письменность.
@@ -417,7 +422,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 76] = [
+    pub const VITAL: [Truth; 78] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -484,6 +489,8 @@ impl Truth {
         Truth::Rings,
         Truth::NoseWarns,
         Truth::NoseInvites,
+        Truth::Softens,
+        Truth::Leaches,
         Truth::Rubs(Rub::Herb),
         Truth::Rubs(Rub::Fruit),
         Truth::Writing,
@@ -615,6 +622,8 @@ impl Truth {
             Truth::BellGuards => ("бубенец на краю двора", "выдаёт, кто идёт мимо"),
             Truth::NoseWarns => ("едкий запах", "не к добру"),
             Truth::NoseInvites => ("сладкий запах", "сладкий и на вкус"),
+            Truth::Softens => ("твёрдый плод в воде", "размокает"),
+            Truth::Leaches => ("горечь и вред плода", "уходят в воду"),
             Truth::Rubs(Rub::Fruit) => ("растёртый плод", "красит пальцы"),
             Truth::Rubs(Rub::Herb) => ("растёртая трава", "пускает сок"),
             Truth::Rubs(Rub::Char) => ("растёртый уголь", "пачкает чёрным"),
@@ -661,7 +670,9 @@ fn likeness(a: Food, b: Food) -> f32 {
         (false, true) => 0.25,
         (false, false) => 0.0,
     };
-    features * if a.stewed == b.stewed || a.kind == b.kind { 1.0 } else { 0.5 }
+    // Вода меняет вкус, но по сырому о замоченном ещё можно гадать, хоть и с оглядкой.
+    let soaked = [a, b].iter().any(|f| f.prep == Prep::Soaked);
+    features * if a.prep == b.prep || a.kind == b.kind && !soaked { 1.0 } else { 0.5 }
 }
 
 impl Settler {
@@ -707,8 +718,8 @@ impl Settler {
         // Из одинаково похожих вспоминается та, от которой было хуже.
         let faith = |b: &Belief| likeness(food, b.food) * if b.sure { 1.0 } else { HEARSAY };
         let key = |b: &Belief| (faith(b), -b.savour.force);
-        // То, что сырым не съесть, о варёном ничего не говорит, и наоборот.
-        let telling = self.lore.iter().filter(|b| b.savour.edible || !food.stewed);
+        // То, что сырым не съесть, о варёном и замоченном ничего не говорит, и наоборот.
+        let telling = self.lore.iter().filter(|b| b.savour.edible || food.prep == Prep::Raw);
         let alike = *telling.max_by(|a, b| {
             let (a, b) = (key(a), key(b));
             a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
@@ -736,16 +747,22 @@ impl World {
         // Неизвестное манит смелых и пугает осторожных.
         let nerve = s.cares(Value::Daring) - s.cares(Value::Safety);
         // Твёрдое, как камень, и пробовать незачем.
-        if !food.stewed && !s.tasted(food) && s.touch(food.kind).is_some_and(|t| t.tough) {
+        if food.prep == Prep::Raw && !s.tasted(food) && s.touch(food.kind).is_some_and(|t| t.tough) {
             return -0.6 + s.fancy(food.kind);
         }
-        let unknown = 0.5 + 0.25 * nerve + if food.stewed { 0.2 } else { 0.0 };
+        let unknown = 0.5 + 0.25 * nerve + if food.prep == Prep::Stewed { 0.2 } else { 0.0 };
         let whiff = s.whiff(food);
         let (savour, faith) = match (s.belief(food), s.guess(food)) {
             (Some(b), _) => {
                 // Слову верят настолько, насколько верят человеку.
                 let trust = b.told_by.map_or(1.0, |id| 0.75 + self.regard(s.id, id).trust / 400.0);
                 (b.savour, if b.sure { trust } else { trust * HEARSAY })
+            }
+            // Кто знает, что горечь уходит в воду, ждёт от замоченного лучшего, чем от сырого.
+            (None, Some(g))
+                if food.prep == Prep::Soaked && g.alike.food.prep == Prep::Raw && s.holds(Truth::Leaches) =>
+            {
+                (g.alike.savour.steeped(EXPECTED_LEACH), g.faith)
             }
             (None, Some(g)) => (g.alike.savour, g.faith),
             (None, None) => return unknown + s.fancy(food.kind) + whiff,
@@ -783,7 +800,7 @@ impl World {
 
     /// Виды еды в запасе, без размеров.
     pub fn larder(&self) -> impl Iterator<Item = Food> {
-        Kind::all().flat_map(|kind| [false, true].map(|stewed| Food { kind, stewed })).filter(|&food| {
+        Kind::all().flat_map(|kind| Prep::ALL.map(|prep| Food { kind, prep })).filter(|&food| {
             Item::foods().any(|item| item.food() == Some(food) && item.state() != State::Rotten && self.stock(item) > 0)
         })
     }

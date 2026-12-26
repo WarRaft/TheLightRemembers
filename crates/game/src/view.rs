@@ -8,7 +8,7 @@ use tlr_sim::terrain::DEEPEST;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use tlr_sim::bridge::{Bridge, Deck};
-use tlr_sim::fruit::{Crop, Place as Grows, State};
+use tlr_sim::fruit::{Crop, Place as Grows, Prep, State};
 use tlr_sim::moat::Moat;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
@@ -856,6 +856,9 @@ impl View {
                         let x = if vat.slot == 0 { far } else { -far };
                         let y = if vat.ways[1] == 1 { -0.34 } else { -0.30 };
                         pen.trace(look.ink(), |pen| produce::vat(pen, vec2(x, y), vat, self.time, look));
+                    }
+                    if let Some(tub) = &side.tub {
+                        pen.trace(look.ink(), |pen| produce::tub(pen, vec2(0.58, -0.84), tub, self.time, look));
                     }
                     for rack in &side.racks {
                         let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];
@@ -1713,7 +1716,9 @@ impl View {
         let pebble = paint(0.72, 0.72, 0.76);
         pen.oval(vec2(0.0, 0.57), vec2(0.13, 0.05), paint(0.40, 0.26, 0.16));
         // В миске то, что и вправду есть в запасе.
-        if let Some((food, state, _)) = world.provisions().into_iter().find(|f| !f.0.stewed && f.1 != State::Rotten) {
+        if let Some((food, state, _)) =
+            world.provisions().into_iter().find(|f| f.0.prep != Prep::Stewed && f.1 != State::Rotten)
+        {
             for k in 0..3 {
                 produce::aged(&pen, vec2(-0.07 + 0.07 * k as f32, 0.61), 0.045, food.kind, Age::of(state), look);
             }

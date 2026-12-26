@@ -653,6 +653,12 @@ impl World {
                 }
                 if self.quaff(i, kind) { Done } else { Failed }
             }
+            Action::Unsoak(fruit, n) => {
+                if !labour(work, TAKE_DOWN_TICKS) {
+                    return Going;
+                }
+                if self.unsoak(i, fruit, n) { Done } else { Failed }
+            }
             Action::TakeDown(slot) => {
                 if !labour(work, TAKE_DOWN_TICKS) {
                     return Going;
@@ -1771,6 +1777,11 @@ impl World {
                     return Failed;
                 }
             }
+            Into::Tub => {
+                if !self.immerse(i, item, n) {
+                    return Failed;
+                }
+            }
             Into::Line => {
                 let Item::Herb(h) = item else { return Failed };
                 if !self.hang_herb(i, h, n) {
@@ -1824,7 +1835,7 @@ impl World {
                     (Item::Oil, _) if !self.lamps[k].fire => OIL_FIRE * n as f32,
                     (Item::Fruit(f), _)
                         if matches!(f.state, State::Fresh | State::Wilted)
-                            && self.savour(crate::Food { kind: f.kind, stewed: false }).oily =>
+                            && self.savour(crate::Food::raw(f.kind)).oily =>
                     {
                         self.flare(i);
                         0.6 * n as f32

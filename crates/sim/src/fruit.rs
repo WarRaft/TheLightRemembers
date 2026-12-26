@@ -101,7 +101,7 @@ impl Size {
     }
 
     /// Сколько это еды на глаз.
-    fn portion(self) -> f32 {
+    pub(crate) fn portion(self) -> f32 {
         [0.5, 1.0, 2.0][self as usize]
     }
 
@@ -133,14 +133,16 @@ pub enum State {
     Wilted,
     Rotten,
     Dried,
+    /// Полежал в воде.
+    Soaked,
 }
 
 impl State {
-    pub const ALL: [State; 4] = [State::Fresh, State::Wilted, State::Rotten, State::Dried];
+    pub const ALL: [State; 5] = [State::Fresh, State::Wilted, State::Rotten, State::Dried, State::Soaked];
 
     /// Какую долю сытности сохраняет.
     pub(crate) fn worth(self) -> f32 {
-        [1.0, 0.75, 0.2, 0.6][self as usize]
+        [1.0, 0.75, 0.2, 0.6, 1.0][self as usize]
     }
 }
 
@@ -204,6 +206,12 @@ pub struct Savour {
 }
 
 impl Savour {
+    /// Вода уносит горечь и вред, а заодно понемногу сладость и пользу.
+    pub(crate) fn steeped(self, leach: f32) -> Savour {
+        let wash = |x: f32| x * if x < 0.0 { 1.0 - leach } else { 1.0 - 0.4 * leach };
+        Savour { taste: wash(self.taste), force: wash(self.force), ..self }
+    }
+
     pub fn label(&self) -> String {
         if !self.edible {
             return if self.oily { format!("{INEDIBLE}, жирный") } else { INEDIBLE.into() };
@@ -248,16 +256,47 @@ impl Savour {
     }
 }
 
-/// Еда глазами того, кто её знает: вид и то, сырой он или варёный.
+/// Что с плодом сделали, прежде чем съесть. Для языка это три разные еды.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prep {
+    Raw,
+    /// Полежал в воде.
+    Soaked,
+    Stewed,
+}
+
+impl Prep {
+    pub const ALL: [Prep; 3] = [Prep::Raw, Prep::Soaked, Prep::Stewed];
+
+    /// Как это добавить к виду плода. О сыром не говорят.
+    pub fn label(self) -> Option<&'static str> {
+        [None, Some("замоченный"), Some("варёный")][self as usize]
+    }
+}
+
+/// Еда глазами того, кто её знает: вид и то, что с ним сделали.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Food {
     pub kind: Kind,
-    pub stewed: bool,
+    pub prep: Prep,
 }
 
 impl Food {
+    pub fn raw(kind: Kind) -> Self {
+        Self { kind, prep: Prep::Raw }
+    }
+
+    pub fn soaked(kind: Kind) -> Self {
+        Self { kind, prep: Prep::Soaked }
+    }
+
+    pub fn stewed(kind: Kind) -> Self {
+        Self { kind, prep: Prep::Stewed }
+    }
+
     pub fn label(self) -> String {
-        format!("{}{}", self.kind.label(), if self.stewed { ", варёный" } else { "" })
+        let kind = self.kind.label();
+        self.prep.label().map_or(kind.clone(), |how| format!("{kind}, {how}"))
     }
 }
 
@@ -267,15 +306,16 @@ impl Food {
 pub(crate) struct Law {
     pub(crate) nature: Nature,
     raw: Savour,
+    soaked: Savour,
     stewed: Savour,
-    /// Пробовал ли кто-нибудь: сырым и варёным.
-    tried: [bool; 2],
+    /// Пробовал ли кто-нибудь, по `Prep as usize`.
+    tried: [bool; 3],
 }
 
 impl Law {
     #[cfg(test)]
     pub(crate) fn sweeten(&mut self, taste: f32) {
-        for savour in [&mut self.raw, &mut self.stewed] {
+        for savour in [&mut self.raw, &mut self.soaked, &mut self.stewed] {
             (savour.edible, savour.taste, savour.satiety, savour.force) = (true, taste, 40.0, 0.0);
         }
     }
@@ -323,7 +363,11 @@ impl Law {
                 },
                 false => savour(false),
             };
-            Law { nature, raw, stewed: savour(true), tried: [false; 2] }
+            // Из твёрдых в воде размокают не все, а у прочих она вымывает горечь и вред.
+            let leach = crate::odds::Law::Leaches.of(seed, 0);
+            let softens = roll(367, 0) < crate::odds::Law::Softens.of(seed, 0);
+            let soaked = if raw.edible || softens { savour(false).steeped(leach) } else { raw };
+            Law { nature, raw, soaked, stewed: savour(true), tried: [false; 3] }
         })
     }
 }
@@ -412,7 +456,11 @@ impl World {
     /// Закон о вкусе. Людям и игроку он неведом: они видят только `Settler::lore`.
     pub(crate) fn savour(&self, food: Food) -> &Savour {
         let law = &self.laws[food.kind.index()];
-        if food.stewed { &law.stewed } else { &law.raw }
+        match food.prep {
+            Prep::Raw => &law.raw,
+            Prep::Soaked => &law.soaked,
+            Prep::Stewed => &law.stewed,
+        }
     }
 
     /// Насколько сильно действует порция: чем крупнее плод, тем сильнее.
@@ -434,23 +482,25 @@ impl World {
             }
             // Жевать это бесполезно, хоть умирай.
             Some(b) if !b.savour.edible && b.told_by.is_none() => false,
-            _ if !food.stewed && s.touch(food.kind).is_some_and(|t| t.tough) => false,
+            _ if food.prep == Prep::Raw && s.touch(food.kind).is_some_and(|t| t.tough) => false,
             _ => s.hunger > STARVING || self.esteem(s, food) > 0.0,
         })
     }
 
     /// Стоит ли нести домой: если сырым противно, может, хоть сварить.
     pub(crate) fn worth_carrying(&self, s: &Settler, kind: Kind) -> f32 {
-        let stewed = |stewed| self.esteem(s, Food { kind, stewed });
+        let (raw, stewed) = (self.esteem(s, Food::raw(kind)), self.esteem(s, Food::stewed(kind)));
+        // Замочить тоже способ, если знают, что из этого выйдет.
+        let soaked = self.soak_hope(s, kind);
         // Жирное пойдёт на масло, каким бы оно ни было на вкус.
         if s.holds(Truth::Press) && s.knows_fat(kind) {
-            return stewed(false).max(stewed(true)).max(0.5);
+            return raw.max(stewed).max(0.5);
         }
-        // Варить не в чем, а сырым не съесть: такое и нести незачем.
+        // Варить не в чем, а сырым не съесть: такое и нести незачем, если только оно не размокнет.
         if self.crock().is_none() && self.too_tough(s, kind) {
-            return 0.0;
+            return soaked.unwrap_or(0.0).max(0.0);
         }
-        let good = stewed(false).max(stewed(true));
+        let good = raw.max(stewed).max(soaked.unwrap_or(stewed));
         // Раз голодный такое съест, то и сорвёт, если нет ничего лучше.
         if s.hunger > STARVING && !self.too_tough(s, kind) { good.max(0.2) } else { good }
     }
@@ -462,10 +512,9 @@ impl World {
             return self.worth_carrying(s, crop.kind);
         }
         let alike = |k: &Kind| {
-            let food = |stewed| Food { kind: *k, stewed };
             k.hue == crop.kind.hue
                 && self.laws[k.index()].nature.place == Place::Under
-                && (s.belief(food(false)).is_some() || s.belief(food(true)).is_some())
+                && Prep::ALL.into_iter().any(|prep| s.belief(Food { kind: *k, prep }).is_some())
         };
         let known: Vec<f32> = Kind::all().filter(alike).map(|k| self.worth_carrying(s, k)).collect();
         if known.is_empty() { 0.5 } else { known.iter().sum::<f32>() / known.len() as f32 }
@@ -490,16 +539,17 @@ impl World {
     }
 
     /// Знает ли человек, что сырым это не съесть.
-    fn too_tough(&self, s: &Settler, kind: Kind) -> bool {
-        s.belief(Food { kind, stewed: false }).is_some_and(|b| !b.savour.edible)
-            || s.touch(kind).is_some_and(|t| t.tough)
+    pub(crate) fn too_tough(&self, s: &Settler, kind: Kind) -> bool {
+        s.belief(Food::raw(kind)).is_some_and(|b| !b.savour.edible) || s.touch(kind).is_some_and(|t| t.tough)
     }
 
     /// Сколько порций выйдет из того, что сырым не съесть, когда есть в чём варить.
     pub(crate) fn potfuls(&self, s: &Settler) -> f32 {
         let raw = Item::foods().filter_map(|item| match item {
             Item::Fruit(f)
-                if f.state != State::Rotten && self.too_tough(s, f.kind) && self.worth_carrying(s, f.kind) > 0.0 =>
+                if !matches!(f.state, State::Rotten | State::Soaked)
+                    && self.too_tough(s, f.kind)
+                    && self.worth_carrying(s, f.kind) > 0.0 =>
             {
                 Some(self.stock(item) as f32 * f.size.portion())
             }
@@ -516,8 +566,11 @@ impl World {
     /// Что этот человек бросил бы в котёл и сколько.
     pub(crate) fn pot_choice(&self, s: &Settler) -> Option<(Item, u32)> {
         let ready = Item::foods().filter_map(|item| match item {
-            Item::Fruit(f) if f.state != State::Rotten && self.stock(item) >= f.size.per_pot() => {
-                let hope = self.esteem(s, Food { kind: f.kind, stewed: true });
+            // Замоченное и так готово.
+            Item::Fruit(f)
+                if !matches!(f.state, State::Rotten | State::Soaked) && self.stock(item) >= f.size.per_pot() =>
+            {
+                let hope = self.esteem(s, Food::stewed(f.kind));
                 let wish = hope + self.for_others(s, f.kind);
                 (hope > 0.0).then_some((
                     item,
@@ -548,11 +601,11 @@ impl World {
             return self.swallow_rot(i, item);
         }
         let savour = *self.savour(food);
-        let tried = &mut self.laws[food.kind.index()].tried[food.stewed as usize];
+        let tried = &mut self.laws[food.kind.index()].tried[food.prep as usize];
         let unheard = !std::mem::replace(tried, true);
         let power = self.power(item);
         if item.state() != State::Dried {
-            self.moisten(i, food.stewed, power);
+            self.moisten(i, food.prep == Prep::Stewed, power);
         }
         let s = &mut self.settlers[i];
         let novel = !s.tasted(food);
@@ -634,8 +687,10 @@ impl World {
             self.stats.tasted += 1;
             self.log(format!("{name}, новый вкус: {} = {}", food.label(), savour.label()));
         }
-        if !food.stewed {
-            self.heed_nose(i, food.kind);
+        match food.prep {
+            Prep::Raw => self.heed_nose(i, food.kind),
+            Prep::Soaked => self.heed_soak(i, food.kind),
+            Prep::Stewed => {}
         }
     }
 }

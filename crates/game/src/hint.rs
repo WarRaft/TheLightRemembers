@@ -5,7 +5,7 @@
 
 use macroquad::prelude::*;
 use tlr_sim::fruit::Place;
-use tlr_sim::fruit::State;
+use tlr_sim::fruit::{Prep, State};
 use tlr_sim::kiln::KILN;
 use tlr_sim::lore::{Thing, Tool};
 use tlr_sim::soil::{HEARTH, filling};
@@ -236,6 +236,16 @@ fn fire(world: &World, hex: Hex) -> Lines {
         0 => lines.push("На палках сохнут плоды".into()),
         _ => lines.push("На палках плоды, их пора снимать".into()),
     }
+    if let Some(tub) = world.tub().filter(|t| t.load.is_some()) {
+        lines.push(
+            if tub.done < 1.0 {
+                "В туеске мокнут плоды"
+            } else {
+                "Плоды в туеске размокли, пора вынимать"
+            }
+            .into(),
+        );
+    }
     if world.smoky() {
         let known = knows(world, Truth::SmokeKeeps);
         lines.push(
@@ -371,7 +381,7 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
                     Place::Bush => "на кусте",
                     _ => "на земле",
                 };
-                (format!("{} плод {on}", capital(&crop.kind.label())), Some(Food { kind: crop.kind, stewed: false }))
+                (format!("{} плод {on}", capital(&crop.kind.label())), Some(Food::raw(crop.kind)))
             }
         };
         lines = vec![name];
@@ -547,7 +557,7 @@ pub fn stocked(world: &World, item: Item) -> Lines {
 }
 
 pub fn larder(world: &World, food: Food, state: State, n: u32) -> Lines {
-    let name = if food.stewed {
+    let name = if food.prep == Prep::Stewed {
         format!("Похлёбка: {} плод", food.kind.label())
     } else {
         capital(&food.kind.label()) + " плод"
@@ -558,6 +568,7 @@ pub fn larder(world: &World, food: Food, state: State, n: u32) -> Lines {
         State::Wilted if knows(world, Truth::Rots) => Some("Вялый: не так сытен и скоро сгниёт".into()),
         State::Wilted => Some("Вялый: уже не так сытен".into()),
         State::Rotten => Some("Гнилой: такое едят только с голоду".into()),
+        State::Soaked => Some("Полежал в воде: мокрое долго не хранится".into()),
         State::Dried => Some("Сушёный: не гниёт, но менее сытен, и после него хочется пить".into()),
     });
     lines.extend(taste(world, food));

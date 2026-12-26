@@ -2,12 +2,12 @@
 //! одинаково, поэтому вид, размер и порода должны читаться с одного взгляда.
 
 use macroquad::prelude::*;
-use tlr_sim::fruit::{Hue, Place, Shape, Size, State};
+use tlr_sim::fruit::{Hue, Place, Prep, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
 use tlr_sim::{
     Airing, Aspect, Breed, Craft, Cube, Cut, Fruit, Fuel, Herb, Item, Kind, Matter, Note, Rack, Rub, Settler, Thing,
-    Tool, Truth, Vat, Wear,
+    Tool, Truth, Tub, Vat, Wear,
 };
 
 use crate::figure::darker;
@@ -46,6 +46,8 @@ pub struct Age {
     pub dry: f32,
     pub mould: f32,
     pub burnt: f32,
+    /// Насколько разбух, побледнел и блестит от воды.
+    pub wet: f32,
 }
 
 impl Age {
@@ -56,12 +58,18 @@ impl Age {
             State::Wilted => Self { brown: 0.45, ..new },
             State::Rotten => Self { brown: 1.0, mould: 1.0, ..new },
             State::Dried => Self { brown: 0.35, dry: 1.0, ..new },
+            State::Soaked => Self::soaking(1.0),
         }
+    }
+
+    /// Плод в воде: разбухает и бледнеет.
+    pub fn soaking(k: f32) -> Self {
+        Self { wet: k.min(1.0), ..Self::default() }
     }
 
     /// Плод в огне: сперва сохнет, потом чернеет.
     pub fn in_fire(k: f32) -> Self {
-        Self { brown: 0.3 * k, dry: (2.0 * k).min(1.0), mould: 0.0, burnt: (2.0 * k - 1.0).clamp(0.0, 1.0) }
+        Self { brown: 0.3 * k, dry: (2.0 * k).min(1.0), burnt: (2.0 * k - 1.0).clamp(0.0, 1.0), ..Self::default() }
     }
 }
 
@@ -76,8 +84,9 @@ pub fn fruit(pen: &Pen, at: Vec2, r: f32, kind: Kind, look: Look) {
 /// Плод любой свежести. Цвет и форма узнаются всегда, кроме обугленного.
 pub fn aged(pen: &Pen, at: Vec2, r: f32, kind: Kind, age: Age, look: Look) {
     let look = look.pure();
-    let r = r * (1.0 - 0.28 * age.dry);
-    let tone = blend(hue(kind.hue), Color::new(0.34, 0.24, 0.12, 1.0), 0.50 * age.brown + 0.18 * age.dry);
+    let r = r * (1.0 - 0.28 * age.dry + 0.14 * age.wet);
+    let pale = blend(hue(kind.hue), Color::new(0.80, 0.86, 0.88, 1.0), 0.32 * age.wet);
+    let tone = blend(pale, Color::new(0.34, 0.24, 0.12, 1.0), 0.50 * age.brown + 0.18 * age.dry);
     let tone = blend(tone, Color::new(0.08, 0.07, 0.07, 1.0), age.burnt);
     let skin = look.paint(tone);
     let (shade, shine) = (
@@ -117,6 +126,15 @@ pub fn aged(pen: &Pen, at: Vec2, r: f32, kind: Kind, age: Age, look: Look) {
             pen.limb(top, top + vec2(side * 0.42, droop) * r, r * 0.22, leaf);
         }
     }
+    // С мокрого капает, и вода блестит на боках.
+    if age.wet > 0.5 {
+        let water = look.paint(Color::new(0.56, 0.80, 0.94, 1.0));
+        for (x, y, d) in [(-0.62, -0.55, 0.20), (0.10, -1.15, 0.24), (0.68, -0.40, 0.17)] {
+            let drop = at + vec2(x, y) * r;
+            pen.dot(drop, r * d, water);
+            pen.limb(drop, drop + vec2(0.0, 0.24) * r, r * d * 0.9, water);
+        }
+    }
     let dark = look.paint(darker(tone, 0.55));
     if age.brown > 0.2 && age.dry < 0.5 {
         for (x, y, d) in [(-0.38, 0.12, 0.20), (0.30, -0.26, 0.24), (0.22, 0.34, 0.14)] {
@@ -153,7 +171,7 @@ pub fn rack(pen: &Pen, at: Vec2, lean: f32, rack: &Rack, look: Look) {
         }
         // Целый снаружи сохнет, а сам преет.
         1 => {
-            let age = Age { brown: k, dry: 0.3 * k, mould: (2.0 * k - 1.0).max(0.0), burnt: 0.0 };
+            let age = Age { brown: k, dry: 0.3 * k, mould: (2.0 * k - 1.0).max(0.0), ..Age::default() };
             for n in 0..2 {
                 aged(pen, spot(0.50 + 0.36 * n as f32), 0.085, rack.fruit.kind, age, look);
             }
@@ -284,6 +302,28 @@ pub fn pail(pen: &Pen, at: Vec2, r: f32, look: Look) {
     pen.oval(high, vec2(0.95, 0.38) * r, seam);
     pen.oval(high, vec2(0.80, 0.28) * r, look.paint(Color::new(0.36, 0.60, 0.74, 1.0)));
     pen.oval(high + vec2(-0.25, 0.05) * r, vec2(0.25, 0.07) * r, look.paint(Color::new(0.68, 0.84, 0.92, 1.0)));
+}
+
+/// Туесок с водой, где мокнут плоды. Видно, что в нём лежит, как плоды разбухают, а вода берёт их цвет.
+pub fn tub(pen: &Pen, at: Vec2, tub: &Tub, time: f32, look: Look) {
+    let r = 0.20;
+    pail(pen, at, r, look);
+    let Some((f, n)) = tub.load else { return };
+    let k = tub.done.min(1.0);
+    let top = at + vec2(0.0, 0.75 * r);
+    let water = blend(Color::new(0.36, 0.60, 0.74, 1.0), hue(f.kind.hue), 0.55 * k);
+    let sour = f.state == State::Rotten;
+    let water = if sour { blend(water, Color::new(0.46, 0.50, 0.24, 1.0), 0.7) } else { water };
+    pen.oval(top, vec2(0.80, 0.28) * r, look.paint(water));
+    let age = if sour { Age::of(State::Rotten) } else { Age { wet: 0.5 * k, ..Age::default() } };
+    for i in 0..n.min(3) {
+        // Плоды чуть покачиваются на воде.
+        let sway = 0.006 * (time * 1.6 + 2.1 * i as f32).sin();
+        let x = if n == 1 { 0.0 } else { 0.42 * (i as f32 - 0.5 * (n.min(3) - 1) as f32) };
+        aged(pen, top + vec2(x * r, 0.10 * r + sway), 0.062, f.kind, age, look);
+    }
+    // Ближний край воды закрывает их снизу.
+    pen.oval(top - vec2(0.0, 0.16 * r), vec2(0.70, 0.11) * r, look.paint(water).with_alpha(0.75));
 }
 
 /// Бамбук, в котором бродит. По пене и по месту видно, как его поставили.
@@ -913,10 +953,10 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
     let (left, right) = (-0.17, 0.17);
     match note {
         Note::Food(food, savour) => {
-            if food.stewed {
-                bowl(pen, at + vec2(left, 0.01), 0.075, food.kind, look);
-            } else {
-                fruit(pen, at + vec2(left, 0.0), 0.055, food.kind, look);
+            match food.prep {
+                Prep::Stewed => bowl(pen, at + vec2(left, 0.01), 0.075, food.kind, look),
+                Prep::Soaked => aged(pen, at + vec2(left, 0.0), 0.055, food.kind, Age::soaking(1.0), look),
+                Prep::Raw => fruit(pen, at + vec2(left, 0.0), 0.055, food.kind, look),
             }
             let c = at + vec2(right, 0.0);
             if !savour.edible {
@@ -1318,6 +1358,22 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             }
             queasy(pen, at + vec2(right, 0.0), false, look);
         }
+        // Плод в воде — и надкушенный: стал по зубам.
+        Note::Truth(Truth::Softens) => {
+            crock_of_water(pen, at + vec2(left, -0.02), 0.0, look);
+            aged(pen, at + vec2(left - 0.012, 0.044), 0.026, PLUM, Age::default(), look);
+            let c = at + vec2(right, 0.0);
+            aged(pen, c, 0.060, PLUM, Age::soaking(0.5), look);
+            for (x, y) in [(0.052, 0.040), (0.062, 0.008), (0.045, -0.022)] {
+                pen.dot(c + vec2(x, y), 0.022, paint(0.88, 0.80, 0.64));
+            }
+        }
+        // Плод в воде, вода мутная — и довольное лицо.
+        Note::Truth(Truth::Leaches) => {
+            crock_of_water(pen, at + vec2(left, -0.02), 1.0, look);
+            aged(pen, at + vec2(left - 0.012, 0.044), 0.026, PLUM, Age::default(), look);
+            queasy(pen, at + vec2(right, 0.0), false, look);
+        }
         // Что растёрли — и ладонь в этом цвете.
         Note::Truth(Truth::Rubs(rub)) => {
             let c = at + vec2(left, 0.0);
@@ -1527,6 +1583,13 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
 const PLUM: Kind = Kind { hue: Hue::Red, shape: Shape::Round };
 
 /// Печь величиной со знак.
+/// Маленький туесок для знака. `murk` — насколько помутнела вода.
+fn crock_of_water(pen: &Pen, at: Vec2, murk: f32, look: Look) {
+    pail(pen, at, 0.075, look);
+    let water = blend(Color::new(0.36, 0.60, 0.74, 1.0), Color::new(0.46, 0.50, 0.24, 1.0), murk);
+    pen.oval(at + vec2(0.0, 0.056), vec2(0.060, 0.021), look.paint(water));
+}
+
 fn small_kiln(pen: &Pen, at: Vec2, look: Look) {
     let brick = Cube { matter: Matter::Brick, ..CLAY };
     let small = Pen { at: pen.to_screen(at - vec2(0.0, 0.05)), scale: pen.scale * 0.11, ..*pen };

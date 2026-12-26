@@ -211,7 +211,7 @@ impl World {
                 Item::Fruit(f)
                     if f.kind != kind && f.state != State::Rotten && self.stock(item) >= f.size.per_pot() =>
                 {
-                    let food = crate::Food { kind: f.kind, stewed: true };
+                    let food = crate::Food::stewed(f.kind);
                     self.esteem(s, food) > 0.0 && s.recalls(o.id, f.kind).is_none_or(|w| w >= 0.0)
                 }
                 _ => false,

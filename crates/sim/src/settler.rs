@@ -54,8 +54,8 @@ pub enum Item {
 impl Item {
     const PLAIN: usize = Cut::ALL.len() + 9 + Herb::ALL.len();
     pub const COUNT: usize = Self::PLAIN + Kind::COUNT * Self::FOODS + 1 + Herb::ALL.len();
-    /// Три размера в четырёх состояниях, похлёбка и брага.
-    const FOODS: usize = 14;
+    /// Три размера в пяти состояниях, похлёбка и брага.
+    const FOODS: usize = 17;
 
     pub fn index(self) -> usize {
         match self {
@@ -68,8 +68,8 @@ impl Item {
             Item::Lamp => Self::PLAIN - 3,
             Item::Char => Self::PLAIN - 4,
             Item::Fruit(f) => Self::PLAIN + f.kind.index() * Self::FOODS + f.state as usize * 3 + f.size as usize,
-            Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 12,
-            Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 13,
+            Item::Stew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 15,
+            Item::Brew(kind) => Self::PLAIN + kind.index() * Self::FOODS + 16,
             Item::Water => Self::PLAIN + Kind::COUNT * Self::FOODS,
             Item::Sheaf(h) => Self::COUNT - 1 - h as usize,
             Item::Herb(h) => Self::PLAIN - 5 - h as usize,
@@ -92,8 +92,9 @@ impl Item {
 
     pub fn food(self) -> Option<Food> {
         match self {
-            Item::Fruit(f) => Some(Food { kind: f.kind, stewed: false }),
-            Item::Stew(kind) => Some(Food { kind, stewed: true }),
+            Item::Fruit(f) if f.state == State::Soaked => Some(Food::soaked(f.kind)),
+            Item::Fruit(f) => Some(Food::raw(f.kind)),
+            Item::Stew(kind) => Some(Food::stewed(kind)),
             _ => None,
         }
     }
@@ -127,7 +128,7 @@ impl Item {
                     Size::Plain => "",
                     Size::Big => "огромный ",
                 };
-                let state = ["", "вялый ", "гнилой ", "сушёный "][f.state as usize];
+                let state = ["", "вялый ", "гнилой ", "сушёный ", "замоченный "][f.state as usize];
                 format!("{state}{size}{} плод", f.kind.label())
             }
             Item::Stew(_) => "похлёбка".into(),
@@ -336,6 +337,9 @@ pub enum Goal {
     Dry,
     TakeDown(u8),
     Dump(Hex),
+    /// Замочить плоды: откуда черпать, если туеска с водой у костра ещё нет. И вынуть размокшие.
+    Soak(Option<Hex>),
+    Unsoak,
     /// Поставить брагу, открыть готовую, выпить.
     Ferment,
     Broach(u8),
@@ -517,6 +521,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Probe(a, b, _), Goal::Probe(c, d, _)) => (a, b) == (c, d),
             (Goal::Burn(_), Goal::Burn(_)) => true,
+            (Goal::Soak(_), Goal::Soak(_)) => true,
             (Goal::Sniff(_), Goal::Sniff(_)) | (Goal::Rub(_), Goal::Rub(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
             (Goal::Talk(..), Goal::Talk(..)) => true,
@@ -568,6 +573,8 @@ impl Goal {
                 | Goal::Char(_)
                 | Goal::Dry
                 | Goal::TakeDown(_)
+                | Goal::Soak(_)
+                | Goal::Unsoak
                 | Goal::PutBy(_)
                 | Goal::Hang(_)
                 | Goal::Sink(_)
@@ -632,6 +639,8 @@ impl Goal {
             Goal::Char(_) => "жечь дрова под землёй",
             Goal::Dry => "засушить плоды",
             Goal::TakeDown(_) => "снять сушёное",
+            Goal::Soak(_) => "замочить плоды",
+            Goal::Unsoak => "вынуть замоченное",
             Goal::Dump(_) => "вынести гнилое",
             Goal::Ferment => "поставить плоды бродить",
             Goal::Broach(_) => "открыть пенное",

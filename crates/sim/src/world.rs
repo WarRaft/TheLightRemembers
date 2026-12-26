@@ -315,6 +315,10 @@ pub struct Stats {
     pub spared: u32,
     pub rubbed: u32,
     pub mashed: u32,
+    /// Сколько плодов замочили, сколько из них вынули размокшими и сколько закисло, забытых в воде.
+    pub soaked: u32,
+    pub steeped: u32,
+    pub soured_wet: u32,
     /// Хранение еды: вырыто ям, сколько плодов в них снесли, сделано крышек и сколько раз напускали дыма.
     pub pits: u32,
     pub stowed: u32,
@@ -1653,7 +1657,7 @@ mod tests {
         world.laws[RED_ROUND.index()].nature = Nature { size: Size::Plain, place, deviance: 0.0, step: 1.0 };
         let savour = Savour { edible: true, satiety: 60.0, taste: 0.8, gift: Gift::Health, force: 0.5, oily: false };
         for s in &mut world.settlers {
-            let food = Food { kind: RED_ROUND, stewed: false };
+            let food = Food::raw(RED_ROUND);
             s.lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
         }
         Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh })
@@ -2688,8 +2692,8 @@ mod tests {
         (world.settlers[0].goal, world.settlers[0].work) = (Goal::Idle, 0);
         world.settlers[0].plan.clear();
         // Нашёлся плод на масло, но самого масла ещё нет.
-        let kind = Kind::all().find(|&k| world.savour(Food { kind: k, stewed: false }).oily).unwrap();
-        let (food, fruit) = (Food { kind, stewed: false }, Fruit { kind, size: Size::Plain, state: State::Fresh });
+        let kind = Kind::all().find(|&k| world.savour(Food::raw(k)).oily).unwrap();
+        let (food, fruit) = (Food::raw(kind), Fruit { kind, size: Size::Plain, state: State::Fresh });
         let savour = *world.savour(food);
         world.settlers[0].lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
         world.settlers[0].realize(Truth::Press, crate::lore::Source::Seen);
@@ -2927,7 +2931,7 @@ mod tests {
 
     #[test]
     fn what_looks_the_same_works_the_same() {
-        let food = Food { kind: RED_ROUND, stewed: false };
+        let food = Food::raw(RED_ROUND);
         let item = |size| Item::Fruit(Fruit { kind: RED_ROUND, size, state: State::Fresh });
         let mut world = wise(1);
         let law = |w: &World| {
@@ -2976,7 +2980,7 @@ mod tests {
     #[test]
     fn knowledge_travels_only_by_word() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
-        let food = Food { kind: RED_ROUND, stewed: false };
+        let food = Food::raw(RED_ROUND);
         world.ingest(0, Item::Fruit(Fruit { kind: RED_ROUND, size: Size::Plain, state: State::Fresh }));
         assert!(world.settlers[0].tasted(food));
         run(&mut world, 5);
@@ -3017,15 +3021,13 @@ mod tests {
         }
         // Красный и острый лежит в запасе, а пробовали только красный и круглый.
         let sharp = Kind { hue: Hue::Red, shape: Shape::Sharp };
-        let (food, fruit) = (
-            Food { kind: sharp, stewed: false },
-            Item::Fruit(Fruit { kind: sharp, size: Size::Plain, state: State::Fresh }),
-        );
+        let (food, fruit) =
+            (Food::raw(sharp), Item::Fruit(Fruit { kind: sharp, size: Size::Plain, state: State::Fresh }));
         *world.stock_mut(fruit) = 3;
         let truth = *world.savour(food);
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
         let wrong = Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force, oily: false };
-        let round = Food { kind: RED_ROUND, stewed: false };
+        let round = Food::raw(RED_ROUND);
         world.settlers[0].lore = vec![Belief { food: round, savour: wrong, told_by: None, sure: true, carved: false }];
         let pass = |w: &mut World, from: usize, to: usize| {
             while let Some(news) = w.news_for(&w.settlers[from], &w.settlers[to]) {
@@ -3088,7 +3090,7 @@ mod tests {
     fn a_carved_mistake_is_corrected_by_who_tasted() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         world.spawn(Hex::new(0, 1));
-        let food = Food { kind: RED_ROUND, stewed: false };
+        let food = Food::raw(RED_ROUND);
         let truth = *world.savour(food);
         let force = if truth.force > 0.0 { -0.9 } else { 0.9 };
         let savour = Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force, oily: false };
@@ -3502,7 +3504,7 @@ mod tests {
     fn likeness_makes_a_hypothesis_and_it_may_be_wrong() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         let savour = |force| Savour { edible: true, satiety: 60.0, taste: 0.5, gift: Gift::Health, force, oily: false };
-        let food = |hue, shape| Food { kind: Kind { hue, shape }, stewed: false };
+        let food = |hue, shape| Food::raw(Kind { hue, shape });
         let red_sharp = food(Hue::Red, Shape::Sharp);
         let blank = world.esteem(&world.settlers[0], red_sharp);
         world.settlers[0].lore.push(Belief {
@@ -3787,14 +3789,8 @@ mod tests {
         let savour = Savour { edible: true, satiety: 60.0, taste: 0.0, gift: Gift::Health, force: 0.0, oily: false };
         for s in &mut world.settlers {
             for kind in [RED_ROUND, BLUE_LONG] {
-                for stewed in [false, true] {
-                    s.lore.push(Belief {
-                        food: Food { kind, stewed },
-                        savour,
-                        told_by: None,
-                        sure: true,
-                        carved: false,
-                    });
+                for prep in crate::fruit::Prep::ALL {
+                    s.lore.push(Belief { food: Food { kind, prep }, savour, told_by: None, sure: true, carved: false });
                 }
             }
         }
@@ -3878,17 +3874,17 @@ mod tests {
     fn some_fruit_is_only_for_the_pot() {
         for seed in 0..40 {
             let world = World::new(seed);
-            let tough = Kind::all().filter(|&kind| !world.savour(Food { kind, stewed: false }).edible).count();
+            let tough = Kind::all().filter(|&kind| !world.savour(Food::raw(kind)).edible).count();
             assert!(tough < 15, "{tough}");
             let light = |k: &Kind| world.laws[k.index()].nature.size != Size::Big;
             for kind in [fruit::staple(world.seed, |_| true), fruit::staple(world.seed, light)].into_iter().flatten() {
-                assert!(world.savour(Food { kind, stewed: false }).edible, "до горшка ещё нужно дожить");
+                assert!(world.savour(Food::raw(kind)).edible, "до горшка ещё нужно дожить");
             }
             let fed = Item::foods().filter(|&i| world.stock(i) > 0).all(|i| world.savour(i.food().unwrap()).edible);
             assert!(fed, "с собой несли то, что можно съесть сразу");
         }
         let mut world = wise(1);
-        let seed = (0..).find(|&s| !World::new(s).savour(Food { kind: RED_ROUND, stewed: false }).edible).unwrap();
+        let seed = (0..).find(|&s| !World::new(s).savour(Food::raw(RED_ROUND)).edible).unwrap();
         world.laws = World::new(seed).laws;
         *world.stock_mut(plain(RED_ROUND)) = 8;
         world.settlers[0].hunger = 95.0;
@@ -3898,6 +3894,8 @@ mod tests {
         assert!(!world.would_eat(s, plain(RED_ROUND)), "второй раз жевать не станет даже голодный");
         assert!(world.worth_carrying(s, RED_ROUND) > 0.0 && world.potfuls(s) > 0.0, "но в горшок годится");
         world.yard.ware = Ware::default();
+        assert!(world.worth_carrying(&world.settlers[0], RED_ROUND) > 0.0, "кто знает толк, замочит");
+        world.settlers[0].truths.retain(|t| t.0 != Truth::Softens);
         assert!(world.worth_carrying(&world.settlers[0], RED_ROUND) <= 0.0, "без горшка незачем и нести");
     }
 
@@ -3950,15 +3948,15 @@ mod tests {
             let laws = Law::all(seed);
             let fat = |stewed| Kind::all().map(move |k| (k, stewed));
             let world = World::uninhabited(seed);
-            let oily = fat(false).filter(|f| world.savour(Food { kind: f.0, stewed: false }).oily).count();
+            let oily = fat(false).filter(|f| world.savour(Food::raw(f.0)).oily).count();
             assert!((1..laws.len()).contains(&oily), "жирное есть в каждом мире");
         }
         let mut world = wise(1);
-        let kind = Kind::all().find(|&k| world.savour(Food { kind: k, stewed: false }).oily).unwrap();
+        let kind = Kind::all().find(|&k| world.savour(Food::raw(k)).oily).unwrap();
         let fruit = Fruit { kind, size: Size::Plain, state: State::Fresh };
         assert!(!world.settlers[0].knows_fat(kind), "жирный ли плод, с виду не понять");
-        let savour = *world.savour(Food { kind, stewed: false });
-        let food = Food { kind, stewed: false };
+        let savour = *world.savour(Food::raw(kind));
+        let food = Food::raw(kind);
         world.settlers[0].lore.push(Belief { food, savour, told_by: None, sure: true, carved: false });
         assert!(world.settlers[0].knows_fat(kind));
         world.settlers[0].carry = Some((Item::Fruit(fruit), 2));
@@ -4566,10 +4564,8 @@ mod tests {
         for item in Item::foods() {
             *world.stock_mut(item) = 0;
         }
-        let edible = |k: &Kind| world.savour(Food { kind: *k, stewed: false }).edible;
-        let kind = Kind::all()
-            .find(|k| edible(k) && world.esteem(&world.settlers[0], Food { kind: *k, stewed: false }) > 0.0)
-            .unwrap();
+        let edible = |k: &Kind| world.savour(Food::raw(*k)).edible;
+        let kind = Kind::all().find(|k| edible(k) && world.esteem(&world.settlers[0], Food::raw(*k)) > 0.0).unwrap();
         (world, Fruit { kind, size: Size::Plain, state: State::Fresh })
     }
 

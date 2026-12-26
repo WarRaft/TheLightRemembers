@@ -63,6 +63,8 @@ impl World {
                 State::Wilted => Some(0.6 * fresh(f.kind)),
                 State::Rotten => Some(9_000.0),
                 State::Dried => None,
+                // Мокрое портится скорее всего.
+                State::Soaked => Some(0.35 * fresh(f.kind)),
             },
             Item::Stew(kind) => Some(0.6 * fresh(kind)),
             // Выдохнется и уйдёт в уксус.
@@ -85,6 +87,7 @@ impl World {
             rack.done = (rack.done + 1.0 / span).min(1.0);
         }
         self.cure_sheaves();
+        self.steep();
         self.watch_smoke();
         if !self.tick.is_multiple_of(CHECK) {
             return;
@@ -117,7 +120,7 @@ impl World {
                         self.keep(wilted, below);
                     }
                 }
-                Item::Fruit(f) if f.state == State::Wilted => {
+                Item::Fruit(f) if matches!(f.state, State::Wilted | State::Soaked) => {
                     *self.stock_mut(Item::Fruit(Fruit { state: State::Rotten, ..f })) += gone;
                     self.stats.rotted += gone;
                     rotted = true;
@@ -271,6 +274,7 @@ impl World {
         match item.state() {
             State::Fresh => 0.0,
             State::Wilted => 0.12,
+            State::Soaked => 0.20,
             State::Dried => -0.35,
             State::Rotten => -2.0,
         }
