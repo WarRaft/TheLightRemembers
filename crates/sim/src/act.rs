@@ -224,9 +224,19 @@ impl World {
                 }
                 self.go(i, at, 1)
             }
-            Action::Take(item, n) => {
-                if self.stock(item) < n {
+            Action::Sink(hex) => {
+                if !labour(work, crate::larder::SINK_TICKS) {
+                    return Going;
+                }
+                if self.sink(i, hex) { Done } else { Failed }
+            }
+            Action::Take(item, n) | Action::Draw(item, n, _) => {
+                let below = matches!(action, Action::Draw(..));
+                if self.stock(item) < n || below && self.kept(item) < n {
                     return Failed;
+                }
+                if below {
+                    self.unkeep(item, n);
                 }
                 if let Item::Wood(cut) = item {
                     let for_fire = matches!(self.settlers[i].goal, Goal::Tend(_) | Goal::Cook | Goal::Burn(_));
@@ -1711,6 +1721,23 @@ impl World {
                 if !self.hang_herb(i, h, n) {
                     return Failed;
                 }
+            }
+            Into::Pit(hex) => {
+                if self.pit().is_none_or(|p| p.pos != hex) {
+                    return Failed;
+                }
+                *self.stock_mut(item) += n;
+                self.keep(item, n);
+                self.stats.stowed += n;
+            }
+            Into::Lid => {
+                if item != crate::larder::BARK || self.crock().is_none() || self.lidded() {
+                    return Failed;
+                }
+                self.spend_logs(i, n, false);
+                self.yard.lidded = true;
+                self.stats.lids += 1;
+                self.log(format!("{}: горшок накрыт корой", self.settlers[i].name));
             }
             Into::Vat => {
                 let Item::Fruit(f) = item else { return Failed };

@@ -29,6 +29,11 @@ pub struct Side {
     pub airing: Vec<Airing>,
     /// Пучки травы на жерди и насколько они высохли.
     pub hanging: Vec<(tlr_sim::Herb, f32)>,
+    /// Накрыт ли горшок и чадит ли в костре дёрн.
+    pub lidded: bool,
+    pub smoky: bool,
+    /// Что лежит в яме, если она есть.
+    pub pit: Option<(Hex, Vec<(tlr_sim::Fruit, u32)>)>,
     pub smoke: Smoke,
     pub coaled: bool,
 }
@@ -57,6 +62,9 @@ impl Side {
             racks: world.racks().to_vec(),
             airing: world.airing().to_vec(),
             hanging: world.hanging(),
+            lidded: world.lidded(),
+            smoky: world.smoky(),
+            pit: world.pit().map(|p| (p.pos, world.pit_fruit())),
             smoke: world.smoke(),
             coaled: world.coaled(),
         }

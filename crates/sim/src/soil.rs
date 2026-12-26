@@ -285,6 +285,7 @@ impl World {
             || self.lamps.iter().any(|l| l.pos == hex)
             || self.blocked(hex)
             || self.bridge(hex).is_some()
+            || self.yards().any(|y| y.pit.as_ref().is_some_and(|p| p.pos == hex))
     }
 
     /// Копают ли здесь без просьбы: двор берегут.
@@ -364,6 +365,9 @@ impl World {
         s.carry = Some((item, s.carried(item) + found.len() as u32));
         for c in found {
             s.cubes[c.index()] += 1;
+        }
+        if dug && top.matter == Matter::Clay {
+            self.feel_clay(i);
         }
         if dug && self.asked_of(hex, Chore::Dig) {
             self.fulfil(i, hex);
@@ -510,6 +514,8 @@ impl World {
             0.36
         } else if self.hollow().is_some() {
             0.28
+        } else if self.wants_smoke_turf() {
+            0.26
         } else {
             0.0
         }
@@ -570,13 +576,18 @@ impl World {
                 self.witness(i, Truth::Burns(fuel));
                 // Земля в огне пропадает, а глина каменеет.
                 let cubes = self.spend_cubes(i, matter, n);
+                if matter == Matter::Turf {
+                    self.smother();
+                }
                 if matter == Matter::Clay {
                     let bricks: Vec<Cube> = cubes.iter().map(|c| Cube { matter: Matter::Brick, ..*c }).collect();
                     self.stats.bricks += n;
                     self.store_cubes(&bricks);
                 }
             }
-            Into::Pot | Into::Rack | Into::Line | Into::Vat | Into::Soil(_) => return false,
+            Into::Pot | Into::Rack | Into::Line | Into::Vat | Into::Soil(_) | Into::Pit(_) | Into::Lid => {
+                return false;
+            }
         }
         true
     }

@@ -672,9 +672,15 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let y = 0.95 + 0.32 * blow;
             (vec2(0.22, y - 0.08), vec2(0.36, y))
         }
-        Some(Action::Pick(..) | Action::Extract(..) | Action::PickUp(_) | Action::Lay(..) | Action::Sow(..))
-            if working =>
-        {
+        Some(
+            Action::Pick(..)
+            | Action::Extract(..)
+            | Action::PickUp(_)
+            | Action::Lay(..)
+            | Action::Sow(..)
+            | Action::Sink(_)
+            | Action::Draw(..),
+        ) if working => {
             let reach = (t * 6.0).sin() * 0.10;
             (vec2(0.22 + reach, 0.45), vec2(0.34 - reach, 0.42))
         }

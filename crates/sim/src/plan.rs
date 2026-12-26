@@ -45,6 +45,10 @@ pub enum Into {
     Line,
     /// В бамбук, бродить.
     Vat,
+    /// В прохладную яму.
+    Pit(Hex),
+    /// На горшок, крышкой.
+    Lid,
     /// Гнилое в землю.
     Soil(Hex),
 }
@@ -111,6 +115,10 @@ pub enum Action {
     Consult(u32),
     /// Рассказать лекарю, что болит.
     Complain(u32),
+    /// Достать из ямы.
+    Draw(Item, u32, Hex),
+    /// Рыть яму.
+    Sink(Hex),
     /// Показать траву и сказать, от чего она.
     Show(u32, crate::Herb, Ail),
     /// Положить дар духу.
@@ -361,7 +369,7 @@ impl Sketch<'_> {
                 self.sewn = Some(wear);
                 self.carry = None;
             }
-            Action::Take(item, n) => self.carry = Some((item, n)),
+            Action::Take(item, n) | Action::Draw(item, n, _) => self.carry = Some((item, n)),
             Action::Craft(piece, _) => {
                 self.spend(piece.cost(Make::Cane).1);
                 self.rope = false;
@@ -477,12 +485,16 @@ impl Action {
             Action::Ladle => vec![Fact::HandsFree, by_fire],
             Action::Break(_) => vec![],
             Action::Take(..) => vec![Fact::HandsFree, by_fire],
+            Action::Draw(_, _, hex) | Action::Sink(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Put(item, n, into) => {
-                let place = if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) | Into::Soil(hex) = into {
-                    hex
-                } else {
-                    home
-                };
+                let place =
+                    if let Into::Lamp(hex) | Into::Kiln(hex) | Into::Mound(hex) | Into::Soil(hex) | Into::Pit(hex) =
+                        into
+                    {
+                        hex
+                    } else {
+                        home
+                    };
                 vec![Fact::Holding(item, n), Fact::Near(place, 1)]
             }
             Action::Extract(Tool::Wedge, thing, hex) => {
@@ -575,7 +587,12 @@ impl Action {
             Action::Offer(..) | Action::Consult(_) | Action::Complain(_) | Action::Show(..) | Action::Plead(_) => {
                 Slots::ALL
             }
-            Action::Take(..) | Action::Arm | Action::Put(..) | Action::LightTorch | Action::DouseTorch => Slots::HANDS,
+            Action::Take(..)
+            | Action::Draw(..)
+            | Action::Arm
+            | Action::Put(..)
+            | Action::LightTorch
+            | Action::DouseTorch => Slots::HANDS,
             // Работа руками, но с места не сойти.
             Action::Extract(..)
             | Action::Hew(_)
@@ -624,6 +641,7 @@ impl Action {
             | Action::Sip
             | Action::Ladle
             | Action::Cull(..)
+            | Action::Sink(_)
             | Action::Wash(_)
             | Action::Seize(_)
             | Action::Strike(_) => Slots::HANDS.and(Slots::LEGS),
@@ -660,6 +678,8 @@ impl Action {
             Action::Go { .. } => "идти",
             Action::Approach(_) => "подойти",
             Action::Take(..) => "взять",
+            Action::Draw(..) => "достать из ямы",
+            Action::Sink(_) => "рыть",
             Action::Put(..) => "положить",
             Action::Extract(..) => "добывать",
             Action::Hew(_) => "тесать",
@@ -770,7 +790,8 @@ impl Action {
                 None if world.tablet_at(to).is_some() => "резная доска".into(),
                 None => format!("точка {}, {}", to.q, to.r),
             },
-            Action::Take(item, n) => format!("{} ×{n}", item.label()),
+            Action::Sink(_) => "яму".into(),
+            Action::Take(item, n) | Action::Draw(item, n, _) => format!("{} ×{n}", item.label()),
             Action::Put(item, _, into) => {
                 let place = match into {
                     Into::Stock => "запас",
@@ -781,6 +802,8 @@ impl Action {
                     Into::Mound(_) => "кучу",
                     Into::Rack => "палку у костра",
                     Into::Line => "жердь у костра",
+                    Into::Pit(_) => "яму",
+                    Into::Lid => "горшок",
                     Into::Vat => "бамбук",
                     Into::Soil(_) => "землю",
                     Into::Hearth => "кладку у костра",
@@ -1170,6 +1193,9 @@ impl World {
                 let put = Action::Put(Item::Herb(herb), n, self.herb_place(s));
                 cull.into_iter().chain([put]).map(Fact::Done).collect()
             }
+            Goal::Sink(_) | Goal::Stow(_) | Goal::Cover | Goal::Smother => {
+                vec![Fact::Done(self.larder_step(s, goal)?)]
+            }
             Goal::Hang(herb) => {
                 let n = (self.stock(Item::Herb(herb)) + s.carried(Item::Herb(herb))).min(crate::herb::SPRIGS);
                 vec![Fact::Done(Action::Put(Item::Herb(herb), n, Into::Line))]
@@ -1321,7 +1347,7 @@ impl World {
     fn way_to(&self, fact: Fact, sketch: &Sketch) -> Option<Action> {
         Some(match fact {
             Fact::Near(to, reach) => Action::Go { to, reach },
-            Fact::Holding(item, n) if self.stock(item) >= n => Action::Take(item, n),
+            Fact::Holding(item, n) if self.stock(item) >= n => self.fetch(item, n),
             Fact::Holding(Item::Wood(Cut::Plank), n) if sketch.joiner => Action::Hew(n),
             Fact::Holding(Item::Cube(Matter::Brick), n) if sketch.baker => Action::Bake(n),
             Fact::Holding(..) => return None,

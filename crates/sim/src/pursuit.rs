@@ -67,6 +67,10 @@ impl Pursuit {
             | Goal::Dry
             | Goal::TakeDown(_)
             | Goal::Hang(_)
+            | Goal::Sink(_)
+            | Goal::Stow(_)
+            | Goal::Cover
+            | Goal::Smother
             | Goal::Dump(_)
             | Goal::Ferment
             | Goal::Broach(_)

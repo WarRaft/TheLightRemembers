@@ -158,6 +158,11 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         };
         return Some(vec![name.into(), state.into()]);
     }
+    if world.pit().is_some_and(|p| p.pos == hex) {
+        let n: u32 = world.pit_fruit().iter().map(|x| x.1).sum();
+        let state = if n == 0 { "Пока пустая".into() } else { format!("Плодов внутри: {n}") };
+        return Some(vec!["Прохладная яма".into(), state, "В глине холодно даже у костра".into()]);
+    }
     if let Some(f) = world.furniture_at(hex) {
         let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
         let name = match f.make {
@@ -222,6 +227,17 @@ fn fire(world: &World, hex: Hex) -> Lines {
         0 => lines.push("На палках сохнут плоды".into()),
         _ => lines.push("На палках плоды, их пора снимать".into()),
     }
+    if world.smoky() {
+        let known = knows(world, Truth::SmokeKeeps);
+        lines.push(
+            if known {
+                "Чадит дёрн: дым гонит мух от еды"
+            } else {
+                "Чадит дёрн, дым ест глаза"
+            }
+            .into(),
+        );
+    }
     if !world.hanging().is_empty() {
         let drying = !world.sheaves().is_empty();
         lines.push(
@@ -258,6 +274,7 @@ fn fire(world: &World, hex: Hex) -> Lines {
         let water = if world.watered() { ", внутри вода" } else { "" };
         let brew = world.pot().map_or(water.into(), |k| format!(", внутри {} плод", k.label()));
         lines.push(format!("{pot}: {age}{brew}"));
+        lines.extend(world.lidded().then(|| "Горшок накрывают корой".into()));
     }
     if world.boiled() > 0 {
         lines.push(format!("Кипячёной воды, кружек: {}", world.boiled()));
@@ -476,8 +493,10 @@ pub fn stocked(world: &World, item: Item) -> Lines {
             lines.extend(worn(world, item).then(|| "Идёт на одежду".into()));
             &[Truth::Burns(Fuel::Pelt), Truth::Drum]
         }
-        Item::Cube(Matter::Clay) => &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay],
-        Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf)],
+        Item::Cube(Matter::Clay) => {
+            &[Truth::DryHardens, Truth::WetCracks, Truth::Burns(Fuel::Clay), Truth::DenseClay, Truth::ClayCool]
+        }
+        Item::Cube(Matter::Turf) => &[Truth::RichSoil, Truth::Burns(Fuel::Turf), Truth::SmokeKeeps],
         Item::Cube(Matter::Brick) => &[Truth::BrickHolds],
         Item::Oil => &[Truth::Press, Truth::Lamp, Truth::Burns(Fuel::Oil)],
         Item::Char => &[Truth::Char, Truth::Burns(Fuel::Char), Truth::Blade],

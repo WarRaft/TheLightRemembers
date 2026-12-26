@@ -89,7 +89,12 @@ impl Action {
             | Action::Stray(..)
             | Action::Haul(_)
             | Action::Bear(_) => 1,
-            Action::Take(..) | Action::Put(..) | Action::Lay(..) | Action::Stuff(_) => 1,
+            Action::Take(..)
+            | Action::Draw(..)
+            | Action::Sink(_)
+            | Action::Put(..)
+            | Action::Lay(..)
+            | Action::Stuff(_) => 1,
             _ => 0,
         }
     }

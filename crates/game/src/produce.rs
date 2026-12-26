@@ -1204,6 +1204,31 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             blaze(pen, at, look);
             sheaf(pen, at + vec2(right, 0.07), 0.13, Herb::Round, 1.0, look);
         }
+        // Ком глины и капли холода на нём, а рядом яма с плодом.
+        Note::Truth(Truth::ClayCool) => {
+            soil::cube(pen, at + vec2(left, 0.0), 0.06, CLAY, look);
+            for x in [-0.03, 0.03] {
+                pen.dot(at + vec2(left + x, 0.075), 0.014, look.paint(crate::figure::DRIP));
+            }
+            pen.oval(at + vec2(right, -0.01), vec2(0.09, 0.05), paint(0.16, 0.10, 0.07));
+            fruit(pen, at + vec2(right, 0.0), 0.035, PLUM, look);
+        }
+        // Миска с мухами — и накрытый горшок.
+        Note::Truth(Truth::LidKeeps) => {
+            bowl(pen, at + vec2(left, -0.01), 0.075, PLUM, look);
+            flies(pen, at + vec2(left, 0.06), look);
+            crock(pen, at + vec2(right, -0.07), 0.065, fired(1), look);
+            lid(pen, at + vec2(right, 0.018), 0.06, false, look);
+        }
+        // Плод с мухами, дым — и плод без мух.
+        Note::Truth(Truth::SmokeKeeps) => {
+            fruit(pen, at + vec2(left, -0.02), 0.05, PLUM, look);
+            flies(pen, at + vec2(left, 0.05), look);
+            for (k, y) in [-0.05, 0.0, 0.055].into_iter().enumerate() {
+                pen.dot(at + vec2(0.015 * (k as f32 - 1.0), y), 0.026 + 0.008 * k as f32, paint(0.62, 0.60, 0.58));
+            }
+            fruit(pen, at + vec2(right, -0.02), 0.05, PLUM, look);
+        }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {
             let c = at + vec2(left, 0.0);
@@ -1563,6 +1588,48 @@ pub fn sheaf(pen: &Pen, at: Vec2, size: f32, kind: Herb, dry: f32, look: Look) {
     let hung = Pen { at: pen.to_screen(at), turn: pen.turn + std::f32::consts::PI, ..*pen };
     sprig(&hung, Vec2::ZERO, size * (1.0 - 0.12 * dry), kind, 0.0, dry, look);
     pen.dot(at - vec2(0.0, 0.06 * size), 0.09 * size, look.paint(Color::new(0.72, 0.60, 0.38, 1.0)));
+}
+
+/// Три мухи.
+fn flies(pen: &Pen, at: Vec2, look: Look) {
+    let ink = look.paint(Color::new(0.12, 0.09, 0.10, 1.0));
+    for (x, y) in [(-0.045, 0.0), (0.005, 0.03), (0.05, 0.005)] {
+        pen.dot(at + vec2(x, y), 0.010, ink);
+    }
+}
+
+/// Крышка из куска коры; `aside` — прислонена стоймя.
+pub fn lid(pen: &Pen, at: Vec2, r: f32, aside: bool, look: Look) {
+    let paint = |k: f32| look.paint(Color::new(0.56 * k, 0.40 * k, 0.26 * k, 1.0));
+    let flat = if aside { vec2(0.62, 0.95) } else { vec2(1.0, 0.30) };
+    pen.oval(at - vec2(0.0, 0.10 * r), flat * r, paint(0.62));
+    pen.oval(at, flat * r, paint(1.0));
+    // Борозды коры.
+    for k in [-0.35, 0.05, 0.42] {
+        let half = if aside { vec2(0.0, 0.55) } else { vec2(0.30, 0.0) };
+        let mid = if aside { vec2(k, 0.0) } else { vec2(k * 0.5, k * 0.36) };
+        pen.limb(at + (mid - half) * r, at + (mid + half) * r, 0.07 * r, paint(0.66));
+    }
+}
+
+/// Прохладная яма: глиняный край, темнота внутри, плоды и палки поперёк. Начало — середина гекса.
+pub fn pit(pen: &Pen, fruits: &[(Fruit, u32)], look: Look) {
+    let clay = soil::color(CLAY);
+    pen.oval(vec2(0.0, 0.0), vec2(0.66, 0.40), look.paint(clay));
+    pen.oval(vec2(0.0, -0.02), vec2(0.54, 0.30), look.paint(darker(clay, 0.55)));
+    pen.oval(vec2(0.0, -0.05), vec2(0.48, 0.24), look.paint(darker(clay, 0.24)));
+    // Сперва дальний ряд, потом ближний. Сколько плодов видно, столько примерно и лежит.
+    let all = fruits.iter().flat_map(|&(f, n)| std::iter::repeat_n(f, n.div_ceil(3) as usize));
+    let spots =
+        [(-0.18, 0.05), (0.04, 0.07), (0.24, 0.04), (-0.30, -0.06), (-0.09, -0.07), (0.12, -0.07), (0.31, -0.06)];
+    for (f, (x, y)) in all.zip(spots) {
+        aged(pen, vec2(x, y), 0.085, f.kind, Age::of(f.state), look);
+    }
+    // Палки прикрывают дальний край.
+    let wood = look.paint(Color::new(0.45, 0.28, 0.17, 1.0));
+    for (k, y) in [0.31, 0.22].into_iter().enumerate() {
+        pen.limb(vec2(-0.62, y - 0.02 * k as f32), vec2(0.62, y + 0.03), 0.05, wood);
+    }
 }
 
 /// Жердь на двух рогатинах, а на ней пучки. `at` — земля посередине.

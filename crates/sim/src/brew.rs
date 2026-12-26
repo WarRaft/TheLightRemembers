@@ -76,6 +76,7 @@ impl World {
     pub(crate) fn turn(&mut self, kind: Kind, n: u32) {
         if self.strength(kind).is_none() {
             self.stats.soured += n;
+            self.stew_turned();
             return self.log("Похлёбка скисла, её вылили".into());
         }
         *self.stock_mut(Item::Brew(kind)) += n;

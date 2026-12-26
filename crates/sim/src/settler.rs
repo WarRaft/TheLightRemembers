@@ -392,6 +392,14 @@ pub enum Goal {
     Complain(u32),
     /// Собрать траву впрок.
     PutBy(Herb),
+    /// Вырыть в глине прохладную яму.
+    Sink(Hex),
+    /// Отнести плоды в яму.
+    Stow(Hex),
+    /// Накрыть горшок.
+    Cover,
+    /// Положить в костёр дёрн, чтобы дымил.
+    Smother,
     /// Повесить траву сушиться у огня.
     Hang(Herb),
     /// Показать человеку траву и сказать, от чего она.
@@ -484,6 +492,7 @@ impl Goal {
             | Goal::Raise(h)
             | Goal::Char(h)
             | Goal::Dump(h)
+            | Goal::Sink(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -547,6 +556,10 @@ impl Goal {
                 | Goal::TakeDown(_)
                 | Goal::PutBy(_)
                 | Goal::Hang(_)
+                | Goal::Sink(_)
+                | Goal::Stow(_)
+                | Goal::Cover
+                | Goal::Smother
                 | Goal::Dump(_)
                 | Goal::Ferment
                 | Goal::Broach(_)
@@ -663,6 +676,10 @@ impl Goal {
             Goal::Complain(_) => "спросить, чем лечиться",
             Goal::PutBy(_) => "собрать травы впрок",
             Goal::Hang(_) => "засушить траву",
+            Goal::Sink(_) => "вырыть прохладную яму",
+            Goal::Stow(_) => "сложить плоды в яму",
+            Goal::Cover => "накрыть горшок",
+            Goal::Smother => "напустить дыма",
             Goal::Show(..) => "показать, чем лечить",
             Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",

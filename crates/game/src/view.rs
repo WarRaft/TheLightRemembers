@@ -714,6 +714,7 @@ impl View {
             Fire(&'a Side, f32),
             Kiln(&'a Kiln, bool),
             Mound(&'a Mound, Smoke),
+            Pit(Hex, &'a [(tlr_sim::Fruit, u32)]),
             Furniture(&'a Furniture),
             Grave(Hex, &'a Fallen),
             Body(&'a tlr_sim::Body),
@@ -767,6 +768,9 @@ impl View {
             let Some(side) = self.sides.iter().find(|s| s.pos == yard.pos) else { continue };
             things.extend(yard.kiln.iter().map(|k| (k.pos.to_plane().into(), Thing::Kiln(k, side.coaled))));
             things.extend(yard.mound.iter().map(|m| (m.pos.to_plane().into(), Thing::Mound(m, side.smoke))));
+            // Яма — в земле: кто стоит на том же месте, тот перед ней.
+            let pit = side.pit.iter().map(|(h, f)| (Vec2::from(h.to_plane()) + vec2(0.0, -0.4), Thing::Pit(*h, f)));
+            things.extend(pit);
         }
         for f in world.furniture() {
             things.push((place(world, f.pos), Thing::Furniture(f)));
@@ -859,6 +863,11 @@ impl View {
                 Thing::Light(i) => self.draw_lamp(p, camera.zoom, &world.lamps()[i], i),
                 Thing::Kiln(kiln, coaled) => self.draw_kiln(coaled, p, camera.zoom, kiln),
                 Thing::Mound(mound, smoke) => self.draw_mound(smoke, p, camera.zoom, mound),
+                Thing::Pit(hex, fruit) => {
+                    let look = self.look(hex);
+                    let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
+                    pen.trace(look.ink(), |pen| produce::pit(pen, fruit, look));
+                }
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
                 Thing::Body(b) => self.draw_body(p, camera.zoom, b),
@@ -1280,6 +1289,9 @@ impl View {
                     self.flame(p + vec2(side * 0.34 * z, 0.06 * z), size * 0.55, side);
                 }
             }
+            if side.smoky {
+                self.lay_smoke(&pen, self.look(side.pos));
+            }
             if sweltering {
                 // Горючая руда раскаляет костёр добела.
                 for (k, c) in [(0.62, Color::new(1.0, 0.97, 0.86, 1.0)), (0.34, Color::new(0.62, 0.82, 1.0, 1.0))] {
@@ -1289,6 +1301,20 @@ impl View {
                     draw_ellipse(p.x, p.y, half, half * 0.6, 0.0, c);
                 }
             }
+        }
+    }
+
+    /// Дёрн на углях: сам не горит, а дым от него густой и стелется над двором.
+    fn lay_smoke(&self, pen: &Pen, look: Look) {
+        let sod = tlr_sim::Cube { matter: Matter::Turf, grade: 0 };
+        for x in [-0.16, 0.15] {
+            pen.trace(figure::INK, |pen| soil::cube(pen, vec2(x, -0.08), 0.10, sod, look));
+        }
+        for k in 0..10 {
+            let rise = (self.time * 0.16 + k as f32 / 10.0).fract();
+            let sway = (self.time * 0.7 + 2.0 * k as f32).sin() * 0.20;
+            let at = vec2((sway + 0.5 * (k as f32 * 2.4).sin()) * rise, 0.30 + 1.5 * rise);
+            pen.dot(at, 0.10 + 0.24 * rise, Color::new(0.86, 0.86, 0.84, 0.50 * (1.0 - rise)));
         }
     }
 
@@ -1311,6 +1337,17 @@ impl View {
         if let Some(wear) = side.crock.filter(|_| !taken) {
             pen.trace(look.ink(), |pen| {
                 produce::old_crock(pen, vec2(-0.36, -0.34), 0.28, (wear, fired, side.glazed), side.pot, look)
+            });
+        }
+        // Кора лежит на горшке, а пока в нём что-то готовят, стоит рядом.
+        if side.lidded && side.crock.is_some() && !taken {
+            let busy = side.pot.is_some() || side.water;
+            pen.trace(look.ink(), |pen| {
+                if busy {
+                    produce::lid(pen, vec2(-0.66, -0.36), 0.17, true, look)
+                } else {
+                    produce::lid(pen, vec2(-0.36, 0.02), 0.24, false, look)
+                }
             });
         }
         // Вода в горшке парит, а вскипевшая стоит рядом в туесках.
@@ -1817,6 +1854,8 @@ impl View {
             | Action::Scoop(_, h)
             | Action::Wash(Some(h))
             | Action::Cull(_, h)
+            | Action::Sink(h)
+            | Action::Draw(_, _, h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)

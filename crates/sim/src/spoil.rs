@@ -85,6 +85,7 @@ impl World {
             rack.done = (rack.done + 1.0 / span).min(1.0);
         }
         self.cure_sheaves();
+        self.watch_smoke();
         if !self.tick.is_multiple_of(CHECK) {
             return;
         }
@@ -96,16 +97,25 @@ impl World {
             let Some(life) = self.keeps(item).filter(|_| have > 0) else { continue };
             // Гнилому хуже уже не станет, и само оно рассыпается своим чередом.
             let taint = if item.state() == State::Rotten || matches!(item, Item::Herb(_)) { 1.0 } else { taint };
-            let odds = taint * CHECK as f32 / life;
+            // Что в яме, лежит отдельно от гнили, и там прохладнее.
+            let ((airy, cool), loose) = (self.shelter(item), self.loose(item));
+            let odds = |k: u32| CHECK as f32 / life * if k < loose { taint / airy } else { 1.0 / cool };
             let roll = |k: u32| noise::hash01(self.seed ^ 379, self.tick as i64, item.index() as i64, k as i64);
-            let gone = (0..have).filter(|&k| roll(k) < odds).count() as u32;
+            let lost = |k: &u32| roll(*k) < odds(*k);
+            let below = (loose..have).filter(lost).count() as u32;
+            let gone = below + (0..loose).filter(lost).count() as u32;
             if gone == 0 {
                 continue;
             }
             *self.stock_mut(item) -= gone;
+            self.unkeep(item, below);
             match item {
                 Item::Fruit(f) if f.state == State::Fresh => {
-                    *self.stock_mut(Item::Fruit(Fruit { state: State::Wilted, ..f })) += gone;
+                    let wilted = Item::Fruit(Fruit { state: State::Wilted, ..f });
+                    *self.stock_mut(wilted) += gone;
+                    if below > 0 {
+                        self.keep(wilted, below);
+                    }
                 }
                 Item::Fruit(f) if f.state == State::Wilted => {
                     *self.stock_mut(Item::Fruit(Fruit { state: State::Rotten, ..f })) += gone;

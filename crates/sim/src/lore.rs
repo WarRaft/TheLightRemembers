@@ -378,6 +378,12 @@ pub enum Truth {
     CareHeals,
     /// Пучок травы, высохший у огня, не вянет.
     HerbsKeep,
+    /// Глина в глубине холодная: там и плоды полежат дольше.
+    ClayCool,
+    /// Похлёбка под крышкой киснет не так скоро.
+    LidKeeps,
+    /// Еда в дыму портится не так скоро.
+    SmokeKeeps,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -400,7 +406,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 67] = [
+    pub const VITAL: [Truth; 70] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -460,6 +466,9 @@ impl Truth {
         Truth::TiredCuts,
         Truth::CareHeals,
         Truth::HerbsKeep,
+        Truth::ClayCool,
+        Truth::LidKeeps,
+        Truth::SmokeKeeps,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -580,6 +589,9 @@ impl Truth {
             Truth::WashHeals => ("промытая рана", "заживает чисто"),
             Truth::TiredCuts => ("усталая рука", "срывается и режется"),
             Truth::HerbsKeep => ("пучок травы у огня", "сохнет и не вянет"),
+            Truth::ClayCool => ("глина в глубине", "всегда холодная"),
+            Truth::LidKeeps => ("похлёбка под крышкой", "киснет не так скоро"),
+            Truth::SmokeKeeps => ("дым над едой", "гонит мух, и она лежит дольше"),
             Truth::CareHeals => ("больной под присмотром", "выздоравливает скорее"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),

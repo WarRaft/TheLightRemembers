@@ -310,6 +310,11 @@ pub struct Stats {
     pub withered: u32,
     pub hung: u32,
     pub shown: u32,
+    /// Хранение еды: вырыто ям, сколько плодов в них снесли, сделано крышек и сколько раз напускали дыма.
+    pub pits: u32,
+    pub stowed: u32,
+    pub lids: u32,
+    pub smoked: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -4442,6 +4447,138 @@ mod tests {
         // Какой большой ни собери запас, вечным будет только сушёное.
         assert_eq!(world.stock(of(State::Fresh)) + world.stock(of(State::Wilted)), 0);
         assert_eq!(world.stock(of(State::Dried)), 40);
+    }
+
+    #[test]
+    fn a_pit_a_lid_and_smoke_each_keep_food_longer() {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Way {
+            None,
+            Pit,
+            Lid,
+            Smoke,
+        }
+        // Сколько свежего и сколько похлёбки останется за один и тот же срок.
+        let left = |way: Way| {
+            let (mut world, fruit) = pantry();
+            let (fresh, stew) = (Item::Fruit(fruit), Item::Stew(fruit.kind));
+            world.settlers.clear();
+            *world.stock_mut(fresh) = 200;
+            *world.stock_mut(stew) = 200;
+            if way == Way::Pit {
+                world.give_pit(Hex::new(3, 0));
+                world.keep(fresh, 200);
+            }
+            world.yard.lidded = way == Way::Lid;
+            let life = world.keeps(fresh).unwrap() as u64;
+            for _ in 0..life / 2 {
+                world.tick += 1;
+                world.lamps[0].fuel = 25.0;
+                if way == Way::Smoke && !world.smoky() {
+                    world.smother();
+                }
+                world.spoil();
+                assert!(world.kept(fresh) <= world.stock(fresh));
+            }
+            (world.stock(fresh), world.stock(stew))
+        };
+        let bare = left(Way::None);
+        let (pit, lid, smoke) = (left(Way::Pit), left(Way::Lid), left(Way::Smoke));
+        assert!(pit.0 > bare.0 + 20 && smoke.0 > bare.0 + 10, "{bare:?} {pit:?} {smoke:?}");
+        assert!(lid.1 > bare.1 + 20 && lid.0 == bare.0, "{bare:?} {lid:?}");
+    }
+
+    #[test]
+    fn rot_does_not_stay_in_the_pit() {
+        let (mut world, fruit) = pantry();
+        let of = |state| Item::Fruit(Fruit { state, ..fruit });
+        *world.stock_mut(of(State::Fresh)) = 20;
+        world.give_pit(Hex::new(3, 0));
+        world.keep(of(State::Fresh), 20);
+        let (mut wilted, mut n) = (0, 0);
+        while world.stock(of(State::Rotten)) == 0 {
+            world.tick += 1;
+            world.spoil();
+            wilted = wilted.max(world.kept(of(State::Wilted)));
+            n += 1;
+            assert!(n < 400_000);
+        }
+        assert!(wilted > 0, "вянут и в яме");
+        assert_eq!(world.kept(of(State::Rotten)), 0);
+    }
+
+    #[test]
+    fn whoever_felt_cold_clay_digs_a_pit_and_eats_from_it() {
+        let (mut world, fruit) = pantry();
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        world.settlers.truncate(1);
+        let fresh = Item::Fruit(fruit);
+        *world.stock_mut(fresh) = 40;
+        let goals = |world: &World| {
+            let mut options = Vec::new();
+            world.weigh_larder(0, &mut options);
+            options.into_iter().map(|o| o.0).collect::<Vec<_>>()
+        };
+        world.settlers[0].carry = None;
+        world.settlers[0].goal = Goal::Idle;
+        world.settlers[0].truths.retain(|t| t.0 != Truth::ClayCool);
+        assert!(!goals(&world).iter().any(|g| matches!(g, Goal::Sink(_))), "не зная, не роют");
+        world.settlers[0].realize(Truth::ClayCool, Source::Seen);
+        let site = goals(&world).into_iter().find_map(|g| if let Goal::Sink(h) = g { Some(h) } else { None }).unwrap();
+        world.tiles.get_mut(&site).unwrap().soils = vec![
+            crate::soil::Cube { matter: Matter::Clay, grade: 1 },
+            crate::soil::Cube { matter: Matter::Clay, grade: 0 },
+        ];
+        world.tiles.get_mut(&site).unwrap().surface();
+        let clay = world.stock(Item::Cube(Matter::Clay));
+        assert!(world.sink(0, site) && !world.sink(0, site), "второй ямы не роют");
+        assert_eq!(world.stock(Item::Cube(Matter::Clay)), clay + 3, "глина идёт в дело");
+        assert!(world.built_on(site) && !world.vacant(site));
+        // Плоды носят в яму, а когда у костра кончатся, достают оттуда.
+        let plan = world.plan(&world.settlers[0], Goal::Stow(site)).unwrap();
+        assert!(matches!(plan.back(), Some(Action::Put(_, _, crate::plan::Into::Pit(h))) if *h == site), "{plan:?}");
+        assert!(matches!(world.fetch(fresh, 1), Action::Take(..)));
+        world.keep(fresh, 40);
+        assert_eq!((world.loose(fresh), world.fetch(fresh, 2)), (0, Action::Draw(fresh, 2, site)));
+        world.settlers[0].goal = Goal::Eat;
+        world.settlers[0].hunger = 80.0;
+        world.settlers[0].plan = world.plan(&world.settlers[0], Goal::Eat).unwrap();
+        world.settlers[0].work = 0;
+        until(&mut world, 600, "еда из ямы", |w| w.kept(fresh) < 40);
+    }
+
+    #[test]
+    fn soured_stew_suggests_a_lid_and_smoke_drives_flies_away() {
+        let (mut world, fruit) = pantry();
+        for s in &mut world.settlers {
+            s.pos = Hex::new(1, 0);
+            s.truths.retain(|t| !matches!(t.0, Truth::LidKeeps | Truth::SmokeKeeps));
+        }
+        let mut n = 0;
+        while !world.settlers[0].holds(Truth::LidKeeps) {
+            world.tick += 50;
+            world.stew_turned();
+            n += 1;
+            assert!(n < 100);
+        }
+        *world.stock_mut(crate::larder::BARK) = 0;
+        assert!(world.wants_lid(&world.settlers[0]));
+        *world.stock_mut(Item::Fruit(fruit)) = 30;
+        world.lamps[0].fuel = 25.0;
+        world.tick = 400;
+        world.watch_smoke();
+        assert!(!world.settlers.iter().any(|s| s.holds(Truth::SmokeKeeps)), "дыма нет — и видеть нечего");
+        let mut n = 0;
+        while !world.settlers.iter().any(|s| s.holds(Truth::SmokeKeeps)) {
+            if !world.smoky() {
+                world.smother();
+            }
+            world.tick += 400;
+            world.watch_smoke();
+            n += 1;
+            assert!(n < 400);
+        }
+        assert!(world.wants_smoke_turf() || world.smoky());
     }
 
     #[test]

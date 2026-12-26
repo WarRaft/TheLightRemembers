@@ -44,6 +44,12 @@ pub struct Yard {
     pub racks: Vec<Rack>,
     /// Пучки травы, которые сохнут на жерди.
     pub(crate) sheaves: Vec<crate::Sheaf>,
+    /// Яма для плодов и сколько раз вместо неё докопались до скалы.
+    pub pit: Option<crate::Pit>,
+    pub(crate) delved: u8,
+    /// Накрыт ли горшок и до какого тика в костре чадит дёрн.
+    pub(crate) lidded: bool,
+    pub(crate) smoky_until: u64,
     pub airing: Vec<Airing>,
     pub vats: Vec<Vat>,
     pub(crate) drum: Option<crate::drum::Drum>,
@@ -75,6 +81,10 @@ impl Yard {
             mound: None,
             racks: Vec::new(),
             sheaves: Vec::new(),
+            pit: None,
+            delved: 0,
+            lidded: false,
+            smoky_until: 0,
             airing: Vec::new(),
             vats: Vec::new(),
             drum: None,
