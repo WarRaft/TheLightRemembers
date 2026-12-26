@@ -188,7 +188,8 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
             w if w < 0.35 => Some("Скоро развалится"),
             _ => None,
         };
-        return Some([Some(name), Some(whose), worn.map(String::from)].into_iter().flatten().collect());
+        let lines = [Some(name), Some(whose), worn.map(String::from), pattern(world, f.paint)];
+        return Some(lines.into_iter().flatten().collect());
     }
     if let Some(f) = world.grave_at(hex) {
         let peace = match (f.mourned, f.taken) {
@@ -200,7 +201,7 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         let lines =
             [f.name.into(), format!("Снов у огня: {}", f.sleeps), format!("Причина: {}", f.cause), peace.into()];
         let alive = world.still_sung(f.id).then(|| "Помнят и то, как пелось при жизни".to_string());
-        return Some(lines.into_iter().chain(song).chain(alive).collect());
+        return Some(lines.into_iter().chain(song).chain(alive).chain(pattern(world, f.paint)).collect());
     }
     let tablet = world.tablet_at(hex)?;
     let signs = tablet.signs.iter().map(|s| {
@@ -208,6 +209,11 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         format!("{} ({by})", s.note.label())
     });
     Some(std::iter::once("Резная доска".into()).chain(signs).collect())
+}
+
+/// Чьи знаки в узоре.
+fn pattern(world: &World, paint: Option<tlr_sim::Paint>) -> Option<String> {
+    paint?.motif.map(|m| format!("Узор: {}", world.motif_label(&m)))
 }
 
 /// О костре говорят словами то же, что видно по пламени.
@@ -241,6 +247,9 @@ fn fire(world: &World, hex: Hex) -> Lines {
             Some(m) => format!("Узор на горшке: {}", world.motif_label(&m)),
             None => "На горшке отпечаток цветных пальцев".into(),
         });
+        if paint.greasy {
+            lines.extend(facts(world, &[Truth::OilBinds]));
+        }
     }
     if let Some(tub) = world.tub().filter(|t| t.load.is_some()) {
         lines.push(

@@ -444,6 +444,7 @@ impl World {
                 }
                 self.settlers[i].carry = (left > 0).then_some((item, left));
                 (self.furniture[at].make, self.furniture[at].state) = (make, 1.0);
+                self.furniture[at].paint = None;
                 let joy = if make == Make::Plank { "ровная доска" } else { "крепкий узел" };
                 self.settlers[i].feel((joy, 8.0), self.tick + FEELING_TICKS);
                 let name = self.settlers[i].name;
@@ -654,6 +655,12 @@ impl World {
                     return Going;
                 }
                 if self.quaff(i, kind) { Done } else { Failed }
+            }
+            Action::Grease => {
+                if !labour(work, crate::dye::GREASE_TICKS) {
+                    return Going;
+                }
+                if self.mix_grease(i) { Done } else { Failed }
             }
             Action::Paint(canvas) => {
                 if !labour(work, crate::dye::PAINT_TICKS) {
@@ -1538,7 +1545,15 @@ impl World {
             (tile.growth, tile.crop, tile.logs) = (0, None, 0);
         }
         let owner = (piece != Piece::Table).then_some(me);
-        self.furniture.push(Furniture { pos: hex, piece, owner, done: true, make: Make::Cane, state: 1.0 });
+        self.furniture.push(Furniture {
+            pos: hex,
+            piece,
+            owner,
+            done: true,
+            make: Make::Cane,
+            state: 1.0,
+            paint: None,
+        });
         self.settlers[i].feel(("дело рук своих", 8.0), self.tick + FEELING_TICKS);
         let what = if piece == Piece::Table {
             "общий стол готов"
@@ -1565,7 +1580,15 @@ impl World {
             return Going;
         }
         self.settlers[i].carry = (left > 0).then_some((Item::Fiber, left));
-        let bed = |owner| Furniture { pos: hex, piece: Piece::Bed, owner, done: true, make: Make::Grass, state: 1.0 };
+        let bed = |owner| Furniture {
+            pos: hex,
+            piece: Piece::Bed,
+            owner,
+            done: true,
+            make: Make::Grass,
+            state: 1.0,
+            paint: None,
+        };
         if let Some(k) = old {
             self.furniture[k] = bed(self.furniture[k].owner);
             return Done;

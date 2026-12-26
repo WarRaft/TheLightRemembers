@@ -168,11 +168,12 @@ impl Settler {
 
     /// Вода смывает с пальцев всё.
     pub(crate) fn rinse_hands(&mut self) {
-        self.stain = None;
+        (self.stain, self.greasy) = (None, false);
     }
 
-    pub(crate) fn soil_hands(&mut self, stain: Stain, until: u64) {
-        self.stain = Some((stain, until));
+    /// `greasy` — сок жирный: водой его не смоешь с того, к чему он прилип.
+    pub(crate) fn soil_hands(&mut self, stain: Stain, until: u64, greasy: bool) {
+        (self.stain, self.greasy) = (Some((stain, until)), greasy);
     }
 }
 
@@ -259,10 +260,11 @@ impl World {
             };
         }
         let until = now + self.law(Law::StainLasts) as u64;
+        let fat = matches!(item, Item::Fruit(f) if self.savour(raw(f.kind)).oily);
         let s = &mut self.settlers[i];
         s.carry = s.carry.filter(|c| c.1 > 1).map(|(k, n)| (k, n - 1));
         if let Some(stain) = stain {
-            s.soil_hands(stain, until);
+            s.soil_hands(stain, until, fat);
             self.witness(i, Truth::Rubs(rub));
         }
         self.settlers[i].speech = Some((line, now + 50));
@@ -273,7 +275,7 @@ impl World {
     /// Траву для больного растирают, если знают, что она пускает сок.
     pub(crate) fn mash(&mut self, i: usize) {
         let until = self.tick + self.law(Law::StainLasts) as u64;
-        self.settlers[i].soil_hands(Stain::Sap, until);
+        self.settlers[i].soil_hands(Stain::Sap, until, false);
         self.stats.mashed += 1;
     }
 

@@ -1409,6 +1409,16 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 );
             }
         }
+        // Знак, капля масла — и вода, что стекает мимо.
+        Note::Truth(Truth::OilBinds) => {
+            let red = look.paint(hue(PLUM.hue));
+            stamp(pen, at + vec2(left - 0.02, 0.0), 0.045, Mark::Ring, red);
+            pen.dot(at + vec2(left + 0.062, -0.01), 0.024, look.paint(OIL));
+            stamp(pen, at + vec2(right, -0.015), 0.045, Mark::Ring, red);
+            for (x, y) in [(-0.070, 0.045), (0.0, 0.070), (0.070, 0.045), (0.080, -0.030)] {
+                pen.dot(at + vec2(right + x, y), 0.013, look.paint(crate::figure::DRIP));
+            }
+        }
         // Что растёрли — и ладонь в этом цвете.
         Note::Truth(Truth::Rubs(rub)) => {
             let c = at + vec2(left, 0.0);
@@ -1675,6 +1685,13 @@ pub fn pattern(pen: &Pen, at: Vec2, (step, r): (f32, f32), paint: &Paint, ground
     for (k, (m, _)) in motif.0.into_iter().enumerate() {
         // Узор читается слева направо, куда бы человек ни повернулся.
         stamp(pen, at + vec2((k as f32 - 1.0) * step * pen.flip, 0.0), r, m, c);
+    }
+    if paint.greasy {
+        // Жирная краска блестит.
+        for k in [-1.0, 0.0, 1.0] {
+            let shine = at + vec2(k * step - 0.35 * r, 0.50 * r);
+            pen.dot(shine, 0.16 * r, look.paint(WHITE).with_alpha(0.75));
+        }
     }
 }
 

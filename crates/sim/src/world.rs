@@ -321,6 +321,11 @@ pub struct Stats {
     pub soured_wet: u32,
     /// Сколько отпечатков оставили грязные руки, сколько раз расписывали и сколько раз узор менялся.
     pub prints: u32,
+    /// Сколько раз замешали краску на масле, сколько узоров останется навсегда, из них на мебели и на столбиках.
+    pub oil_paint: u32,
+    pub lasting: u32,
+    pub seats: u32,
+    pub posts: u32,
     pub painted: u32,
     pub motifs: u32,
     /// Сколько раз закапывали, из них еду про запас, сколько вещей истлело и сгнило в земле, сколько раз раскопали.
@@ -1830,7 +1835,7 @@ mod tests {
     }
 
     fn furnish(world: &mut World, piece: Piece, pos: Hex, owner: Option<u32>) {
-        world.furniture.push(Furniture { pos, piece, owner, done: true, make: Make::Cane, state: 1.0 });
+        world.furniture.push(Furniture { pos, piece, owner, done: true, make: Make::Cane, state: 1.0, paint: None });
     }
 
     #[test]

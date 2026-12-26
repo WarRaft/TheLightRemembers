@@ -259,12 +259,12 @@ impl World {
             self.stats.fords += 1;
         }
         s.wet = s.wet.max((30.0 * depth as f32).min(100.0));
-        // Окунулся глубже, чем по щиколотку, — лицо мокрое.
-        if depth > 1 {
-            s.rinse_face();
-        }
         let until = self.tick + 10 * s.wet as u64;
         s.feel(("мокрые ноги", -3.0), until);
         self.soak_through(i, depth);
+        // Окунулся глубже, чем по щиколотку: краску смывает.
+        if depth > 1 {
+            self.wash_through(i);
+        }
     }
 }

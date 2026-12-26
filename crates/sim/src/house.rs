@@ -78,6 +78,8 @@ pub struct Furniture {
     pub make: Make,
     /// 1 — новая вещь, 0 — развалилась. Доски не изнашиваются.
     pub state: f32,
+    /// Узор стойкой краской. С новыми досками пропадает и он.
+    pub paint: Option<crate::Paint>,
 }
 
 impl World {

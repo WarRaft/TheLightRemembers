@@ -6,14 +6,17 @@
 //! складывается сам, и в нём остаются люди, даже когда их уже нет. А на новом дворе знак того, кто остался
 //! у старого огня, сменяют своим, и узоры расходятся.
 //!
-//! Краска не вечна: сок выцветает, уголь держится дольше, а с лица всё смывает вода.
+//! Краска не вечна: сок выцветает, уголь держится дольше, а вода смывает и то и другое.
+//!
+//! Жирную краску вода не берёт. Жирный плод оставляет такой след сам, и однажды это замечают. Тогда краску
+//! замешивают на масле нарочно и расписывают то, что стоит долго: столы, лавки и столбики с именами.
 
 use crate::fruit::{Hue, State};
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::plan::{Fact, Into};
 use crate::sense::{Rub, Stain};
-use crate::{Action, Deed, Food, Goal, Herb, Item, Pursuit, Settler, Wear, World};
+use crate::{Action, Deed, Food, Fruit, Goal, Herb, Hex, Item, Piece, Pursuit, Settler, Wear, World};
 
 /// Сколько тиков расписывают.
 pub(crate) const PAINT_TICKS: u32 = 120;
@@ -22,6 +25,16 @@ const CHECK: u64 = 100;
 /// С какого расстояния видно, что рисуют.
 const SIGHT: u32 = 4;
 const FEELING_TICKS: u64 = 1_500;
+/// За сколько шагов по глубокой воде рубаху отстирает.
+const RINSES: u64 = 6;
+/// Сколько тиков замешивают краску на масле.
+pub(crate) const GREASE_TICKS: u32 = 60;
+/// Свет важнее узоров: столько масла не трогают.
+const OIL_KEPT: u32 = 2;
+/// Бледнее этого узор подновляют стойкой краской.
+const PALE: f32 = 0.5;
+/// Дальше от огня ради росписи не ходят.
+const FAR: u32 = 10;
 
 /// Знак, которым человек метит вещи.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +117,8 @@ pub struct Paint {
     /// `None` — случайный отпечаток.
     pub motif: Option<Motif>,
     pub stain: Stain,
+    /// На жиру: вода не берёт, а узор на вещи и не выцветает.
+    pub greasy: bool,
     /// Сколько тиков ещё продержится и сколько держалась бы новая.
     left: u64,
     whole: u64,
@@ -117,7 +132,15 @@ impl Paint {
         self.left as f32 / self.whole.max(1) as f32
     }
 
-    fn fade(paint: &mut Option<Paint>) {
+    /// Останется ли навсегда. С кожи сходит всякая краска, а отпечаток слишком тонок.
+    fn lasting(&self, canvas: Canvas) -> bool {
+        self.greasy && self.motif.is_some() && canvas != Canvas::Face
+    }
+
+    fn fade(paint: &mut Option<Paint>, canvas: Canvas) {
+        if paint.is_some_and(|p| p.lasting(canvas)) {
+            return;
+        }
         *paint = paint.and_then(|p| Some(Paint { left: p.left.checked_sub(CHECK).filter(|&l| l > 0)?, ..p }));
     }
 }
@@ -128,21 +151,32 @@ pub enum Canvas {
     Pot,
     Shirt,
     Face,
+    /// Стол или лавка, что стоит здесь.
+    Seat(Hex),
+    /// Столбик с именем.
+    Post(Hex),
 }
 
 impl Canvas {
+    /// Куда идти, если это не у костра.
+    pub fn place(self) -> Option<Hex> {
+        if let Canvas::Seat(hex) | Canvas::Post(hex) = self { Some(hex) } else { None }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Canvas::Pot => "горшок",
             Canvas::Shirt => "рубаху",
             Canvas::Face => "лицо",
+            Canvas::Seat(_) => "лавку",
+            Canvas::Post(_) => "столбик с именем",
         }
     }
 }
 
 impl Settler {
     /// Чем подпишется: любимым делом, а если такой знак в узоре уже есть, то следующим по душе.
-    fn mark_for(&self, motif: Option<&Motif>) -> Mark {
+    pub(crate) fn mark_for(&self, motif: Option<&Motif>) -> Mark {
         let free = |m: &Mark| motif.is_none_or(|x| x.0.iter().all(|y| y.0 != *m));
         let [first, second] = self.leanings().map(Mark::of);
         [first, second].into_iter().chain(Mark::ALL).find(free).unwrap_or(first)
@@ -152,22 +186,33 @@ impl Settler {
         self.wears(Wear::Shirt).and_then(|g| g.paint.as_ref())
     }
 
-    /// С лица краску смывает вода.
-    pub(crate) fn rinse_face(&mut self) {
-        self.paint = None;
+    /// Окунулся: с лица краску смывает сразу, с рубахи понемногу. Жирную вода не берёт.
+    pub(crate) fn rinse_paint(&mut self) {
+        self.paint = self.paint.filter(|p| p.greasy);
+        for paint in self.garments.iter_mut().filter(|g| g.kind == Wear::Shirt).map(|g| &mut g.paint) {
+            *paint = paint.and_then(|p| {
+                let washed = if p.greasy { 0 } else { p.whole / RINSES };
+                Some(Paint { left: p.left.checked_sub(washed).filter(|&l| l > 0)?, ..p })
+            });
+        }
+    }
+
+    /// Знает ли, что бывает жирным: иначе и связать не с чем.
+    fn knows_grease(&self) -> bool {
+        self.holds(Truth::Press) || self.holds(Truth::FatBurns) || crate::Kind::all().any(|k| self.knows_fat(k))
     }
 }
 
 impl World {
     // --- след ---
 
-    fn paint(&self, motif: Option<Motif>, stain: Stain, canvas: Canvas) -> Paint {
+    fn paint(&self, motif: Option<Motif>, stain: Stain, greasy: bool, canvas: Canvas) -> Paint {
         // Отпечаток жиже узора: сходит так же скоро, как с кожи.
-        let thin = canvas == Canvas::Face || motif.is_none();
+        let thin = canvas == Canvas::Face || motif.is_none() && !greasy;
         let base = if thin { Law::StainLasts } else { Law::PaintLasts };
         let soot = if stain == Stain::Soot { self.law(Law::SootHolds) } else { 1.0 };
         let whole = (self.law(base) * soot) as u64;
-        Paint { motif, stain, left: whole, whole, since: self.tick }
+        Paint { motif, stain, greasy, left: whole, whole, since: self.tick }
     }
 
     fn painted(&self, s: &Settler, canvas: Canvas) -> Option<Paint> {
@@ -175,6 +220,8 @@ impl World {
             Canvas::Pot => self.pot_paint(),
             Canvas::Shirt => s.shirt_paint().copied(),
             Canvas::Face => s.paint,
+            Canvas::Seat(hex) => self.furniture_at(hex).and_then(|f| f.paint),
+            Canvas::Post(hex) => self.grave_at(hex).and_then(|f| f.paint),
         }
     }
 
@@ -188,6 +235,14 @@ impl World {
                 shirt.paint = Some(paint);
             }
             Canvas::Face => self.settlers[i].paint = Some(paint),
+            Canvas::Seat(hex) => {
+                let Some(f) = self.furniture.iter_mut().find(|f| f.pos == hex) else { return false };
+                f.paint = Some(paint);
+            }
+            Canvas::Post(hex) => {
+                let Some(f) = self.fallen.iter_mut().find(|f| f.grave == Some(hex)) else { return false };
+                f.paint = Some(paint);
+            }
         }
         true
     }
@@ -198,7 +253,7 @@ impl World {
         if self.painted(&self.settlers[i], canvas).is_some() {
             return;
         }
-        let print = self.paint(None, stain, canvas);
+        let print = self.paint(None, stain, self.settlers[i].greasy, canvas);
         if !self.apply(i, canvas, print) {
             return;
         }
@@ -219,7 +274,7 @@ impl World {
         let line = match canvas {
             Canvas::Pot => "Ой, на горшке мои пальцы!",
             Canvas::Shirt => "Рука отпечаталась. А красиво!",
-            Canvas::Face => "На лице след? И правда!",
+            _ => "На лице след? И правда!",
         };
         self.settlers[i].speech = Some((line, self.tick + 50));
     }
@@ -235,9 +290,15 @@ impl World {
             Action::Unearth(_) | Action::Put(Item::Char, ..) => Some(Stain::Soot),
             _ => None,
         };
+        let fat = |f: Fruit| self.savour(Food::raw(f.kind)).oily;
+        let greasy = match action {
+            Action::Press(..) => true,
+            Action::Put(Item::Fruit(f), ..) => fat(f),
+            _ => false,
+        };
         let Some(stain) = stain else { return };
         let until = self.tick + self.law(Law::StainLasts) as u64;
-        self.settlers[i].soil_hands(stain, until);
+        self.settlers[i].soil_hands(stain, until, greasy);
         // У горшка след останется на горшке, а в остальных делах руку вытирают о себя.
         if !matches!(action, Action::Put(_, _, Into::Pot)) {
             self.wipe_hands(i);
@@ -259,9 +320,45 @@ impl World {
             return;
         }
         self.touch_with_stain(i, Canvas::Pot);
+        // Брызги бегут по боку, а краска под ними цела.
+        if self.pot_paint().is_some_and(|p| p.greasy) {
+            self.heed_grease(i);
+        }
         if self.pot_paint().is_some_and(|p| p.motif.is_some()) {
             self.settlers[i].feel(("расписной горшок", 3.0), self.tick + FEELING_TICKS);
         }
+    }
+
+    /// Прошёл по глубокой воде. Что после этого осталось от краски, видно сразу.
+    pub(crate) fn wash_through(&mut self, i: usize) {
+        self.settlers[i].rinse_paint();
+        let s = &self.settlers[i];
+        if s.paint.or(s.shirt_paint().copied()).is_some_and(|p| p.greasy) {
+            self.heed_grease(i);
+        }
+    }
+
+    /// Вода стекла, а краска осталась. Кто знает, что такое жир, однажды поймёт, в чём дело.
+    fn heed_grease(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        if s.holds(Truth::OilBinds) || !s.holds(Truth::Marks) || !s.knows_grease() {
+            return;
+        }
+        if self.dawns(i, Glimpse::Truth(Truth::OilBinds), self.odds(Chance::GreaseSeen)) {
+            self.discover(i, Truth::OilBinds, "наблюдение");
+            self.settlers[i].speech = Some(("Вода стекла, а краска цела. Жирная!", self.tick + 50));
+        }
+    }
+
+    /// Замешать краску на пальцах с маслом.
+    pub(crate) fn mix_grease(&mut self, i: usize) -> bool {
+        let s = &mut self.settlers[i];
+        let left = s.carried(Item::Oil).checked_sub(1);
+        let (Some(left), true) = (left, s.stain.is_some()) else { return false };
+        s.carry = (left > 0).then_some((Item::Oil, left));
+        s.greasy = true;
+        self.stats.oil_paint += 1;
+        true
     }
 
     /// Краски выцветают.
@@ -270,10 +367,10 @@ impl World {
             return;
         }
         for s in &mut self.settlers {
-            Paint::fade(&mut s.paint);
-            s.garments.iter_mut().for_each(|g| Paint::fade(&mut g.paint));
+            Paint::fade(&mut s.paint, Canvas::Face);
+            s.garments.iter_mut().for_each(|g| Paint::fade(&mut g.paint, Canvas::Shirt));
         }
-        self.at_every_fire(|w| w.each_pot_paint(Paint::fade));
+        self.at_every_fire(|w| w.each_pot_paint(|p| Paint::fade(p, Canvas::Pot)));
     }
 
     // --- узор ---
@@ -339,13 +436,60 @@ impl World {
         (!all.is_empty()).then(|| all[self.whim(s, 89, all.len())])
     }
 
+    /// Что сделать, чтобы на пальцах оказалась жирная краска. `None` — не знает как или не из чего.
+    fn greasing(&self, s: &Settler) -> Option<Vec<Action>> {
+        if !s.holds(Truth::OilBinds) {
+            return None;
+        }
+        if s.stain.is_some() && s.greasy {
+            return Some(vec![]);
+        }
+        // Жирный цветной плод — готовая краска, и масла на неё не нужно.
+        let plenty = self.meals() > 1.3 * self.folk() as f32;
+        let ready = |item: Item| {
+            let Item::Fruit(f) = item else { return false };
+            let sound = matches!(f.state, State::Fresh | State::Wilted) && f.kind.hue != Hue::White;
+            sound && s.knows_fat(f.kind) && s.touch(f.kind).is_none_or(|t| !t.tough)
+        };
+        let held = s.carry.map(|c| c.0);
+        let soft = |f: &Item| f.food().and_then(|x| s.belief(x)).is_some_and(|b| b.savour.edible);
+        let fruit = match held {
+            Some(item) => Some(item).filter(|&i| ready(i)),
+            None => Item::foods().find(|&i| plenty && self.stock(i) > 1 && ready(i) && soft(&i)),
+        };
+        if let Some(item) = fruit {
+            return Some(vec![Action::Rub(item)]);
+        }
+        if held != Some(Item::Oil) && self.stock(Item::Oil) <= OIL_KEPT {
+            return None;
+        }
+        let rub = if s.stain.is_some() { None } else { Some(Action::Rub(self.pigment(s)?)) };
+        Some(rub.into_iter().chain([Action::Grease]).collect())
+    }
+
+    /// Что стоит долго и просит стойкой краски: столбик близкого, стол, лавка.
+    fn enduring(&self, s: &Settler) -> Option<Canvas> {
+        let near = |h: Hex| self.is_safe(h) && h.distance(self.yard.pos) <= FAR;
+        let graves = self.fallen.iter().filter(|f| f.paint.is_none() && f.mourned);
+        let graves = graves.filter_map(|f| Some((f.grave.filter(|&h| near(h))?, self.bond(s.id, f.id))));
+        let post = graves.max_by(|a, b| a.1.total_cmp(&b.1)).map(|g| Canvas::Post(g.0));
+        let seats = self.furniture.iter().filter(|f| f.piece != Piece::Bed && f.paint.is_none() && near(f.pos));
+        // Стол общий, с него и начинают.
+        let seat = seats.min_by_key(|f| (f.piece != Piece::Table, f.pos.q, f.pos.r)).map(|f| Canvas::Seat(f.pos));
+        post.or(seat)
+    }
+
     /// Что ещё не расписано: сперва общее, потом своё. Лицо красят, когда на душе легко.
     fn blank(&self, s: &Settler) -> Option<Canvas> {
-        let bare = |c: &Canvas| self.painted(s, *c).is_none_or(|p| p.motif.is_none());
+        // Кто умеет делать стойкую краску, подновляет и поблёкшее.
+        let able = self.greasing(s).is_some();
+        let worn = |p: Paint| able && !p.greasy && p.strength() < PALE;
+        let bare = |c: &Canvas| self.painted(s, *c).is_none_or(|p| p.motif.is_none() || worn(p));
         let pot = self.crock().is_some().then_some(Canvas::Pot);
         let shirt = s.wears(Wear::Shirt).map(|_| Canvas::Shirt);
         let face = (s.mood() > 65.0).then_some(Canvas::Face);
-        [pot, shirt, face].into_iter().flatten().find(bare)
+        let enduring = if able { self.enduring(s) } else { None };
+        [pot, enduring, shirt, face].into_iter().flatten().find(bare)
     }
 
     pub(crate) fn weigh_paint(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
@@ -357,7 +501,7 @@ impl World {
         if !free || !s.holds(Truth::Marks) || self.others_after(i, |g| matches!(g, Goal::Paint(_))) > 0.0 {
             return;
         }
-        let Some(canvas) = self.blank(s).filter(|_| s.stain.is_some() || self.pigment(s).is_some()) else { return };
+        let Some(canvas) = self.blank(s).filter(|&c| self.paint_steps(s, c).is_some()) else { return };
         // Случайный след просится, чтобы его дорисовали, а пальцы уже в краске.
         let print = self.painted(s, canvas).is_some() || s.stain.is_some();
         let bonus = if print { 0.12 } else { 0.05 };
@@ -365,9 +509,12 @@ impl World {
     }
 
     pub(crate) fn paint_steps(&self, s: &Settler, canvas: Canvas) -> Option<Vec<Fact>> {
-        let rub = match s.stain {
-            Some(_) => None,
-            None => Some(Action::Rub(self.pigment(s)?)),
+        let rub = match (self.greasing(s), s.stain) {
+            // На лицо масла не тратят: с кожи сойдёт и оно.
+            (Some(steps), _) if canvas != Canvas::Face => steps,
+            _ if canvas.place().is_some() => return None,
+            (_, Some(_)) => vec![],
+            _ => vec![Action::Rub(self.pigment(s)?)],
         };
         Some(rub.into_iter().chain([Action::Paint(canvas)]).map(Fact::Done).collect())
     }
@@ -375,8 +522,12 @@ impl World {
     /// Расписать. Узор запоминают все, кто это видел у своего огня.
     pub(crate) fn adorn(&mut self, i: usize, canvas: Canvas) -> bool {
         let Some((stain, _)) = self.settlers[i].stain else { return false };
+        let greasy = self.settlers[i].greasy;
+        if let Canvas::Post(hex) = canvas {
+            return self.adorn_post(i, hex, stain);
+        }
         let motif = self.next_motif(&self.settlers[i]);
-        let paint = self.paint(Some(motif), stain, canvas);
+        let paint = self.paint(Some(motif), stain, greasy, canvas);
         if !self.apply(i, canvas, paint) {
             return false;
         }
@@ -398,9 +549,30 @@ impl World {
             self.stats.motifs += 1;
             self.log(format!("{name}: узор двора — {}", self.motif_label(&motif)));
         }
-        if canvas == Canvas::Pot {
+        self.stats.lasting += u32::from(greasy && canvas != Canvas::Face);
+        if matches!(canvas, Canvas::Pot | Canvas::Seat(_)) {
+            self.stats.seats += u32::from(canvas != Canvas::Pot);
             self.deed(i, Deed::Adorn, None);
         }
+        true
+    }
+
+    /// Расписать столбик. Это уже не забава: знак ушедшего остаётся на свету.
+    fn adorn_post(&mut self, i: usize, hex: Hex, stain: Stain) -> bool {
+        let Some(motif) = self.grave_at(hex).map(|f| Motif([(f.mark, f.id); 3])) else { return false };
+        let paint = self.paint(Some(motif), stain, self.settlers[i].greasy, Canvas::Post(hex));
+        let named = self.grave_at(hex).map(|f| f.name);
+        let (Some(whose), true) = (named, self.apply(i, Canvas::Post(hex), paint)) else { return false };
+        let now = self.tick;
+        let s = &mut self.settlers[i];
+        s.feel(("знак ушедшего на столбике", 6.0), now + FEELING_TICKS);
+        s.speech = Some(("Пусть и твой знак останется", now + 60));
+        s.muse(now);
+        let name = s.name;
+        (self.stats.painted, self.stats.lasting, self.stats.posts) =
+            (self.stats.painted + 1, self.stats.lasting + 1, self.stats.posts + 1);
+        self.log(format!("{name}: столбик расписан, на нём знак — {whose}"));
+        self.deed(i, Deed::Adorn, None);
         true
     }
 }
@@ -410,7 +582,6 @@ mod tests {
     use super::*;
     use crate::lore::Source;
     use crate::settler::Trait;
-    use crate::{Fruit, Hex};
 
     /// Двор с горшком, где все у огня и знают, что сок оставляет след.
     fn yard() -> World {
@@ -495,11 +666,11 @@ mod tests {
     #[test]
     fn juice_fades_soot_holds_and_water_washes_the_face() {
         let mut world = yard();
-        let whole = |w: &World, stain| w.paint(None, stain, Canvas::Pot).whole;
+        let whole = |w: &World, stain| w.paint(None, stain, false, Canvas::Pot).whole;
         assert!(whole(&world, Stain::Soot) > whole(&world, Stain::Sap));
         stain(&mut world, 0);
         assert!(world.adorn(0, Canvas::Pot) && world.adorn(0, Canvas::Face));
-        world.settlers[0].rinse_face();
+        world.settlers[0].rinse_paint();
         assert!(world.settlers[0].paint.is_none() && world.pot_paint().is_some());
         let whole = world.pot_paint().unwrap().whole;
         world.tick = 0;
@@ -509,6 +680,76 @@ mod tests {
         }
         assert!(world.pot_paint().is_none());
         assert!(world.settlers[0].motif.is_some(), "краска сошла, а узор помнят");
+    }
+
+    #[test]
+    fn grease_outlives_water_and_time_and_is_noticed_by_those_who_know_fat() {
+        let mut world = yard();
+        for s in &mut world.settlers {
+            s.truths.retain(|t| !matches!(t.0, Truth::OilBinds | Truth::Press | Truth::FatBurns));
+            (s.lore, s.senses) = (Vec::new(), Vec::new());
+        }
+        (world.settlers[0].stain, world.settlers[0].greasy) = (Some((Stain::Sap, u64::MAX)), true);
+        assert!(world.adorn(0, Canvas::Pot) && world.adorn(0, Canvas::Face));
+        world.settlers[0].rinse_paint();
+        assert!(world.settlers[0].paint.is_some(), "жирную вода не берёт");
+        world.tick = 0;
+        for _ in 0..1_000 {
+            world.tick += CHECK;
+            world.fade_paint();
+        }
+        assert!(world.pot_paint().is_some_and(|p| p.strength() == 1.0) && world.settlers[0].paint.is_none());
+        let cook = |w: &mut World| {
+            for _ in 0..300 {
+                w.tick += 1;
+                w.handle_pot(0, Action::Cook);
+            }
+            w.settlers[0].holds(Truth::OilBinds)
+        };
+        assert!(!cook(&mut world), "о жире ещё не знают: связать не с чем");
+        world.settlers[0].realize(Truth::Press, Source::Seen);
+        assert!(cook(&mut world));
+    }
+
+    #[test]
+    fn oil_goes_into_paint_only_from_plenty_and_the_dead_keep_their_mark() {
+        let mut world = yard();
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        let pos = Hex::new(2, 0);
+        let table = |paint| crate::Furniture {
+            pos,
+            piece: Piece::Table,
+            owner: None,
+            done: true,
+            make: crate::Make::Plank,
+            state: 1.0,
+            paint,
+        };
+        world.furniture = vec![table(None)];
+        world.settlers[0].realize(Truth::OilBinds, Source::Seen);
+        stain(&mut world, 0);
+        *world.stock_mut(Item::Oil) = OIL_KEPT;
+        let seat = Canvas::Seat(pos);
+        assert!(world.paint_steps(&world.settlers[0], seat).is_none(), "последнее масло — на свет");
+        *world.stock_mut(Item::Oil) = OIL_KEPT + 1;
+        let plan: Vec<Action> = world.plan(&world.settlers[0], Goal::Paint(seat)).unwrap().into();
+        let mix = plan.iter().position(|a| *a == Action::Grease);
+        assert!(mix.is_some_and(|k| k < plan.len() - 1) && plan.last() == Some(&Action::Paint(seat)), "{plan:?}");
+        world.settlers[0].carry = Some((Item::Oil, 1));
+        assert!(world.mix_grease(0) && world.settlers[0].carry.is_none());
+        assert!(world.adorn(0, seat) && world.furniture[0].paint.is_some_and(|p| p.greasy));
+        // Столбик: посередине знак того, кого уже нет.
+        let dead = world.settlers[1].id;
+        let gone = world.settlers.remove(1);
+        world.mourn(gone);
+        let grave = Hex::new(0, 2);
+        let fallen = world.fallen.iter_mut().find(|f| f.id == dead).unwrap();
+        (fallen.grave, fallen.mourned) = (Some(grave), true);
+        let mark = fallen.mark;
+        assert!(world.adorn(0, Canvas::Post(grave)));
+        assert_eq!(world.grave_at(grave).unwrap().paint.unwrap().motif.unwrap().0[1], (mark, dead));
     }
 
     #[test]

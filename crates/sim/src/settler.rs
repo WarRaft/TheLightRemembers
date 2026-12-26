@@ -498,7 +498,8 @@ impl Goal {
     /// Место, которое незачем занимать двоим.
     pub fn target(self) -> Option<Hex> {
         match self {
-            Goal::Gather(_, h)
+            Goal::Paint(crate::Canvas::Seat(h) | crate::Canvas::Post(h))
+            | Goal::Gather(_, h)
             | Goal::Probe(_, _, h)
             | Goal::Fell(h)
             | Goal::Refuel(h)
@@ -994,6 +995,8 @@ pub struct Settler {
     pub(crate) senses: Vec<crate::Sense>,
     /// Чем испачканы пальцы и до какого тика.
     pub stain: Option<(crate::Stain, u64)>,
+    /// Краска на пальцах жирная.
+    pub greasy: bool,
     /// Краска на лице и узор двора, каким его помнит.
     pub paint: Option<crate::Paint>,
     pub motif: Option<crate::Motif>,
@@ -1161,6 +1164,7 @@ impl Settler {
             relish: None,
             senses: Vec::new(),
             stain: None,
+            greasy: false,
             paint: None,
             motif: None,
             ate_at: None,

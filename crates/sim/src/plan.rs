@@ -105,6 +105,8 @@ pub enum Action {
     Unsoak(Fruit, u32),
     /// Расписать: краска уже на пальцах.
     Paint(crate::Canvas),
+    /// Замешать краску на пальцах с маслом.
+    Grease,
     /// Закопать вещь и раскопать закопанное.
     Hoard(Item, u32, Hex),
     Unhoard(Hex),
@@ -444,7 +446,7 @@ impl Sketch<'_> {
             Action::Rig(_) => self.rope = false,
             Action::Cast(_) => self.soft = false,
             Action::Lay(_, n, _) | Action::Hoard(_, n, _) => self.spend(n),
-            Action::Sow(..) => self.spend(1),
+            Action::Sow(..) | Action::Grease => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Whittle => (self.wedge, self.stick) = (true, false),
             Action::Stretch => {
@@ -537,7 +539,10 @@ impl Action {
             Action::TakeDown(_) | Action::Unsoak(..) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
                 vec![Fact::HandsFree, by_fire]
             }
-            Action::Paint(_) => vec![Fact::HandsFree, by_fire],
+            Action::Paint(canvas) => {
+                vec![Fact::HandsFree, canvas.place().map_or(by_fire, |hex| Fact::Near(hex, 1))]
+            }
+            Action::Grease => vec![Fact::Holding(Item::Oil, 1), by_fire],
             Action::Hoard(item, n, hex) => vec![Fact::Holding(item, n), Fact::Near(hex, 1)],
             Action::Unearth(hex) | Action::Unmount(hex) | Action::Unhoard(hex) => {
                 vec![Fact::HandsFree, Fact::Near(hex, 1)]
@@ -649,6 +654,7 @@ impl Action {
             | Action::Unsoak(..)
             | Action::Hoard(..)
             | Action::Paint(_)
+            | Action::Grease
             | Action::Unhoard(_)
             | Action::Broach(_)
             | Action::Quaff(_)
@@ -745,6 +751,7 @@ impl Action {
             Action::Unearth(_) | Action::Unhoard(_) => "раскапывать",
             Action::Hoard(..) => "закапывать",
             Action::Paint(_) => "расписывать",
+            Action::Grease => "замешивать",
             Action::TakeDown(_) => "снимать",
             Action::Unsoak(..) => "вынимать",
             Action::Broach(_) => "открывать",
@@ -886,7 +893,13 @@ impl Action {
             Action::Brood => String::new(),
             Action::Unearth(_) => "остывшую кучу".into(),
             Action::Hoard(item, ..) => item.label(),
+            Action::Paint(crate::Canvas::Seat(h))
+                if world.furniture_at(h).is_some_and(|f| f.piece == crate::Piece::Table) =>
+            {
+                "стол".into()
+            }
             Action::Paint(canvas) => canvas.label().into(),
+            Action::Grease => "краску на масле".into(),
             Action::Unhoard(_) => "закопанное".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Unsoak(..) => "плоды из воды".into(),

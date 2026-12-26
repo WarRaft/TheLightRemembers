@@ -52,6 +52,9 @@ pub struct Fallen {
     pub(crate) choir: u32,
     /// Когда у огня в последний раз пели об этом человеке.
     pub(crate) sung_at: Option<u64>,
+    /// Каким знаком метил вещи и чем расписан столбик.
+    pub(crate) mark: crate::Mark,
+    pub paint: Option<crate::Paint>,
 }
 
 impl Fallen {
@@ -124,6 +127,8 @@ impl World {
             self.unresolved(i, dead.id);
         }
         // В память остаётся самая крепкая вещь.
+        let own = dead.motif.and_then(|m| m.0.into_iter().find(|x| x.1 == dead.id)).map(|x| x.0);
+        let mark = own.unwrap_or_else(|| dead.mark_for(None));
         let mut garments = dead.garments;
         garments.sort_by(|a, b| b.state.total_cmp(&a.state));
         let keepsake = garments.into_iter().next().map(|g| Garment { memory: g.memory.or(Some(dead.name)), ..g });
@@ -139,6 +144,8 @@ impl World {
             song: None,
             choir: 0,
             sung_at: None,
+            mark,
+            paint: None,
             keepsake,
         });
     }

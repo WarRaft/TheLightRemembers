@@ -1563,6 +1563,7 @@ impl View {
                     cane(vec2(x, 0.22), vec2(x * 1.08, 0.02), 0.06);
                 }
                 rods(0.40, &[0.36, 0.30, 0.24], 0.07);
+                self.lay_pattern(pen, vec2(0.0, 0.31), (0.20, 0.050), f, board, look);
             }
             Piece::Table if f.make == Make::Cane => {
                 for x in [-0.60, 0.60] {
@@ -1570,6 +1571,7 @@ impl View {
                     cane(vec2(x, 0.36), vec2(x * 1.04, -0.10), 0.08);
                 }
                 rods(0.78, &[0.72, 0.65, 0.58, 0.51, 0.44, 0.37], 0.08);
+                self.lay_pattern(pen, vec2(0.0, 0.425), (0.34, 0.050), f, board, look);
                 self.lay_table(world, *pen, look, f.pos);
             }
             Piece::Bed if f.make == Make::Grass => {
@@ -1604,6 +1606,7 @@ impl View {
                 }
                 slab(0.42, 0.20, 0.25, plank);
                 slab(0.42, 0.25, 0.36, board);
+                self.lay_pattern(pen, vec2(0.0, 0.305), (0.20, 0.042), f, board, look);
             }
             Piece::Table => {
                 for x in [-0.60, 0.60] {
@@ -1615,6 +1618,7 @@ impl View {
                 for y in [0.49, 0.61] {
                     pen.limb(vec2(-0.74, y), vec2(0.74, y), 0.012, plank);
                 }
+                self.lay_pattern(pen, vec2(0.0, 0.425), (0.34, 0.050), f, board, look);
                 self.lay_table(world, *pen, look, f.pos);
             }
             Piece::Bed => {
@@ -1632,6 +1636,20 @@ impl View {
                 }
                 self.lay_blanket(world, pen, f, look);
             }
+        }
+    }
+
+    /// Узор по ближнему краю: миски и руки его не закрывают.
+    fn lay_pattern(&self, pen: &Pen, at: Vec2, size: (f32, f32), f: &Furniture, ground: Color, look: Look) {
+        if let Some(p) = f.paint {
+            let mut ground = ground;
+            if f.make == Make::Cane {
+                // Узлы под краской зачищены.
+                ground = look.paint(Color::new(0.72, 0.74, 0.42, 1.0));
+                let half = vec2(1.35 * size.0, 0.0);
+                pen.limb(at - half, at + half, 2.6 * size.1, ground);
+            }
+            produce::pattern(pen, at, size, &p, ground, look);
         }
     }
 
@@ -1686,6 +1704,10 @@ impl View {
                 let tilt = noise::hash01(83, fallen.id as i64, k as i64, 0) * 0.10 - 0.05;
                 let y = 0.28 + 0.085 * k as f32;
                 pen.limb(vec2(-0.085, y - tilt), vec2(0.005, y + tilt), 0.022, dark);
+            }
+            if let Some(p) = fallen.paint {
+                // Один знак самого ушедшего, под зарубками имени.
+                produce::token(pen, vec2(-0.04, 0.165), 0.056, &p, fallen.id, lit, look);
             }
             pen.shape(&[vec2(-0.32, 0.92), vec2(-0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], lit);
             pen.shape(&[vec2(0.32, 0.92), vec2(0.26, 0.86), vec2(0.0, 1.16), vec2(0.0, 1.27)], wood);
@@ -1898,6 +1920,7 @@ impl View {
             | Action::Cull(_, h)
             | Action::Sink(h)
             | Action::Hoard(_, _, h)
+            | Action::Paint(tlr_sim::Canvas::Seat(h) | tlr_sim::Canvas::Post(h))
             | Action::Unhoard(h)
             | Action::Rig(h)
             | Action::Dedicate(h)
