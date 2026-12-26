@@ -780,6 +780,63 @@ pub fn blade(pen: &Pen, at: Vec2, dir: Vec2, r: f32, ore: Ore, wear: f32, look: 
     glint(pen, tip[0], 0.45 * r, ore.index() as f32, look);
 }
 
+/// Застывшая лужица металла.
+pub fn puddle(pen: &Pen, at: Vec2, r: f32, ore: Ore, look: Look) {
+    let (body, look) = (tone(ore), look.pure());
+    let blob = |k: f32, up: f32, c: Color| {
+        for (x, y, w) in [(0.0, 0.0, 1.0), (0.75, 0.10, 0.50), (-0.70, -0.12, 0.42)] {
+            pen.oval(at + vec2(x, y + up) * r, vec2(w, 0.42 * w) * r * k, look.paint(c));
+        }
+    };
+    blob(1.0, 0.0, darker(body, 0.68));
+    blob(0.80, 0.07, body);
+    glint(pen, at + vec2(-0.2, 0.14) * r, 0.40 * r, ore.index() as f32, look);
+}
+
+/// Подвеска: капля того же цвета и узора, что и руда. `at` — её ушко.
+pub fn pendant(pen: &Pen, at: Vec2, r: f32, ore: Ore, look: Look) {
+    let c = at - vec2(0.0, 1.35 * r);
+    let drop =
+        [vec2(0.0, 1.35), vec2(0.62, 0.35), vec2(0.70, -0.35), vec2(0.0, -0.95), vec2(-0.70, -0.35), vec2(-0.62, 0.35)];
+    let paint = look.pure();
+    pen.shape(&drop.map(|p| c + p * r), paint.paint(tone(ore)));
+    pen.shape(
+        &[c + drop[0] * r, c + drop[1] * r, c + drop[2] * r, c + drop[3] * r],
+        paint.paint(darker(tone(ore), 0.72)),
+    );
+    grain(pen, ore, c - vec2(0.0, 0.1 * r), vec2(0.0, 1.0), 0.75 * r, look);
+    glint(pen, c + vec2(-0.25, 0.35) * r, 0.7 * r, 3.0 + ore.index() as f32, look);
+}
+
+/// Бубенец: круглый, с прорезью и язычком. `at` — ушко, `swing` — наклон.
+pub fn bell(pen: &Pen, at: Vec2, r: f32, ore: Ore, swing: f32, look: Look) {
+    let paint = look.pure();
+    let (down, side) = (vec2(swing.sin(), -swing.cos()), vec2(swing.cos(), swing.sin()));
+    let c = at + down * 1.15 * r;
+    pen.dot(at + down * 0.12 * r, 0.24 * r, paint.paint(darker(tone(ore), 0.62)));
+    pen.dot(c, r, paint.paint(darker(tone(ore), 0.72)));
+    pen.dot(c - side * 0.14 * r - down * 0.10 * r, 0.80 * r, paint.paint(tone(ore)));
+    grain(pen, ore, c - down * 0.30 * r, down, 0.62 * r, look);
+    let dark = look.paint(Color::new(0.10, 0.08, 0.10, 1.0));
+    pen.limb(c - side * 0.62 * r + down * 0.34 * r, c + side * 0.62 * r + down * 0.34 * r, 0.18 * r, dark);
+    pen.dot(c + down * 0.42 * r, 0.20 * r, dark);
+    glint(pen, c - side * 0.35 * r - down * 0.4 * r, 0.55 * r, 5.0 + ore.index() as f32, look);
+}
+
+/// Бубенец на верёвке между двумя колышками. Начало — середина гекса.
+pub fn bell_cord(pen: &Pen, ore: Ore, swing: f32, look: Look) {
+    let wood = look.paint(Color::new(0.45, 0.28, 0.17, 1.0));
+    let cord = look.paint(Color::new(0.72, 0.60, 0.38, 1.0));
+    for x in [-0.55, 0.55] {
+        pen.limb(vec2(x, -0.12), vec2(x * 0.96, 0.62), 0.07, wood);
+        pen.dot(vec2(x * 0.96, 0.54), 0.05, cord);
+    }
+    let mid = vec2(0.06 * swing, 0.43);
+    pen.limb(vec2(-0.53, 0.54), mid, 0.028, cord);
+    pen.limb(mid, vec2(0.53, 0.54), 0.028, cord);
+    bell(pen, mid, 0.115, ore, swing, look);
+}
+
 /// Тесло: лезвие поперёк палки.
 pub fn adze(pen: &Pen, butt: Vec2, dir: Vec2, k: f32, ore: Ore, wear: f32, look: Look) {
     let side = vec2(dir.y, -dir.x);
@@ -817,6 +874,10 @@ pub fn belt(pen: &Pen, s: &Settler, look: Look) {
     }
     if let Some(ore) = s.blade {
         blade(pen, vec2(0.20, 0.50), vec2(0.0, -1.0), 0.08, ore, 0.0, look);
+    }
+    if let Some(made) = s.casting {
+        let at = vec2(-0.17, 0.59);
+        if made.bell { bell(pen, at, 0.06, made.ore, 0.0, look) } else { pendant(pen, at, 0.06, made.ore, look) }
     }
     if s.has_rope {
         rope(pen, vec2(-0.02, 0.52), 0.065, look);
@@ -1228,6 +1289,26 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 pen.dot(at + vec2(0.015 * (k as f32 - 1.0), y), 0.026 + 0.008 * k as f32, paint(0.62, 0.60, 0.58));
             }
             fruit(pen, at + vec2(right, -0.02), 0.05, PLUM, look);
+        }
+        // Лужица металла — и подвеска из неё.
+        Note::Truth(Truth::Casts) => {
+            puddle(pen, at + vec2(left, 0.0), 0.075, ANY, look);
+            pendant(pen, at + vec2(right, 0.085), 0.065, ANY, look);
+        }
+        // Бубенец и расходящийся звон.
+        Note::Truth(Truth::Rings) => {
+            bell(pen, at + vec2(left, 0.08), 0.065, ANY, 0.0, look);
+            for (x, h) in [(-0.02, 0.03), (0.03, 0.05), (0.08, 0.07)] {
+                pen.limb(at + vec2(x, -h), at + vec2(x + 0.012, h), 0.012, brown);
+            }
+        }
+        // Бубенец — и глаза в темноте.
+        Note::Truth(Truth::BellGuards) => {
+            bell(pen, at + vec2(left, 0.08), 0.065, ANY, 0.35, look);
+            pen.dot(at + vec2(right, 0.0), 0.085, paint(0.08, 0.06, 0.12));
+            for x in [-0.03, 0.03] {
+                pen.dot(at + vec2(right + x, 0.012), 0.014, paint(0.95, 0.90, 0.70));
+            }
         }
         // Кусок коры с зарубками — и голова, что их помнит.
         Note::Truth(Truth::Writing) => {

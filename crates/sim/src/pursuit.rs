@@ -81,6 +81,8 @@ impl Pursuit {
             | Goal::Build(_)
             | Goal::Forge
             | Goal::Haft
+            | Goal::Cast(_)
+            | Goal::Rig(_)
             | Goal::Whittle
             | Goal::Stretch
             | Goal::Shift(_)
@@ -91,6 +93,7 @@ impl Pursuit {
             | Goal::Gathering
             | Goal::Quaff
             | Goal::Treat(_)
+            | Goal::Bestow(_)
             | Goal::Nurse(..)
             | Goal::Cure(..)
             | Goal::Complain(_)

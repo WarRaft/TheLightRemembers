@@ -34,6 +34,8 @@ pub struct Side {
     pub smoky: bool,
     /// Что лежит в яме, если она есть.
     pub pit: Option<(Hex, Vec<(tlr_sim::Fruit, u32)>)>,
+    /// Мягкая руда, застывшая лужицей.
+    pub spill: Option<tlr_sim::Ore>,
     pub smoke: Smoke,
     pub coaled: bool,
 }
@@ -65,6 +67,7 @@ impl Side {
             lidded: world.lidded(),
             smoky: world.smoky(),
             pit: world.pit().map(|p| (p.pos, world.pit_fruit())),
+            spill: world.spill(),
             smoke: world.smoke(),
             coaled: world.coaled(),
         }

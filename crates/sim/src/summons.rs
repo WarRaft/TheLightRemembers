@@ -54,11 +54,28 @@ pub enum Debt {
     Thanks,
 }
 
-/// Еда, оставленная духу у кромки света.
+/// Что оставляют духу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gift {
+    Food(Item),
+    /// Подвеска из этой руды.
+    Charm(crate::Ore),
+}
+
+impl Gift {
+    pub fn label(self) -> String {
+        match self {
+            Gift::Food(item) => item.label(),
+            Gift::Charm(_) => "подвеска".into(),
+        }
+    }
+}
+
+/// Дар, оставленный духу у кромки света.
 #[derive(Clone, Copy, Debug)]
 pub struct Offering {
     pub hex: Hex,
-    pub item: Item,
+    pub gift: Gift,
     pub by: u32,
     pub why: Debt,
     pub(crate) until: u64,
@@ -262,7 +279,7 @@ impl World {
     }
 
     /// Дар кладут на самой кромке, где свет уже кончается.
-    fn altar(&self, s: &Settler) -> Option<Hex> {
+    pub(crate) fn altar(&self, s: &Settler) -> Option<Hex> {
         let rim = |h: &Hex| h.neighbors().iter().any(|n| !self.is_safe(*n));
         let bare = |h: &Hex| self.tiles.get(h).is_some_and(|t| t.plain() && t.heap.is_empty()) && !self.built_on(*h);
         let taken = |h: &Hex| self.offerings.iter().any(|o| o.hex == *h);
@@ -342,20 +359,28 @@ impl World {
 
     /// Положил дар у кромки.
     pub(crate) fn lay_offering(&mut self, i: usize, item: Item, hex: Hex) -> bool {
-        let waits = self.law(Law::GiftWaits) as u64;
         let s = &mut self.settlers[i];
-        let (Some((have, n)), Some(why)) = (s.carry, s.owes) else { return false };
-        if have != item {
+        let Some((have, n)) = s.carry else { return false };
+        if have != item || s.owes.is_none() {
             return false;
         }
         s.carry = (n > 1).then_some((item, n - 1));
+        self.lay_gift(i, Gift::Food(item), hex)
+    }
+
+    /// Что бы ни положили, ждут от этого одного и того же.
+    pub(crate) fn lay_gift(&mut self, i: usize, gift: Gift, hex: Hex) -> bool {
+        let waits = self.law(Law::GiftWaits) as u64;
+        let s = &mut self.settlers[i];
+        let Some(why) = s.owes else { return false };
         s.owes = None;
         let (by, name) = (s.id, s.name);
-        self.offerings.push(Offering { hex, item, by, why, until: self.tick + waits });
+        self.offerings.push(Offering { hex, gift, by, why, until: self.tick + waits });
         self.stats.offered += 1;
         let what =
             if why == Debt::Fear { "задобрить духа" } else { "поблагодарить духа" };
-        self.log(format!("{name}: еда у кромки, чтобы {what}"));
+        let thing = if let Gift::Food(_) = gift { "еда" } else { "подвеска" };
+        self.log(format!("{name}: {thing} у кромки, чтобы {what}"));
         true
     }
 
@@ -363,7 +388,7 @@ impl World {
     pub fn accept(&mut self, hex: Hex) -> bool {
         let Some(k) = self.offerings.iter().position(|o| o.hex == hex) else { return false };
         let gift = self.offerings.remove(k);
-        let by = self.law(Law::GiftPleases);
+        let by = self.law(Law::GiftPleases) * self.worth_of(gift.gift);
         self.answered(gift, by, "дух принял дар", 6.0);
         self.stats.accepted += 1;
         true
@@ -429,7 +454,8 @@ impl World {
         self.offerings = waiting;
         for gift in taken {
             // Взяла тьма, но с виду — принял дух.
-            self.answered(gift, self.law(Law::GiftPleases), "дух принял дар", 6.0);
+            let by = self.law(Law::GiftPleases) * self.worth_of(gift.gift);
+            self.answered(gift, by, "дух принял дар", 6.0);
         }
         for gift in spurned {
             self.answered(gift, -0.5 * self.law(Law::GiftPleases), "дух не взял дар", -4.0);

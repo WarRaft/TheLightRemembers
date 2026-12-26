@@ -400,6 +400,14 @@ pub enum Goal {
     Cover,
     /// Положить в костёр дёрн, чтобы дымил.
     Smother,
+    /// Отлить подвеску или, если `true`, бубенец.
+    Cast(bool),
+    /// Повесить бубенец на краю двора.
+    Rig(Hex),
+    /// Подарить подвеску.
+    Bestow(u32),
+    /// Отдать подвеску духу.
+    Dedicate(Hex),
     /// Повесить траву сушиться у огня.
     Hang(Herb),
     /// Показать человеку траву и сказать, от чего она.
@@ -493,6 +501,7 @@ impl Goal {
             | Goal::Char(h)
             | Goal::Dump(h)
             | Goal::Sink(h)
+            | Goal::Rig(h)
             | Goal::Bury(_, h) => Some(h),
             _ => None,
         }
@@ -560,6 +569,9 @@ impl Goal {
                 | Goal::Stow(_)
                 | Goal::Cover
                 | Goal::Smother
+                | Goal::Cast(_)
+                | Goal::Rig(_)
+                | Goal::Bestow(_)
                 | Goal::Dump(_)
                 | Goal::Ferment
                 | Goal::Broach(_)
@@ -680,6 +692,11 @@ impl Goal {
             Goal::Stow(_) => "сложить плоды в яму",
             Goal::Cover => "накрыть горшок",
             Goal::Smother => "напустить дыма",
+            Goal::Cast(true) => "отлить бубенец",
+            Goal::Cast(false) => "отлить подвеску",
+            Goal::Rig(_) => "повесить бубенец",
+            Goal::Bestow(_) => "подарить подвеску",
+            Goal::Dedicate(_) => "отдать подвеску духу",
             Goal::Show(..) => "показать, чем лечить",
             Goal::Consult(_) => "спросить, чего хочет дух",
             Goal::Offer(..) => "оставить дар духу",
@@ -865,6 +882,9 @@ pub struct Settler {
     pub ore: Option<Ore>,
     pub blade: Option<Ore>,
     pub adze: Option<Ore>,
+    /// Подвеска на шее и отливка, которой ещё не нашли места.
+    pub charm: Option<crate::Charm>,
+    pub casting: Option<crate::Casting>,
     /// Износ, 0..1. Новый ещё надо суметь сделать.
     pub axe_wear: f32,
     pub wedge_wear: f32,
@@ -1051,6 +1071,8 @@ impl Settler {
             has_wedge: false,
             ore: None,
             blade: None,
+            charm: None,
+            casting: None,
             adze: None,
             axe_wear: 0.0,
             wedge_wear: 0.0,

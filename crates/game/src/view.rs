@@ -240,8 +240,12 @@ impl View {
         shadow(p, z * 0.30);
         pen.trace(look.ink(), |pen| {
             pen.oval(vec2(0.0, 0.04), vec2(0.30, 0.13), look.paint(SLAB));
-            if let tlr_sim::Item::Fruit(f) = gift.item {
-                produce::fruit(pen, vec2(0.0, 0.22), produce::radius(f.size), f.kind, look);
+            match gift.gift {
+                tlr_sim::summons::Gift::Food(tlr_sim::Item::Fruit(f)) => {
+                    produce::fruit(pen, vec2(0.0, 0.22), produce::radius(f.size), f.kind, look)
+                }
+                tlr_sim::summons::Gift::Charm(ore) => produce::pendant(pen, vec2(0.0, 0.36), 0.13, ore, look),
+                _ => {}
             }
         });
     }
@@ -720,6 +724,7 @@ impl View {
             Body(&'a tlr_sim::Body),
             Tablet(&'a Tablet),
             Gift(&'a Offering),
+            Bell(&'a tlr_sim::Bell),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -788,6 +793,9 @@ impl View {
         }
         for o in world.offerings() {
             things.push((o.hex.to_plane().into(), Thing::Gift(o)));
+        }
+        for b in world.bells() {
+            things.push((b.pos.to_plane().into(), Thing::Bell(b)));
         }
         // Притаившуюся не видно: её выдаёт только тень дерева, которая лежит не так.
         for s in world.shades().iter().filter(|s| !s.hidden()) {
@@ -867,6 +875,14 @@ impl View {
                     let look = self.look(hex);
                     let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
                     pen.trace(look.ink(), |pen| produce::pit(pen, fruit, look));
+                }
+                Thing::Bell(b) => {
+                    let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
+                    // Отзвенев, ещё долго качается.
+                    let ago = world.since_ring(b).unwrap_or(f32::MAX);
+                    let swing = 0.05 * (self.time * 1.3 + b.pos.q as f32).sin()
+                        + 0.75 * (-ago / 2.5).exp() * (self.time * 11.0).sin();
+                    pen.trace(look.ink(), |pen| produce::bell_cord(pen, b.ore, swing, look));
                 }
                 Thing::Furniture(f) => self.draw_furniture(world, p, camera.zoom, f),
                 Thing::Grave(hex, f) => self.draw_grave(p, camera.zoom, hex, f),
@@ -1349,6 +1365,9 @@ impl View {
                     produce::lid(pen, vec2(-0.36, 0.02), 0.24, false, look)
                 }
             });
+        }
+        if let Some(ore) = side.spill {
+            pen.trace(look.ink(), |pen| produce::puddle(pen, vec2(0.62, -0.62), 0.17, ore, look));
         }
         // Вода в горшке парит, а вскипевшая стоит рядом в туесках.
         if side.water {
@@ -1836,7 +1855,8 @@ impl View {
                 | Action::Comfort(id)
                 | Action::Nurse(id, _)
                 | Action::Cure(id, ..)
-                | Action::Give(id),
+                | Action::Give(id)
+                | Action::Bestow(id),
             ) if s.work > 0 => Some(*id),
             _ => s.listening.map(|l| l.0),
         };
@@ -1855,6 +1875,8 @@ impl View {
             | Action::Wash(Some(h))
             | Action::Cull(_, h)
             | Action::Sink(h)
+            | Action::Rig(h)
+            | Action::Dedicate(h)
             | Action::Draw(_, _, h)
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)

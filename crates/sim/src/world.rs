@@ -315,6 +315,15 @@ pub struct Stats {
     pub stowed: u32,
     pub lids: u32,
     pub smoked: u32,
+    /// Литьё: сколько отлито, подарено и отдано духу, повешено и потеряно бубенцов, сколько раз звенели
+    /// и скольких звон не пустил во тьму.
+    pub cast: u32,
+    pub bestowed: u32,
+    pub dedicated: u32,
+    pub bells: u32,
+    pub bells_lost: u32,
+    pub rung: u32,
+    pub bell_saved: u32,
     /// Сколько раз спросили, кто умеет, и сколько раз после этого уступили умельцу.
     pub asked: u32,
     pub deferred: u32,
@@ -642,6 +651,7 @@ impl World {
         self.at_every_fire(World::dry);
         self.fade();
         self.besiege();
+        self.at_every_fire(World::jingle);
         for i in 0..self.settlers.len() {
             self.rehome(i);
             // Каждый судит и работает у своего костра.
@@ -3040,7 +3050,7 @@ mod tests {
 
     #[test]
     fn carved_knowledge_outlives_people() {
-        let mut world = wise(6);
+        let mut world = wise(10);
         // Здесь речь о досках: пусть тени к шуму будут равнодушны, как было, когда этот мир выбирали.
         world.hark = crate::hark::Hark::Deaf;
         until(&mut world, 40_000, "главное вырезано", |w| {
@@ -4280,6 +4290,137 @@ mod tests {
         (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
         assert!(!world.forge(0) && world.settlers[0].ore.is_none() && world.settlers[0].blade.is_none());
         assert!(world.settlers[0].knows_soft(ore) && !world.lacks_heat(&world.settlers[0]));
+    }
+
+    /// Двое у костра и мягкая руда, известная обоим.
+    fn foundry() -> (World, Ore) {
+        let mut world = pair_of([Trait::Careful, Trait::Curious], [Trait::Careful, Trait::Curious]);
+        world.sea = Sea { tide: Tide::Calm, until: 100_000, level: 0.0, strength: 1.0, count: 1 };
+        world.lamps[0].fuel = 40.0;
+        let ore = Ore::all()[4];
+        world.ores = Ores::only(ore, Fate::Soft);
+        for s in &mut world.settlers {
+            s.truths.retain(|t| !matches!(t.0, Truth::Casts | Truth::Rings | Truth::BellGuards));
+            (s.carry, s.torch, s.goal, s.owes) = (None, 0, Goal::Idle, None);
+        }
+        world.relight();
+        (world, ore)
+    }
+
+    fn bauble_goals(world: &World, i: usize) -> Vec<Goal> {
+        let mut options = Vec::new();
+        world.weigh_bauble(i, &mut options);
+        options.into_iter().map(|o| o.0).collect()
+    }
+
+    #[test]
+    fn a_frozen_spill_teaches_to_cast_and_a_pendant_goes_to_the_dear_one() {
+        let (mut world, ore) = foundry();
+        (world.settlers[0].ore, world.settlers[0].has_stone) = (Some(ore), true);
+        assert!(!world.forge(0) && world.spill() == Some(ore), "растеклась и застыла у огня");
+        assert!(bauble_goals(&world, 0).is_empty(), "не зная, не льют");
+        let mut n = 0;
+        while !world.settlers.iter().any(|s| s.holds(Truth::Casts)) {
+            world.tick = (world.tick / 400 + 1) * 400;
+            world.jingle();
+            n += 1;
+            assert!(n < 300);
+        }
+        world.settlers[0].realize(Truth::Casts, Source::Seen);
+        assert_eq!(bauble_goals(&world, 0), [Goal::Cast(false)]);
+        assert!(world.plan(&world.settlers[0], Goal::Cast(false)).is_some());
+        // Первую оставляет себе. Пустая внутри звенит, и тогда это бубенец.
+        while world.settlers[0].charm.is_none() {
+            world.tick += 1;
+            (world.yard.spill, world.settlers[0].casting) = (Some(ore), None);
+            world.settlers[0].truths.retain(|t| t.0 != Truth::Rings);
+            assert!(world.cast(0, false) && world.spill().is_none());
+        }
+        // Вторую дарит, если есть кому.
+        world.settlers[0].casting = Some(crate::Casting { ore, bell: false });
+        assert!(bauble_goals(&world, 0).is_empty(), "дарить пока некому");
+        world.change_bond(0, 1, 60.0);
+        let id = world.settlers[1].id;
+        assert_eq!(bauble_goals(&world, 0), [Goal::Bestow(id)]);
+        let bond = world.bond(0, 1);
+        assert!(world.bestow(0, id) && world.bond(0, 1) > bond);
+        assert_eq!(world.settlers[1].charm, Some(crate::Charm { ore, by: world.settlers[0].id }));
+        assert!(world.settlers[0].casting.is_none() && !world.bestow(0, id));
+    }
+
+    #[test]
+    fn nobody_walks_past_a_strange_shiny_stone() {
+        let (mut world, ore) = foundry();
+        let hex = world.settlers[0].pos.neighbors()[0];
+        let tile = world.tiles.get_mut(&hex).unwrap();
+        (tile.terrain, tile.vein) = (Terrain::Rock, Some(crate::Lode { ore, left: 3 }));
+        world.shades.clear();
+        (world.settlers[0].ore, world.settlers[0].has_stone) = (None, true);
+        world.stumble(0);
+        assert_eq!((world.settlers[0].ore, world.tiles[&hex].vein.unwrap().left), (Some(ore), 2));
+        // Знакомую мягкую берёт только тот, кто умеет лить.
+        world.assess(0, ore, true);
+        assert!(world.settlers[0].ore.is_none());
+        world.stumble(0);
+        assert!(world.settlers[0].ore.is_none());
+        world.settlers[0].realize(Truth::Casts, Source::Seen);
+        world.stumble(0);
+        assert_eq!(world.settlers[0].ore, Some(ore));
+    }
+
+    #[test]
+    fn a_pendant_pleases_the_spirit_more_than_food() {
+        let (mut world, ore) = foundry();
+        world.settlers[0].realize(Truth::Casts, Source::Seen);
+        world.settlers[0].owes = Some(crate::summons::Debt::Thanks);
+        world.settlers[0].casting = Some(crate::Casting { ore, bell: false });
+        let &[Goal::Dedicate(hex)] = bauble_goals(&world, 0).as_slice() else { panic!("не несёт духу") };
+        assert!(world.dedicate(0, hex) && world.settlers[0].owes.is_none() && world.settlers[0].casting.is_none());
+        let gift = world.offerings()[0];
+        assert_eq!(gift.gift, crate::summons::Gift::Charm(ore));
+        assert!(world.worth_of(gift.gift) > 1.2);
+        assert!(world.accept(hex) && world.settlers[0].esteem.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn a_bell_at_the_edge_of_the_yard_betrays_a_shade_and_a_sleepwalker() {
+        let (mut world, ore) = foundry();
+        world.settlers[0].realize(Truth::Casts, Source::Seen);
+        world.settlers[0].realize(Truth::Rings, Source::Seen);
+        world.settlers[0].has_rope = true;
+        world.settlers[0].casting = Some(crate::Casting { ore, bell: true });
+        let &[Goal::Rig(hex)] = bauble_goals(&world, 0).as_slice() else { panic!("не вешает") };
+        assert!(world.rig(0, hex) && world.built_on(hex) && !world.settlers[0].has_rope);
+        world.settlers[0].pos = hex;
+        world.shades.clear();
+        world.jingle();
+        assert_eq!(world.stats.rung, 0, "свои не задевают");
+        // Тень у верёвки: звон, решимость пропала, и понятно, зачем он.
+        world.tick += 1_000;
+        let mut shade = Shade::new(900, hex);
+        shade.nerve = 90.0;
+        world.shades.push(shade);
+        world.jingle();
+        assert_eq!((world.stats.rung, world.shades[0].nerve), (1, 0.0));
+        assert!(world.settlers[0].holds(Truth::BellGuards) && world.alarm() == Some(hex));
+        world.jingle();
+        assert_eq!(world.stats.rung, 1, "стоит и не шевелится — тихо");
+        world.knock(0);
+        assert!(world.alarm().is_none(), "отогнали");
+        // Уходящего во сне звон рано или поздно приводит в себя.
+        world.shades.clear();
+        let mut n = 0;
+        while world.stats.bell_saved == 0 {
+            world.tick += 1_000;
+            world.settlers[1].pos = Hex::ORIGIN;
+            world.jingle();
+            world.settlers[1].pos = hex;
+            world.settlers[1].spell = Some((crate::vigil::Spell::Dream, Hex::new(30, 0)));
+            world.jingle();
+            n += 1;
+            assert!(n < 60);
+        }
+        assert!(world.settlers[1].spell.is_none());
     }
 
     #[test]

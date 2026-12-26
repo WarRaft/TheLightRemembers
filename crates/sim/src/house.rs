@@ -260,6 +260,7 @@ impl World {
             && self.lamps.iter().all(|l| l.pos != hex)
             && !self.blocked(hex)
             && self.yards().all(|y| y.pit.as_ref().is_none_or(|p| p.pos != hex))
+            && self.bells().all(|b| b.pos != hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))
     }
 

@@ -571,8 +571,9 @@ impl World {
                 return false;
             }
             Fate::Soft => {
-                // Растеклась, и ковать больше нечего.
+                // Растеклась, и ковать больше нечего. Застывшая лужица остаётся блестеть у огня.
                 self.settlers[i].ore = None;
+                self.yard.spill = Some(ore);
                 self.assess(i, ore, true);
                 self.settlers[i].speech = Some(("Потекла, как вода!", self.tick + 40));
                 return false;

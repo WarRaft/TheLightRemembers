@@ -15,7 +15,7 @@ use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
 use crate::trust::INQUIRE_TICKS;
 use crate::world::{Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Fruit, Goal, Hex, Item, Lode, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
+use crate::{Action, Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
 pub(crate) const PICK_TICKS: u32 = 25;
 /// Копать дольше, чем срывать.
@@ -229,6 +229,41 @@ impl World {
                     return Going;
                 }
                 if self.sink(i, hex) { Done } else { Failed }
+            }
+            Action::Cast(bell) => {
+                if !labour(work, crate::bauble::CAST_TICKS) {
+                    return Going;
+                }
+                if self.cast(i, bell) { Done } else { Failed }
+            }
+            Action::Rig(hex) => {
+                if !labour(work, crate::bauble::RIG_TICKS) {
+                    return Going;
+                }
+                if self.rig(i, hex) { Done } else { Failed }
+            }
+            Action::Bestow(id) => {
+                let until = self.tick + crate::bauble::BESTOW_TICKS as u64;
+                if *work == 0 {
+                    self.settlers[i].speech = Some(("Это тебе. Для тебя и отливалось", until));
+                    let me = self.settlers[i].id;
+                    if let Some(o) = self.settlers.iter_mut().find(|o| o.id == id) {
+                        o.listening = Some((me, until + 2));
+                    }
+                }
+                if !labour(work, crate::bauble::BESTOW_TICKS) {
+                    return Going;
+                }
+                if self.bestow(i, id) { Done } else { Failed }
+            }
+            Action::Dedicate(hex) => {
+                if *work == 0 {
+                    self.settlers[i].speech = Some(("Гляди, дух, как блестит. Это тебе", self.tick + 60));
+                }
+                if !labour(work, crate::summons::OFFER_TICKS) {
+                    return Going;
+                }
+                if self.dedicate(i, hex) { Done } else { Failed }
             }
             Action::Take(item, n) | Action::Draw(item, n, _) => {
                 let below = matches!(action, Action::Draw(..));
@@ -1808,10 +1843,7 @@ impl World {
         let s = &mut self.settlers[i];
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         match (tool, thing) {
-            (Tool::Stone, Thing::Vein) => {
-                s.ore = tile.vein.map(|v| v.ore);
-                tile.vein = tile.vein.filter(|v| v.left > 1).map(|v| Lode { left: v.left - 1, ..v });
-            }
+            (Tool::Stone, Thing::Vein) => self.break_vein(i, hex),
             (Tool::Stone, Thing::Rock) => s.has_flake = true,
             (_, Thing::Rock) => s.has_stone = true,
             (Tool::Axe, Thing::Trunk) => {

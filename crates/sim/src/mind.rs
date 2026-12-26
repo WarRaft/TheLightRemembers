@@ -375,6 +375,7 @@ impl World {
             self.weigh_char(i, &mut options);
             self.weigh_spoil(i, &mut options);
             self.weigh_larder(i, &mut options);
+            self.weigh_bauble(i, &mut options);
             self.weigh_brew(i, &mut options);
             self.weigh_rhythm(i, &mut options);
             self.weigh_drum(i, &mut options);
@@ -694,7 +695,7 @@ impl World {
             || (s.holds(Truth::Blade)
                 && self.makes(s, Craft::Smithing)
                 && self.can_arm(s, Tool::Stone, rock)
-                && (s.ore.is_some_and(|o| !s.knows_burning(o) && self.hot_enough(s, o)) || vein()))
+                && (s.ore.is_some_and(|o| !s.knows_burning(o) && !s.knows_soft(o) && self.hot_enough(s, o)) || vein()))
     }
 
     /// Ближний голый ствол, с которого ещё не сняли кору.

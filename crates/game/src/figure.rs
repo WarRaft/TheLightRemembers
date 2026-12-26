@@ -313,6 +313,15 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
+    if let Some(charm) = s.charm {
+        // Подвеска висит ниже гнилушки знахаря, чтобы видно было обе.
+        let eye = vec2(0.02, if s.revered { 0.70 } else { 0.84 } + 0.005 * (t * 1.7).sin());
+        let cord = paint(Color::new(0.24, 0.17, 0.12, 1.0));
+        for side in [-0.10, 0.11] {
+            pen.limb(vec2(side, 1.0), eye, 0.020, cord);
+        }
+        produce::pendant(&pen, eye, 0.055, charm.ore, look);
+    }
     if s.revered {
         // Знахаря видно по гнилушке на шнурке: светится цветом духа.
         let cord = paint(Color::new(0.24, 0.17, 0.12, 1.0));
@@ -679,6 +688,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::Lay(..)
             | Action::Sow(..)
             | Action::Sink(_)
+            | Action::Cast(_)
+            | Action::Dedicate(_)
             | Action::Draw(..),
         ) if working => {
             let reach = (t * 6.0).sin() * 0.10;
@@ -809,7 +820,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         }
         // Сидит, протянув руку к больному.
         Some(Action::Nurse(_, Aid::Sit)) if working => (vec2(0.10, 0.56), vec2(0.46, 0.66 + 0.02 * (t * 1.2).sin())),
-        Some(Action::Give(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
+        Some(Action::Give(_) | Action::Bestow(_) | Action::Rig(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
         Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),
         Some(Action::Apologize(_)) if working => (vec2(0.06, 0.66), vec2(0.12, 0.64)),
         Some(action @ (Action::Talk(..) | Action::Pastime(_) | Action::Confront(_) | Action::Persuade(..)))

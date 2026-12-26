@@ -5,7 +5,7 @@
 //! они редки и прочны, выпадает один раз, при сотворении. Названий у них нет.
 
 use crate::lore::{Tool, Truth};
-use crate::{Hex, Settler, Thing, World, noise};
+use crate::{Goal, Hex, Settler, Thing, World, noise};
 
 const SIGHT: u32 = 4;
 
@@ -193,9 +193,9 @@ impl Settler {
         self.assay(ore).is_some_and(|a| a.nature == Fate::Soft)
     }
 
-    /// Кусок, из которого всё равно ничего не выковать, за поясом не носят.
+    /// Кусок, из которого всё равно ничего не выковать, за поясом не носят, пока не умеют лить.
     fn drop_soft(&mut self) {
-        if self.ore.is_some_and(|o| self.knows_soft(o)) {
+        if !self.holds(Truth::Casts) && self.soft_ore().is_some() {
             self.ore = None;
         }
     }
@@ -241,6 +241,28 @@ impl World {
         let spots =
             spots.filter(|x| s.knows_burning(x.2) == fuel && !s.knows_soft(x.2) && (fuel || self.hot_enough(s, x.2)));
         spots.min_by(|a, b| a.0.total_cmp(&b.0).then((a.1.q, a.1.r).cmp(&(b.1.q, b.1.r)))).map(|x| x.1)
+    }
+
+    /// Проходя мимо жилы, отбить от неё кусок: незнакомый — из любопытства, мягкий — если есть что отлить.
+    /// Специально за этим во тьму не ходят, а мимо блестящего не проходят.
+    pub(crate) fn chip(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        let able = s.has_stone && s.ore.is_none() && s.holds(Truth::Yields(Tool::Stone, Thing::Vein));
+        if !able || s.goal == Goal::Flee || self.threat_to(i).is_some() {
+            return;
+        }
+        let tempting = |o: Ore| s.assay(o).is_none() || (s.knows_soft(o) && self.casts_for(s));
+        let vein = |h: &Hex| self.tiles.get(h).and_then(|t| t.vein).is_some_and(|v| tempting(v.ore));
+        let Some(hex) = s.pos.neighbors().into_iter().find(vein) else { return };
+        self.break_vein(i, hex);
+        self.settlers[i].speech = Some(("Возьму с собой, вон как блестит", self.tick + 40));
+    }
+
+    /// Отколоть от жилы один кусок.
+    pub(crate) fn break_vein(&mut self, i: usize, hex: Hex) {
+        let Some(tile) = self.tiles.get_mut(&hex) else { return };
+        self.settlers[i].ore = tile.vein.map(|v| v.ore);
+        tile.vein = tile.vein.filter(|v| v.left > 1).map(|v| Lode { left: v.left - 1, ..v });
     }
 
     /// Видна ли на свету руда, о которой человек ещё ничего не знает.

@@ -162,7 +162,8 @@ impl World {
     /// Где дозорному встать: у лампы, которую пьют, а если тихо — дальше по кругу.
     pub(crate) fn duty(&self, s: &Settler) -> Option<(Goal, f32)> {
         let near = self.reachable(s.pos, false);
-        let drunk = self.shades.iter().find_map(|x| x.drinks).map(|h| h.to_plane());
+        // Лампу, которую пьют, видно, а о тени у двора скажет бубенец.
+        let drunk = self.shades.iter().find_map(|x| x.drinks).or(self.alarm()).map(|h| h.to_plane());
         let turn = (self.tick / 90) as f32 * std::f32::consts::FRAC_PI_3;
         let (x, y) = drunk.unwrap_or((turn.cos() * 8.5, turn.sin() * 8.5));
         let off = |h: &Hex| {
@@ -204,6 +205,7 @@ impl World {
             (shade.drinks, shade.calls) = (None, None);
             scared = true;
         }
+        self.quell(pos, KNOCK_RANGE);
         for s in self.settlers.iter_mut().filter(|s| s.asleep()) {
             s.feel(("сон под охраной", 4.0), now + FEELING_TICKS);
         }
@@ -302,7 +304,9 @@ impl World {
         // Вещь погибшего на плечах напоминает, что тьма лжёт.
         let keepsake = if s.garments.iter().any(|g| g.memory.is_some()) { 1.0 } else { 0.0 };
         let careful = if s.is(Trait::Careful) { 1.0 } else { 0.0 };
-        let odds = self.odds(Chance::Resist) * (s.courage() + wits + careful + keepsake);
+        // Подарок на шее напоминает о тех, кто у огня.
+        let token = if s.charm.is_some_and(|c| c.by != id) { 0.6 } else { 0.0 };
+        let odds = self.odds(Chance::Resist) * (s.courage() + wits + careful + keepsake + token);
         let resists = noise::hash01(self.seed ^ 79, now as i64, id as i64, 0) < odds;
         if resists {
             let s = &mut self.settlers[i];

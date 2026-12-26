@@ -40,7 +40,7 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
         } else {
             "В благодарность духу"
         };
-        lines.push(format!("Дар духу: {}", gift.item.label()));
+        lines.push(format!("Дар духу: {}", gift.gift.label()));
         lines.push(format!("От кого: {who}"));
         lines.push(format!("{why}. Правая кнопка — принять"));
     }
@@ -163,6 +163,15 @@ fn standing(world: &World, hex: Hex) -> Option<Lines> {
         let state = if n == 0 { "Пока пустая".into() } else { format!("Плодов внутри: {n}") };
         return Some(vec!["Прохладная яма".into(), state, "В глине холодно даже у костра".into()]);
     }
+    if let Some(bell) = world.bells().find(|b| b.pos == hex) {
+        let who = world.name_of(bell.by).unwrap_or("кто-то");
+        let why = if knows(world, Truth::BellGuards) {
+            "Зазвенит, если кто-то заденет верёвку"
+        } else {
+            "Повесили ради звона"
+        };
+        return Some(vec!["Бубенец".into(), format!("Чья работа: {who}"), why.into()]);
+    }
     if let Some(f) = world.furniture_at(hex) {
         let owner = f.owner.and_then(|id| world.person(id)).map(|p| p.name);
         let name = match f.make {
@@ -237,6 +246,9 @@ fn fire(world: &World, hex: Hex) -> Lines {
             }
             .into(),
         );
+    }
+    if let Some(ore) = world.spill() {
+        lines.push(format!("Рядом застыла лужицей руда: {}", ore.label()));
     }
     if !world.hanging().is_empty() {
         let drying = !world.sheaves().is_empty();

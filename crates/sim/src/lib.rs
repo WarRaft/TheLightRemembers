@@ -2,6 +2,7 @@
 //! Ничего не знает о графике и вводе.
 
 mod act;
+pub mod bauble;
 pub mod body;
 pub mod brew;
 pub mod bridge;
@@ -72,6 +73,7 @@ pub mod world;
 pub mod wound;
 pub mod yard;
 
+pub use bauble::{Bell, Casting, Charm};
 pub use body::Slots;
 pub use brew::Vat;
 pub use care::{Aid, Sap};

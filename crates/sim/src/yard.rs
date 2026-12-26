@@ -50,6 +50,9 @@ pub struct Yard {
     /// Накрыт ли горшок и до какого тика в костре чадит дёрн.
     pub(crate) lidded: bool,
     pub(crate) smoky_until: u64,
+    /// Мягкая руда, застывшая у огня, и бубенцы вокруг двора.
+    pub(crate) spill: Option<crate::Ore>,
+    pub(crate) bells: Vec<crate::Bell>,
     pub airing: Vec<Airing>,
     pub vats: Vec<Vat>,
     pub(crate) drum: Option<crate::drum::Drum>,
@@ -85,6 +88,8 @@ impl Yard {
             delved: 0,
             lidded: false,
             smoky_until: 0,
+            spill: None,
+            bells: Vec::new(),
             airing: Vec::new(),
             vats: Vec::new(),
             drum: None,

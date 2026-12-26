@@ -164,6 +164,10 @@ impl World {
         if !free || self.is_high() {
             return;
         }
+        // Незнакомый блестящий камень за поясом не даёт покоя: что с ним сделает огонь?
+        if smith && s.ore.is_some_and(|o| s.assay(o).is_none()) {
+            options.push((Goal::Forge, 0.34 + 0.25 * s.curiosity()));
+        }
         let works = [
             (bind, Goal::Bind, Craft::Binding),
             (wedge, Goal::Whittle, Craft::Wedging),
@@ -257,6 +261,9 @@ impl World {
             _ => return,
         };
         self.chance(i, truth, line, true);
+        if vein {
+            self.chip(i);
+        }
     }
 
     /// Дело сделано, а по пути вышло ещё что-то.

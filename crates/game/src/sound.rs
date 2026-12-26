@@ -110,6 +110,24 @@ fn sing(melody: Melody, pitch: f32, sway: u32) -> Vec<f32> {
     out
 }
 
+/// Бубенец: горошина часто бьётся о стенки, всё тише и реже.
+fn tinkle() -> Vec<f32> {
+    let mut out = vec![0.0; (1.4 * RATE) as usize];
+    let mut at = 0.0;
+    for k in 0..9 {
+        let own = noise::hash01(83, k, 0, 0);
+        let (loud, start) = (0.85f32.powi(k as i32) * (0.7 + 0.3 * own), (at * RATE) as usize);
+        for (n, cell) in out.iter_mut().skip(start).enumerate() {
+            let t = n as f32 / RATE;
+            let modes: [Mode; 3] = [(2_350.0, 0.50, 0.16), (3_720.0, 0.30, 0.10), (5_480.0, 0.16, 0.05)];
+            let body: f32 = modes.iter().map(|(f, a, d)| a * (-t / d).exp() * (TAU * f * t).sin()).sum();
+            *cell += loud * (t / 0.001).min(1.0) * body;
+        }
+        at += 0.055 + 0.012 * k as f32 + 0.02 * own;
+    }
+    out.iter().map(|c| (0.6 * c).tanh()).collect()
+}
+
 /// Упаковать отсчёты так, как их ждёт проигрыватель.
 fn wav(samples: &[f32]) -> Vec<u8> {
     let (size, rate) = (2 * samples.len() as u32, RATE as u32);
@@ -137,11 +155,14 @@ pub struct Band {
     recent: VecDeque<Sound>,
     until: f64,
     last: Option<(u32, u32)>,
+    /// Когда звенел последний услышанный бубенец.
+    rang: u64,
+    jingle: Option<Sound>,
 }
 
 impl Band {
     pub fn new() -> Self {
-        Self { recent: VecDeque::new(), until: 0.0, last: None }
+        Self { recent: VecDeque::new(), until: 0.0, last: None, rang: 0, jingle: None }
     }
 
     /// Сыграть то, что сейчас стучат. `near` — насколько стучащий близко к зрителю, 0..1.
@@ -212,6 +233,23 @@ impl Band {
         }
     }
 
+    /// Звон бубенца. Один и тот же звон дважды не играют.
+    pub async fn jingle(&mut self, world: &World, on: bool, closeness: impl Fn(tlr_sim::Hex) -> f32) {
+        let fresh = world.bells().filter_map(|b| b.rang_at.map(|at| (at, b.pos))).filter(|b| b.0 > self.rang);
+        let Some((at, pos)) = fresh.max_by_key(|b| b.0) else { return };
+        self.rang = at;
+        let near = closeness(pos);
+        if !on || near <= 0.0 {
+            return;
+        }
+        if self.jingle.is_none() {
+            self.jingle = load_sound_from_bytes(&wav(&tinkle())).await.ok();
+        }
+        if let Some(sound) = &self.jingle {
+            play_sound(sound, PlaySoundParams { looped: false, volume: 0.6 * near });
+        }
+    }
+
     pub fn hush(&mut self) {
         self.recent.drain(..).for_each(|s| stop_sound(&s));
         (self.until, self.last) = (0.0, None);
@@ -237,6 +275,13 @@ mod tests {
             assert!(loud(0.5, 0.6) > 0.1 && out.iter().all(|s| s.abs() <= 1.0));
             assert!(loud(SPAN + TAIL - 0.05, SPAN + TAIL) < 0.02, "без щелчка на стыке");
         }
+    }
+
+    #[test]
+    fn a_bell_rings_and_falls_silent() {
+        let out = tinkle();
+        let loud = |part: &[f32]| part.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(loud(&out[..4_000]) > 0.2 && loud(&out[out.len() - 2_000..]) < 0.02);
     }
 
     #[test]

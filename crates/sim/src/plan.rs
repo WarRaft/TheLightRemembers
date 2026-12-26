@@ -119,6 +119,14 @@ pub enum Action {
     Draw(Item, u32, Hex),
     /// Рыть яму.
     Sink(Hex),
+    /// Лить в ямку подвеску или, если `true`, бубенец.
+    Cast(bool),
+    /// Вешать бубенец.
+    Rig(Hex),
+    /// Дарить подвеску.
+    Bestow(u32),
+    /// Класть подвеску духу.
+    Dedicate(Hex),
     /// Показать траву и сказать, от чего она.
     Show(u32, crate::Herb, Ail),
     /// Положить дар духу.
@@ -252,6 +260,8 @@ enum Fact {
     Coal,
     Nugget,
     Bladed,
+    /// Мягкая руда при себе или лужицей у костра.
+    Molten,
     TorchLit,
     TorchOut,
     PotFilled,
@@ -317,6 +327,7 @@ struct Sketch<'a> {
     smith: bool,
     hafter: bool,
     nugget: bool,
+    soft: bool,
     coal: bool,
     blade: bool,
     adze: bool,
@@ -342,6 +353,7 @@ impl Sketch<'_> {
             Fact::Armed(Tool::Adze) => self.adze,
             Fact::Armed(Tool::Wedge) => self.wedge,
             Fact::Nugget => self.nugget,
+            Fact::Molten => self.soft,
             Fact::Coal => self.coal,
             Fact::Bladed => self.blade,
             Fact::Roped => self.rope,
@@ -390,7 +402,7 @@ impl Sketch<'_> {
             }
             Action::Extract(Tool::Hand, Thing::Rock, _) => self.stone = true,
             Action::Extract(Tool::Stone, Thing::Rock, _) => self.flake = true,
-            Action::Extract(Tool::Stone, Thing::Vein, _) => (self.nugget, self.coal) = (true, true),
+            Action::Extract(Tool::Stone, Thing::Vein, _) => (self.nugget, self.coal, self.soft) = (true, true, true),
             Action::Stoke => self.coal = false,
             Action::Forge => (self.nugget, self.blade) = (false, true),
             Action::Haft => (self.blade, self.stick, self.rope, self.adze) = (false, false, false, true),
@@ -415,6 +427,8 @@ impl Sketch<'_> {
                 self.spend(1);
                 self.rope = false;
             }
+            Action::Rig(_) => self.rope = false,
+            Action::Cast(_) => self.soft = false,
             Action::Lay(_, n, _) => self.spend(n),
             Action::Sow(..) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
@@ -478,6 +492,7 @@ impl Action {
             | Action::Comfort(id) => {
                 vec![Fact::Beside(Who::Person(id))]
             }
+            Action::Bestow(id) => vec![Fact::HandsFree, Fact::Beside(Who::Person(id))],
             Action::Give(id) | Action::Nurse(id, Aid::Drink(_) | Aid::Wash(_)) => vec![Fact::Beside(Who::Person(id))],
             // Насколько близко подсесть, решает цель.
             Action::Nurse(_, Aid::Sit) | Action::Cure(..) => vec![],
@@ -515,6 +530,9 @@ impl Action {
             Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), by_fire],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), by_fire],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, by_fire],
+            Action::Cast(_) => vec![Fact::Molten, Fact::Hot, Fact::HandsFree, by_fire],
+            Action::Rig(hex) => vec![Fact::Roped, Fact::HandsFree, Fact::Near(hex, 1)],
+            Action::Dedicate(hex) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Stoke => vec![Fact::Coal, Fact::ByStoke],
             // Топят в последнюю очередь: пока ходят за рудой, печь прогорела бы впустую.
             Action::Forge => vec![Fact::Nugget, Fact::Armed(Tool::Stone), Fact::HandsFree, Fact::Fired, Fact::ByForge],
@@ -584,9 +602,13 @@ impl Action {
             Action::Go { .. } | Action::Approach(_) | Action::Linger | Action::Settle(_) => Slots::LEGS,
             // Искать — значит идти и смотреть по сторонам.
             Action::Search(..) | Action::Attend(_) => Slots::LEGS.and(Slots::HEAD),
-            Action::Offer(..) | Action::Consult(_) | Action::Complain(_) | Action::Show(..) | Action::Plead(_) => {
-                Slots::ALL
-            }
+            Action::Offer(..)
+            | Action::Dedicate(_)
+            | Action::Bestow(_)
+            | Action::Consult(_)
+            | Action::Complain(_)
+            | Action::Show(..)
+            | Action::Plead(_) => Slots::ALL,
             Action::Take(..)
             | Action::Draw(..)
             | Action::Arm
@@ -613,6 +635,8 @@ impl Action {
             | Action::Sow(..)
             | Action::Bake(_)
             | Action::Forge
+            | Action::Cast(_)
+            | Action::Rig(_)
             | Action::Stoke
             | Action::Haft
             | Action::Refit(..)
@@ -704,6 +728,10 @@ impl Action {
             Action::Sow(..) => "сажать",
             Action::Bake(_) => "обжигать",
             Action::Forge => "ковать",
+            Action::Cast(_) => "отливать",
+            Action::Rig(_) => "вешать",
+            Action::Bestow(_) => "подарить",
+            Action::Dedicate(_) => "положить",
             Action::Stoke => "подбросить",
             Action::Haft => "насаживать",
             Action::Refit(_, _, Make::Plank) => "перебирать",
@@ -791,6 +819,10 @@ impl Action {
                 None => format!("точка {}, {}", to.q, to.r),
             },
             Action::Sink(_) => "яму".into(),
+            Action::Cast(false) => "подвеску".into(),
+            Action::Cast(true) | Action::Rig(_) => "бубенец".into(),
+            Action::Bestow(id) => format!("подвеску: {}", name(id)),
+            Action::Dedicate(_) => "подвеску духу".into(),
             Action::Take(item, n) | Action::Draw(item, n, _) => format!("{} ×{n}", item.label()),
             Action::Put(item, _, into) => {
                 let place = match into {
@@ -941,7 +973,8 @@ impl World {
             prospector: s.holds(Truth::Yields(Tool::Stone, Thing::Vein)),
             smith: s.holds(Truth::Blade) && self.makes(s, Craft::Smithing),
             hafter: s.holds(Truth::Adze),
-            nugget: s.ore.is_some_and(|o| !s.knows_burning(o)),
+            nugget: s.ore.is_some_and(|o| !s.knows_burning(o) && !s.knows_soft(o)),
+            soft: s.soft_ore().is_some() || self.yard.spill.is_some(),
             coal: s.ore.is_some_and(|o| s.knows_burning(o)),
             blade: s.blade.is_some(),
             adze: s.adze.is_some(),
@@ -1196,6 +1229,10 @@ impl World {
             Goal::Sink(_) | Goal::Stow(_) | Goal::Cover | Goal::Smother => {
                 vec![Fact::Done(self.larder_step(s, goal)?)]
             }
+            Goal::Cast(bell) => vec![Fact::Done(Action::Cast(bell))],
+            Goal::Rig(hex) => vec![Fact::Done(Action::Rig(hex))],
+            Goal::Bestow(id) => vec![Fact::Done(Action::Bestow(id))],
+            Goal::Dedicate(hex) => vec![Fact::Done(Action::Dedicate(hex))],
             Goal::Hang(herb) => {
                 let n = (self.stock(Item::Herb(herb)) + s.carried(Item::Herb(herb))).min(crate::herb::SPRIGS);
                 vec![Fact::Done(Action::Put(Item::Herb(herb), n, Into::Line))]
@@ -1366,7 +1403,10 @@ impl World {
             Fact::Coal if sketch.prospector => {
                 Action::Extract(Tool::Stone, Thing::Vein, self.nearest_lode(sketch.who, sketch.pos, true)?)
             }
-            Fact::Coal => return None,
+            Fact::Molten if sketch.prospector => {
+                Action::Extract(Tool::Stone, Thing::Vein, self.nearest_soft(sketch.who, sketch.pos)?)
+            }
+            Fact::Coal | Fact::Molten => return None,
             Fact::Nugget => return None,
             Fact::Armed(Tool::Stick) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
             Fact::Armed(_) => return None,

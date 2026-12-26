@@ -1263,12 +1263,20 @@ impl Hud {
             None => "Руки свободны".into(),
         };
         let carry = if s.foxfire > 0 { format!("{carry}, на груди гнилушка") } else { carry };
+        let carry = match s.charm {
+            Some(c) if c.by == s.id => format!("{carry}. На шее своя подвеска"),
+            Some(c) => format!("{carry}. На шее подвеска, подарок: {}", world.name_of(c.by).unwrap_or("кто-то")),
+            None => carry,
+        };
+        let small = 15.0 * (width / self.width(&carry, 15.0)).min(1.0);
         let things = [
             (s.has_axe, "топор"),
             (s.has_wedge, "клин"),
             (s.adze.is_some(), "тесло"),
             (s.blade.is_some(), "лезвие"),
             (s.ore.is_some(), "руда"),
+            (s.casting.is_some_and(|c| c.bell), "бубенец"),
+            (s.casting.is_some_and(|c| !c.bell), "подвеска"),
             (s.has_rope, "верёвка"),
             (s.has_flake, "скол"),
             (s.has_stone, "камень"),
@@ -1278,7 +1286,7 @@ impl Hud {
         let worn: Vec<&str> = things.into_iter().filter(|t| t.0).map(|t| t.1).collect();
         let belt = if worn.is_empty() { String::new() } else { format!("За поясом: {}", worn.join(", ")) };
         self.text(&belt, x, y + 74.0, 15.0, PALE);
-        self.text(&carry, x, y + 52.0, 15.0, PALE);
+        self.text(&carry, x, y + 52.0, small, PALE);
         let bed = match world.owned(s.id, Piece::Bed) {
             Some(bed) if bed.make == Make::Grass && bed.done => "Постель: лежанка из травы",
             Some(bed) if bed.make == Make::Cane => "Постель: кровать из бамбука",

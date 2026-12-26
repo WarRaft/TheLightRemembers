@@ -171,6 +171,11 @@ async fn main() {
             true => band.play(&world, speed, near).await,
             false => band.hush(),
         }
+        let near = |hex: tlr_sim::Hex| {
+            let away = (Vec2::from(hex.to_plane()) - camera.center).length();
+            (1.15 - away * camera.zoom / screen_width()).clamp(0.0, 1.0)
+        };
+        band.jingle(&world, hud.sound && speed > 0, near).await;
         next_frame().await
     }
 }

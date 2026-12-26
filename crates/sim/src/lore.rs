@@ -384,6 +384,12 @@ pub enum Truth {
     LidKeeps,
     /// Еда в дыму портится не так скоро.
     SmokeKeeps,
+    /// Растёкшийся металл застывает, какой была ямка.
+    Casts,
+    /// Отливка, пустая внутри, звенит.
+    Rings,
+    /// Бубенец на краю двора выдаёт того, кто прошёл мимо.
+    BellGuards,
     /// Знак на коре хранит знание: письменность.
     Writing,
     /// У дерева одна тень, хотя огней много: это притаилась тень.
@@ -406,7 +412,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 70] = [
+    pub const VITAL: [Truth; 73] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -469,6 +475,9 @@ impl Truth {
         Truth::ClayCool,
         Truth::LidKeeps,
         Truth::SmokeKeeps,
+        Truth::BellGuards,
+        Truth::Casts,
+        Truth::Rings,
         Truth::Writing,
         Truth::Lurker,
         Truth::DarkFeeds,
@@ -503,6 +512,8 @@ impl Truth {
                 | Truth::Press
                 | Truth::Lamp
                 | Truth::Char
+                | Truth::Casts
+                | Truth::Rings
                 | Truth::Dries
                 | Truth::Brew
                 | Truth::Drum
@@ -592,6 +603,9 @@ impl Truth {
             Truth::ClayCool => ("глина в глубине", "всегда холодная"),
             Truth::LidKeeps => ("похлёбка под крышкой", "киснет не так скоро"),
             Truth::SmokeKeeps => ("дым над едой", "гонит мух, и она лежит дольше"),
+            Truth::Casts => ("мягкий металл в ямке", "застывает, какой была ямка"),
+            Truth::Rings => ("отливка, пустая внутри", "звенит"),
+            Truth::BellGuards => ("бубенец на краю двора", "выдаёт, кто идёт мимо"),
             Truth::CareHeals => ("больной под присмотром", "выздоравливает скорее"),
             Truth::Writing => ("знак на коре", "хранит знание"),
             Truth::Lurker => ("одна тень у дерева", "там притаилась тень"),
