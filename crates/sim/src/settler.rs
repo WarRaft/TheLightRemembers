@@ -389,6 +389,8 @@ pub enum Goal {
     Beckon(Hex),
     /// Позвать кого-нибудь посветить на охоте: тень там не одна.
     Rally(u32),
+    /// Идти с факелом позади охотника.
+    Back(u32),
     /// Светить тому, у кого заняты обе руки.
     Escort(u32),
     /// Заправить лампу и накормить костёр.
@@ -712,6 +714,7 @@ impl Goal {
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
             Goal::Rally(_) => "позвать на охоту",
+            Goal::Back(_) => "посветить на охоте",
             Goal::Escort(_) => "посветить",
             Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
@@ -943,6 +946,8 @@ pub struct Settler {
     pub called_at: Option<u64>,
     /// Погоня за тенью, из которой ещё не вернулся на свет.
     pub(crate) chase: Option<crate::hunt::Chase>,
+    /// Когда уговор охотиться вдвоём был ещё в силе.
+    pub(crate) accord: Option<u64>,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
     /// Сколько снов увидено у этого костра.
@@ -1136,6 +1141,7 @@ impl Settler {
             listening: None,
             called_at: None,
             chase: None,
+            accord: None,
             spell: None,
             sleeps: 0,
             drowsy: false,

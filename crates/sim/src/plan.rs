@@ -196,6 +196,8 @@ pub enum Action {
     Beckon,
     /// Звать посветить на охоте.
     Rally,
+    /// Держаться с факелом позади охотника и подойти, когда понадобится свет.
+    Cover(u32),
     /// Поставить лампу или воткнуть факел.
     Build(Item, Hex),
     Craft(Piece, Hex),
@@ -487,6 +489,7 @@ impl Action {
             | Action::Peer
             | Action::Beckon
             | Action::Rally
+            | Action::Cover(_)
             | Action::Inquire(_)
             | Action::Haul(_)
             | Action::Bear(_)
@@ -719,7 +722,7 @@ impl Action {
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) => Slots::HEAD.and(Slots::LEGS),
-            Action::Haul(_) | Action::Bear(_) | Action::Struggle | Action::Fan => Slots::ALL,
+            Action::Haul(_) | Action::Bear(_) | Action::Struggle | Action::Fan | Action::Cover(_) => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
@@ -792,6 +795,7 @@ impl Action {
             Action::DouseTorch => "погасить",
             Action::Search(..) => "искать",
             Action::Beckon | Action::Rally => "звать",
+            Action::Cover(_) => "светить",
             Action::Build(Item::Lamp, _) => "ставить",
             Action::Build(..) => "втыкать",
             Action::Press(..) => "давить",
@@ -928,6 +932,7 @@ impl Action {
             }
             .into(),
             Action::Beckon | Action::Rally => "«посветите!»".into(),
+            Action::Cover(_) => "охотнику".into(),
             Action::Eat(Item::Stew(_)) => "похлёбку".into(),
             Action::Eat(item) | Action::Rub(item) => item.label(),
             Action::Sniff(fruit) => Item::Fruit(fruit).label(),
@@ -1363,6 +1368,7 @@ impl World {
             Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
             Goal::Beckon(hex) => vec![Fact::Near(hex, 0), Fact::Done(Action::Beckon)],
             Goal::Rally(_) => vec![Fact::Done(Action::Rally)],
+            Goal::Back(id) => vec![Fact::TorchLit, Fact::Done(Action::Cover(id))],
             Goal::Escort(id) => vec![Fact::Beside(Who::Person(id))],
             Goal::Refuel(hex) | Goal::Tend(hex) => {
                 let lamp = self.lamps.iter().find(|l| l.pos == hex)?;

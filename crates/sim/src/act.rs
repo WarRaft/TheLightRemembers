@@ -867,7 +867,7 @@ impl World {
             }
             Action::Rally => {
                 let (pos, now) = (self.settlers[i].pos, self.tick);
-                if self.lit_by_friend(&self.settlers[i]) {
+                if self.backed(&self.settlers[i]) || self.lit_by_friend(&self.settlers[i]) {
                     return Done;
                 }
                 if work.is_multiple_of(60) {
@@ -877,14 +877,31 @@ impl World {
                 }
                 // Кто-то уже зажигает или идёт — его дожидаются.
                 let me = self.settlers[i].id;
-                let coming = self.settlers.iter().any(|o| o.goal == Goal::Help(me) && o.pos.distance(pos) <= 12);
-                if !labour(work, if coming { 2 * RALLY_TICKS } else { RALLY_TICKS }) {
+                let coming = self.settlers.iter().any(|o| o.goal == Goal::Back(me) && o.pos.distance(pos) <= 12);
+                if !labour(work, if coming { 3 * RALLY_TICKS } else { RALLY_TICKS }) {
                     return Going;
                 }
                 let s = &mut self.settlers[i];
                 s.given_up.push((s.goal, now + crate::shade::REST));
                 s.speech = Some(("Один не пойду", now + 40));
                 Failed
+            }
+            Action::Cover(id) => {
+                let Some(at) = self.person(id).map(|o| o.pos).filter(|_| self.on_the_hunt(id)) else {
+                    return Done;
+                };
+                if self.settlers[i].torch == 0 {
+                    return Failed;
+                }
+                // Издалека, чтобы не спугнуть, а когда нужно — вплотную.
+                let close = self.needs_light_now(id);
+                if close && self.captive(id).is_some() && self.settlers[i].speech.is_none() {
+                    self.settlers[i].speech = Some(("Держи! Свечу!", self.tick + 30));
+                }
+                match self.go(i, at, if close { 1 } else { crate::hunt::BEHIND }) {
+                    Stuck => Stuck,
+                    _ => Going,
+                }
             }
             Action::PickUp(hex) => {
                 let Some(tile) = self.tiles.get_mut(&hex).filter(|t| t.pelts > 0) else {

@@ -3,6 +3,9 @@
 //! Осторожности никто не учит, она приходит от последствий. Погнался в темноту и вернулся ни с чем —
 //! понял, что далеко за ней не угнаться. Кинулась сбоку другая — понял, что где одна, там и ещё,
 //! и в следующий раз сперва осмотрится и позовёт кого-нибудь посветить.
+//!
+//! Вдвоём охотятся так: один идёт за тенью с пустыми руками, второй с факелом держится позади,
+//! чтобы не спугнуть её раньше времени, и подходит, когда тень поймана или друга схватили.
 
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
@@ -13,6 +16,13 @@ use crate::{Goal, Item, Settler, Shade, World};
 const AFTERMATH: u64 = 300;
 /// Докуда охотник видит других теней.
 const LOOK_AROUND: u32 = 8;
+/// На столько шагов держится позади охотника тот, кто светит, и с такого расстояния он ещё подмога.
+pub(crate) const BEHIND: u32 = 4;
+const BACKED: u32 = 6;
+/// Как далеко должна уйти тень, чтобы сговорившиеся махнули на неё рукой.
+const SLIPPED: u32 = 12;
+/// Столько тиков охотник переводит дух между делами, и уговор от этого не рвётся.
+const BREATH: u64 = 20;
 /// Откуда видно, что случилось с охотником.
 const WITNESS: u32 = 8;
 
@@ -34,11 +44,12 @@ impl World {
     pub(crate) fn hunts(&self, s: &Settler, shade: &Shade) -> Option<f32> {
         // Схваченного друга выручают без оглядки.
         let rescue = shade.grip.is_some();
-        let alone = !self.lit_by_friend(s) && !rescue;
+        let helped = self.lit_by_friend(s) || self.backed(s);
+        let alone = !helped && !rescue;
         if alone && s.holds(Truth::Pack) && self.has_company(s, shade) {
             return None;
         }
-        self.tempting(s, shade).filter(|_| !alone || !self.too_far_out(s))
+        self.tempting(s, shade, helped).filter(|_| !alone || !self.too_far_out(s))
     }
 
     /// Обжёгшийся на погоне один далеко от света не отходит.
@@ -53,13 +64,68 @@ impl World {
         self.shades.iter().any(|x| x.id != prey.id && x.held.is_none() && !x.burnt && !x.hidden() && near(x))
     }
 
-    /// Насколько эта тень по силам и нужна.
-    fn tempting(&self, s: &Settler, shade: &Shade) -> Option<f32> {
+    /// Стоит ли у охотника за спиной кто-то с факелом.
+    pub(crate) fn backed(&self, s: &Settler) -> bool {
+        let behind = |o: &Settler| o.goal == Goal::Back(s.id) && o.torch > 0 && o.pos.distance(s.pos) <= BACKED;
+        self.settlers.iter().any(behind)
+    }
+
+    /// Охотятся ли ещё вместе: пока уговор в силе, второй охотника не бросает и провожает до света.
+    pub(crate) fn on_the_hunt(&self, id: u32) -> bool {
+        self.person(id).is_some_and(|o| self.in_accord(o))
+    }
+
+    fn in_accord(&self, s: &Settler) -> bool {
+        matches!(s.goal, Goal::Rally(_)) || s.accord.is_some_and(|at| self.tick - at <= BREATH)
+    }
+
+    /// Уговор живёт, пока охотник зовёт, ловит, тащит, вырывается или ещё не вернулся на свет.
+    fn keep_accord(&mut self, i: usize, safe: bool) {
+        let kept = self.in_accord(&self.settlers[i]);
+        let s = &mut self.settlers[i];
+        let busy = !safe || matches!(s.goal, Goal::Catch(_) | Goal::Haul(_) | Goal::Struggle);
+        if matches!(s.goal, Goal::Rally(_)) || kept && busy {
+            s.accord = Some(self.tick);
+        } else if !kept {
+            s.accord = None;
+        }
+    }
+
+    /// Нужен ли охотнику свет вплотную: он держит тень, его самого схватили или к нему крадётся другая.
+    pub(crate) fn needs_light_now(&self, id: u32) -> bool {
+        let Some(o) = self.person(id) else { return false };
+        let prey = match o.goal {
+            Goal::Catch(prey) => Some(prey),
+            _ => None,
+        };
+        let creeps = |x: &Shade| {
+            Some(x.id) != prey
+                && x.held.is_none()
+                && !x.burnt
+                && !x.hidden()
+                && x.scare == 0
+                && x.pos.distance(o.pos) <= 3
+        };
+        let out = !self.is_safe(o.pos);
+        self.captive(id).is_some() || self.gripped(id).is_some() || out && self.shades.iter().any(creeps)
+    }
+
+    /// Чем занят тот, кто вызвался светить: держится за охотником, а схваченного отбивает.
+    pub(crate) fn still_backing(&self, s: &Settler) -> Option<Goal> {
+        let Goal::Back(id) = s.goal else { return None };
+        let able = s.health > 50.0 && (s.torch > self.way_back(s.pos) || self.is_safe(s.pos));
+        if !able || !self.on_the_hunt(id) {
+            return None;
+        }
+        Some(self.gripped(id).filter(|_| s.torch > 0).map_or(s.goal, |x| Goal::Fight(x.id)))
+    }
+
+    /// Насколько эта тень по силам и нужна. `helped` — светит ли кто-нибудь: растопить её поможет факел.
+    fn tempting(&self, s: &Settler, shade: &Shade, helped: bool) -> Option<f32> {
         if !s.holds(Truth::LightMelts) || s.carry.is_some() {
             return None;
         }
         let edge = s.might() / shade.might;
-        let lit = self.lit_by_friend(s);
         // Вдвое медленнее обычного шага, и надо успеть, пока тьма не забрала самого.
         let steps = self.haven(s.pos).map_or(u32::MAX, |h| h.distance(s.pos));
         let close = steps < 10;
@@ -67,7 +133,7 @@ impl World {
         if steps > 14 {
             return None;
         }
-        if !(lit || (close && edge > 1.0)) {
+        if !(helped || (close && edge > 1.0)) {
             return None;
         }
         let pelts = if self.stock(Item::Pelt) < 4 { 0.5 } else { 0.0 };
@@ -89,18 +155,21 @@ impl World {
             return;
         }
         let rim = |x: &Shade| self.safe.iter().map(|h| h.distance(x.pos)).min().unwrap_or(u32::MAX);
-        let calm =
-            |x: &&Shade| x.held.is_none() && x.scare == 0 && !x.burnt && !x.hidden() && x.pos.distance(s.pos) <= 10;
-        for shade in self.shades.iter().filter(calm).filter(|x| rim(x) <= 4) {
+        let seen = |x: &Shade| x.held.is_none() && !x.burnt && !x.hidden();
+        let calm = |x: &Shade| seen(x) && x.scare == 0 && x.pos.distance(s.pos) <= 10 && rim(x) <= 4;
+        // Уже позвал: не бросают затею оттого, что тень отошла на шаг.
+        let agreed = |x: &Shade| s.goal == Goal::Rally(x.id) && seen(x) && x.pos.distance(s.pos) <= SLIPPED;
+        for shade in self.shades.iter().filter(|x| calm(x) || agreed(x)) {
             if let Some(eager) = self.hunts(s, shade) {
                 // Второй уже светит: ради этого и звали.
-                let ready = if s.goal == Goal::Rally(shade.id) { 1.5 } else { 0.0 };
+                let ready = if self.in_accord(s) && self.backed(s) { 1.5 } else { 0.0 };
                 options.push((Goal::Catch(shade.id), 0.3 * eager * s.courage() + ready));
             } else if s.holds(Truth::Pack)
                 && self.someone_to_light(s)
-                && let Some(eager) = self.tempting(s, shade)
+                && let Some(eager) = self.tempting(s, shade, true)
             {
-                options.push((Goal::Rally(shade.id), 0.3 * eager * s.courage()));
+                let agreed = if agreed(shade) { 1.0 } else { 0.0 };
+                options.push((Goal::Rally(shade.id), 0.3 * eager * s.courage() + agreed));
             }
         }
     }
@@ -116,6 +185,7 @@ impl World {
         let now = self.tick;
         for i in 0..self.settlers.len() {
             let safe = self.is_safe(self.settlers[i].pos);
+            self.keep_accord(i, safe);
             let s = &mut self.settlers[i];
             if let Goal::Catch(shade) | Goal::Haul(shade) = s.goal {
                 let caught = matches!(s.goal, Goal::Haul(_));
@@ -213,8 +283,15 @@ mod tests {
         world.settlers[1].pos = Hex::new(at.q - 4, 0);
         assert!(goals(&world).contains(&Goal::Rally(91)), "сперва зовёт");
         assert!(!goals(&world).contains(&Goal::Catch(91)));
-        world.settlers[1].torch = 400;
+        (world.settlers[1].torch, world.settlers[1].goal) = (400, Goal::Back(world.settlers[0].id));
         assert!(goals(&world).contains(&Goal::Catch(91)), "второй светит — можно");
+        // Уговор держится, даже если тень отошла от кромки.
+        world.settlers[1].torch = 0;
+        world.settlers[0].goal = Goal::Rally(91);
+        world.shades[0].pos = dark(&world, 6);
+        assert!(goals(&world).contains(&Goal::Rally(91)));
+        world.shades[0].pos = at;
+        world.settlers[0].goal = Goal::Idle;
         // Одна-единственная тень помощи не требует.
         world.settlers[1].torch = 0;
         world.shades.pop();
@@ -228,12 +305,47 @@ mod tests {
         world.settlers[0].called_at = Some(world.tick);
         let mut options = vec![];
         world.weigh_help(1, &mut options);
-        assert!(options.iter().any(|o| o.0 == Goal::Help(world.settlers[0].id)));
+        assert!(options.iter().any(|o| o.0 == Goal::Back(world.settlers[0].id)));
         // Просто крик у костра никого с факелом не поднимет.
         world.settlers[0].goal = Goal::Idle;
         options.clear();
         world.weigh_help(1, &mut options);
         assert!(options.is_empty());
+    }
+
+    #[test]
+    fn the_second_keeps_behind_until_the_shade_is_caught() {
+        let mut world = camp();
+        let at = dark(&world, 3);
+        world.shades = vec![shade(91, Hex::new(at.q + 5, 0))];
+        let (hunter, second) = (world.settlers[0].id, world.settlers[1].id);
+        (world.settlers[0].pos, world.settlers[0].goal) = (at, Goal::Catch(91));
+        world.settlers[0].accord = Some(world.tick);
+        (world.settlers[1].torch, world.settlers[1].goal) = (800, Goal::Back(hunter));
+        world.relight();
+        assert!(!world.needs_light_now(hunter));
+        assert_eq!(world.still_backing(&world.settlers[1]), Some(Goal::Back(hunter)));
+        // Крадётся другая — пора подойти.
+        world.shades.push(shade(93, Hex::new(at.q + 2, 0)));
+        assert!(world.needs_light_now(hunter));
+        // Схватила — отбивают.
+        world.shades[1].grip = Some(hunter);
+        world.settlers[0].goal = Goal::Struggle;
+        assert_eq!(world.still_backing(&world.settlers[1]), Some(Goal::Fight(93)));
+        world.shades.pop();
+        // Поймал — светят вплотную.
+        (world.settlers[0].goal, world.shades[0].held) = (Goal::Haul(91), Some(hunter));
+        assert!(world.needs_light_now(hunter));
+        // Замешкался на миг — уговор в силе, а вернулся к огню и занялся другим — охота кончилась.
+        world.settlers[0].goal = Goal::Idle;
+        world.shades.clear();
+        assert!(world.on_the_hunt(hunter));
+        world.settlers[0].pos = Hex::new(1, 0);
+        for _ in 0..30 {
+            world.tick += 1;
+            world.tend_hunts();
+        }
+        assert_eq!(world.still_backing(world.person(second).unwrap()), None);
     }
 
     #[test]

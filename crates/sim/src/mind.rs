@@ -221,6 +221,11 @@ impl World {
             options.push((Goal::Flee, 3.0));
         }
 
+        // Вызвался светить — охотника не бросает и чужой тени не пугается.
+        if let Some(goal) = self.still_backing(s) {
+            return vec![(goal, 6.0)];
+        }
+
         options.push((Goal::Idle, 0.05));
         let hunger = s.hunger / 100.0;
         let fatigue = s.fatigue / 100.0;
@@ -311,7 +316,7 @@ impl World {
             options.push((Goal::Return, if full { 0.95 } else { 0.5 }));
         } else if s.torch > 0 {
             // У огня факел гасят, если не собираются с ним уходить.
-            let leaving = matches!(s.goal, Goal::Explore(..) | Goal::Help(_) | Goal::Beckon(_));
+            let leaving = matches!(s.goal, Goal::Explore(..) | Goal::Help(_) | Goal::Back(_) | Goal::Beckon(_));
             options.push((Goal::Return, if safe && !leaving { 0.5 } else { 0.08 }));
         }
         self.weigh_gathering(i, safe, &mut options);
@@ -433,11 +438,12 @@ impl World {
             // Посветить хватит и одного, отбиться — двоих. Остальные нужны дома.
             let hunting = matches!(o.goal, Goal::Rally(_));
             let enough = if hunting || matches!(o.goal, Goal::Beckon(_)) || self.fire_is_dying() { 1 } else { 2 };
-            let coming = self
-                .settlers
-                .iter()
-                .filter(|x| x.id != s.id && matches!(x.goal, Goal::Help(id) | Goal::Escort(id) if id == o.id));
-            if coming.count() >= enough {
+            let coming = self.settlers.iter().filter(|x| {
+                x.id != s.id && matches!(x.goal, Goal::Help(id) | Goal::Escort(id) | Goal::Back(id) if id == o.id)
+            });
+            // Сонного на охоту не поднимают.
+            let drowsy = hunting && (s.goal == Goal::Sleep || s.fatigue > 70.0);
+            if drowsy || coming.count() >= enough {
                 continue;
             }
             if o.id != s.id && calling && (hunting || !self.is_safe(o.pos) && distance >= 2) && distance <= HEARING {
@@ -447,17 +453,15 @@ impl World {
                 let kind = if s.is(Trait::Kind) { 1.4 } else { 1.0 };
                 // Кто понял, что поглощённый кормит тьму, схваченного не отдаёт.
                 let feeds = if s.holds(Truth::TakenFeeds) && self.gripped(o.id).is_some() { 1.3 } else { 1.0 };
-                options.push((Goal::Help(o.id), 1.1 * s.courage() * care * kind * feeds));
+                let goal = if hunting { Goal::Back(o.id) } else { Goal::Help(o.id) };
+                options.push((goal, 1.1 * s.courage() * care * kind * feeds));
             }
         }
     }
 
     /// Нужен ли этому человеку чужой факел прямо сейчас.
     fn relies_on(&self, o: &Settler, s: &Settler) -> bool {
-        // Позвавшему на охоту светят с порога, а не когда он уже ушёл в темноту.
-        let called = matches!(o.goal, Goal::Rally(_) | Goal::Catch(_))
-            && matches!(s.goal, Goal::Help(id) | Goal::Escort(id) if id == o.id);
-        let near = o.id != s.id && s.torch > 0 && o.pos.distance(s.pos) <= 5 && (called || !self.is_safe(o.pos));
+        let near = o.id != s.id && s.torch > 0 && o.pos.distance(s.pos) <= 5 && !self.is_safe(o.pos);
         let both_hands = matches!(o.goal, Goal::Beckon(_) | Goal::Gather(Item::Fruit(_), _));
         near && (o.torch == 0 || (both_hands && o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS)))
     }
