@@ -25,6 +25,8 @@ pub struct Motion {
     pub stride: f32,
     /// 0 — стоит, 1 — идёт.
     pub pace: f32,
+    /// 0 — шагом, 1 — во весь дух.
+    pub run: f32,
     pub rest: Rest,
 }
 
@@ -120,6 +122,20 @@ fn step(motion: Motion) -> f32 {
     (motion.stride * 4.2).sin() * 0.17 * motion.pace
 }
 
+/// Бегущий весь подаётся вперёд и подпрыгивает: наклоняется и он, и всё, что на нём и в руках.
+pub fn poise(pen: Pen, motion: Motion) -> Pen {
+    let bounce = (motion.stride * 4.2).cos().abs() * 0.09 * motion.run;
+    Pen { at: pen.to_screen(vec2(0.0, bounce)), turn: pen.turn + 0.26 * motion.run * pen.flip, ..pen }
+}
+
+/// Нога бегущего: ступня и колено. Вперёд её несут согнутой, назад выпрямляют и захлёстывают пятку.
+fn bound(motion: Motion, side: f32) -> (Vec2, Vec2) {
+    let (sin, cos) = (motion.stride * 4.2 + if side < 0.0 { std::f32::consts::PI } else { 0.0 }).sin_cos();
+    let foot = vec2(0.36 * sin - 0.04, 0.05 + 0.17 * cos.max(0.0) + 0.14 * (-sin).max(0.0));
+    let knee = vec2(0.10 + 0.17 * sin, 0.31 + 0.08 * sin.max(0.0));
+    (foot, knee)
+}
+
 /// Стучат, думают в одиночестве, поют и рассказывают у огня и уснувшему и ждут, пока остынет уголь, сидя.
 fn seated(s: &Settler, motion: Motion) -> bool {
     let brooding = (s.work > 0
@@ -164,7 +180,7 @@ pub fn cast(p: Vec2, along: Vec2, side: Vec2, s: &Settler, motion: Motion, c: Co
     let outline = outline(s.wears(Wear::Cloak).is_some(), s.wears(Wear::Hat).is_some());
     let (hem, wide) = outline[0];
     for sign in [-1.0, 1.0] {
-        let foot = sign * (0.09 + if seated { 0.0 } else { step(motion).abs() });
+        let foot = sign * (0.09 + if seated { 0.0 } else { step(motion).abs() * (1.0 + motion.run) });
         quad([at(0.0, foot - 0.06), at(0.0, foot + 0.06), at(hem, sign * wide.min(0.17)), at(hem, 0.0)]);
     }
     for pair in outline.windows(2) {
@@ -230,7 +246,10 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     // Плащ сзади всего, полы развеваются на ходу.
     let cloak = cloth(s, Wear::Cloak).map(paint);
     if let Some(c) = cloak {
-        let wave = (t * 2.5).sin() * 0.02 - 0.12 * motion.pace;
+        let flap = (t * 13.0).sin() * 0.04 * motion.run;
+        let wave = (t * 2.5).sin() * 0.02 - 0.12 * motion.pace - 0.20 * motion.run;
+        // На бегу полы летят следом.
+        let lift = 0.16 * motion.run + flap;
         // У сидящего на земле плащ ложится вокруг.
         let hang = match seated {
             _ if grounded => 0.27,
@@ -242,8 +261,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
             vec2(0.17, 1.00),
             vec2(0.33 + wave * 0.4, 0.22 + hang),
             vec2(0.10 + wave, 0.14 + hang),
-            vec2(-0.12 + wave, 0.17 + hang),
-            vec2(-0.35 + wave, 0.22 + hang),
+            vec2(-0.12 + wave, 0.17 + hang + 0.5 * lift),
+            vec2(-0.35 + wave, 0.22 + hang + lift),
         ];
         pen.shape(&hem, darker(c, 0.75));
     }
@@ -264,7 +283,10 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
             foot
         } else {
             let foot = vec2(side * 0.09 + swing, 0.05 + swing.max(0.0) * 0.35);
-            pen.limb(hip, foot, 0.125, cloth);
+            let (fast, bent) = bound(motion, side);
+            let (foot, knee) = (foot.lerp(fast, motion.run), hip.lerp(foot, 0.5).lerp(bent, motion.run));
+            pen.limb(hip, knee, 0.13, cloth);
+            pen.limb(knee, foot, 0.125, cloth);
             foot
         };
         let shoe = boots.unwrap_or(skin);
@@ -316,6 +338,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     if let Some(c) = cloth(s, Wear::Scarf).map(paint) {
         pen.limb(vec2(-0.12, 1.03), vec2(0.12, 1.03), 0.10, c);
         let tail = vec2(-0.12 - 0.10 * motion.pace, 0.74 + 0.02 * (t * 3.0).sin());
+        let tail = tail.lerp(vec2(-0.42, 0.98 + 0.05 * (t * 14.0).sin()), motion.run);
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
@@ -366,6 +389,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         || matches!(s.plan.front(), Some(Action::Apologize(_) | Action::Break(Outburst::Cry | Outburst::Silence)));
     let (neck, bow) =
         if bowed { (vec2(0.06, NECK - 0.03), 0.30) } else { (vec2(0.02, NECK + breath), droop(s.mood())) };
+    // Бегущий смотрит вперёд, а не под ноги.
+    let bow = bow * (1.0 - motion.run) - 0.16 * motion.run;
     let head = Pen { turn: pen.turn + bow * pen.flip, ..atop(pen, neck) };
     draw_head(head, s, look, t);
     // Ладони у лица ложатся поверх него.
@@ -693,7 +718,13 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     let idle = match grounded(s, motion) {
         // Ладони на коленях.
         true => (vec2(-0.27, SQUAT + 0.17), vec2(0.27, SQUAT + 0.17)),
-        false => (vec2(-0.25 + swing, 0.52), vec2(0.25 - swing, 0.52)),
+        false => {
+            // На бегу локти согнуты, и руки ходят вразмах.
+            let pump = (motion.stride * 4.2).sin();
+            let far = vec2(0.04 + 0.27 * pump, 0.74 + 0.09 * pump);
+            let near = vec2(0.10 - 0.27 * pump, 0.74 - 0.09 * pump);
+            (vec2(-0.25 + swing, 0.52).lerp(far, motion.run), vec2(0.25 - swing, 0.52).lerp(near, motion.run))
+        }
     };
     let torch = s.torch > 0;
     let working = s.work > 0;
@@ -942,7 +973,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ => idle,
     };
     // Факел держат на отлёте, даже если вторая рука занята.
-    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) { (pose.0, TORCH_HAND) } else { pose }
+    if torch && !matches!(s.doing(Slots::HANDS), Some(Action::Strike(_))) {
+        (pose.0, TORCH_HAND + thrust(motion))
+    } else {
+        pose
+    }
 }
 
 /// Ноша в охапке у груди; ближняя рука ложится поверх.
@@ -1060,10 +1095,16 @@ const TORCH_HAND: Vec2 = vec2(0.36, 0.92);
 /// Где в этой руке держат лампу.
 const HAND_LAMP: Vec2 = vec2(0.37, 1.01);
 
+/// На бегу огонь выносят вперёд, чтобы пламя не било в лицо.
+fn thrust(motion: Motion) -> Vec2 {
+    vec2(0.17, 0.02) * motion.run
+}
+
 /// Откуда бьёт пламя факела или лампы в руке.
-pub fn flame_at(lamp: bool, sunk: f32) -> Vec2 {
+pub fn flame_at(lamp: bool, sunk: f32, motion: Motion) -> Vec2 {
     let tip = if lamp { HAND_LAMP + produce::wick() * 0.11 } else { vec2(0.42, 1.16) };
-    tip + vec2(0.0, TORCH_HAND.y * (BODY - 1.0) - sunk)
+    let hand = TORCH_HAND + thrust(motion);
+    tip + thrust(motion) + vec2(0.0, hand.y * (BODY - 1.0) - sunk)
 }
 
 /// Инструмент по делу: его видно в ближней руке.
@@ -1077,7 +1118,7 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
         produce::foxfire(pen, vec2(0.02, 0.72), 0.10, (s.foxfire as f32 / 600.0).min(1.0), look);
     }
     match s.lamp {
-        Some(_) if s.torch > 0 => produce::lamp(grip, HAND_LAMP, 0.11, look),
+        Some(_) if s.torch > 0 => produce::lamp(grip, HAND_LAMP + thrust(motion), 0.11, look),
         Some(_) if fanning => {
             produce::lamp(grip, hand + vec2(0.0, 0.07), 0.11, look);
             let tip = hand + vec2(0.0, 0.07) + produce::wick() * 0.11;

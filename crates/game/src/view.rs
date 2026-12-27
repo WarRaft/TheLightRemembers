@@ -10,6 +10,7 @@ use macroquad::rand::gen_range;
 use tlr_sim::bridge::{Bridge, Deck};
 use tlr_sim::fruit::{Crop, Place as Grows, Prep, State};
 use tlr_sim::moat::Moat;
+use tlr_sim::odds::Law;
 use tlr_sim::shade::MELT_MAX;
 use tlr_sim::sound::Wave;
 use tlr_sim::summons::Offering;
@@ -43,8 +44,6 @@ const STEP: f32 = 1.732;
 const EMBER: Color = Color::new(0.95, 0.36, 0.10, 1.0);
 /// Гексов в секунду на плоскости: шаг симуляции занимает полсекунды.
 const WALK_SPEED: f32 = 1.732 * 2.1;
-/// Во сколько раз быстрее ноги у бегущего на выручку.
-const RUN: f32 = 1.7;
 /// Гексов в одном вызове отрисовки: у macroquad предел 5000 индексов.
 const HEXES_PER_MESH: usize = 250;
 /// Сколько языков черноты на каждой стороне гекса у кромки и из скольких звеньев каждый.
@@ -298,22 +297,26 @@ impl View {
                 // Чуть ближе к зрителю, чем мебель, чтобы рисоваться поверх.
                 _ => place(world, s.pos) + vec2(0.0, 0.02),
             };
-            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest };
+            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, rest };
             let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still });
             let left = spot - body.at;
             // Садятся, только дойдя.
             body.motion.rest = if left.length() < 0.1 { rest } else { Rest::Nowhere };
             // Ровный шаг; отстав, тело догоняет.
-            let run = if world.running(s) { RUN } else { 1.0 };
+            let running = world.running(s);
+            let run = if running { world.law(Law::RunPace) } else { 1.0 };
             let speed = WALK_SPEED * run * (1.0 + (left.length() - 2.0).max(0.0)) * pace;
             let step = left.clamp_length_max(speed * dt);
             body.at += step;
-            body.motion.stride += step.length();
+            // Бегут широким шагом: ноги мелькают ненамного чаще.
+            body.motion.stride += step.length() * (1.0 - 0.4 * body.motion.run);
             if step.x.abs() > 0.002 {
                 body.motion.facing = step.x.signum();
             }
             let walking = if step.length() > 0.2 * speed * dt && pace > 0.0 { 1.0 } else { 0.0 };
             body.motion.pace += (walking - body.motion.pace) * (1.0 - (-10.0 * dt).exp());
+            let rush = if running { walking } else { 0.0 };
+            body.motion.run += (rush - body.motion.run) * (1.0 - (-7.0 * dt).exp());
         }
         let glide = 1.0 - (-5.0 * dt * pace.max(0.5)).exp();
         self.shades.retain(|id, _| world.shades().iter().any(|s| s.id == *id));
@@ -1414,6 +1417,11 @@ impl View {
 
     /// Языки пламени. `size` — высота в пикселях.
     fn flame(&self, p: Vec2, size: f32, salt: f32) {
+        self.blown(p, size, salt, 0.0);
+    }
+
+    /// Пламя на ветру: `wind` от -1 до 1 — куда и насколько его сносит.
+    fn blown(&self, p: Vec2, size: f32, salt: f32, wind: f32) {
         let layers = [(1.0, EMBER), (0.68, FLAME), (0.36, Color::new(1.0, 0.95, 0.75, 1.0))];
         for (scale, color) in layers {
             for tongue in [-1.0, 1.0, 0.0] {
@@ -1422,8 +1430,9 @@ impl View {
                 let x = p.x + tongue * size * 0.24 * scale;
                 let half = size * 0.30 * scale;
                 // Перед приливом пламя ложится набок, будто прислушиваясь.
-                let height = height * (1.0 - 0.55 * self.hush);
-                let tip = vec2(x + wave * size * 0.09 + size * scale * 0.75 * self.hush, p.y - height);
+                let height = height * (1.0 - 0.55 * self.hush) * (1.0 - 0.55 * wind.abs());
+                let swept = 0.75 * self.hush + (1.35 + 0.25 * wave) * wind;
+                let tip = vec2(x + wave * size * 0.09 + size * scale * swept, p.y - height);
                 draw_triangle(vec2(x - half, p.y), vec2(x + half, p.y), tip, color);
                 draw_ellipse(x, p.y, half, half * 0.6, 0.0, color);
             }
@@ -1809,7 +1818,7 @@ impl View {
         let lit = under.brightness.clamp(0.42, 0.96);
         let look = Look { brightness: lit * (1.0 - 0.45 * melt.gone), warmth: melt.color, ..under };
         let body = self.bodies.get(&s.id);
-        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, rest: Rest::Nowhere };
+        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
         // В воде стоят по щиколотку, а где глубже, там и по колено.
         let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
@@ -1831,6 +1840,19 @@ impl View {
         if motion.rest == Rest::Bed {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
+        }
+        let pen = figure::poise(pen, motion);
+        let torch = pen.to_screen(figure::flame_at(s.lamp.is_some(), figure::sunk(s, motion), motion));
+        // На бегу пламя стелется назад, и искры с него улетают за спину.
+        let back = -motion.facing * motion.run;
+        if s.torch > 0 && !s.asleep() {
+            for k in 0..(6.0 * motion.run) as usize {
+                let own = |salt: i64| noise::hash01(s.face, k as i64, salt, 11);
+                let age = (self.time * (1.3 + 0.7 * own(0)) + own(1)).fract();
+                let drift = vec2(back * (0.25 + 1.25 * age), -0.10 - 0.35 * age * own(2) + 0.12 * own(3));
+                let spark = torch + drift * z;
+                draw_circle(spark.x, spark.y, 0.030 * z * (1.0 - age), FLAME.with_alpha(1.0 - age));
+            }
         }
         self.tear.begin(&pen, figure::head(s, motion), melt.torn, noise::hash01(s.face, 0, 0, 5));
         let head = figure::draw(pen, s, look, motion, self.time);
@@ -1866,11 +1888,7 @@ impl View {
         }
         if s.torch > 0 && !s.asleep() {
             let size = if s.lamp.is_some() { 0.14 } else { 0.24 };
-            self.flame(
-                pen.to_screen(figure::flame_at(s.lamp.is_some(), figure::sunk(s, motion))),
-                z * size,
-                s.id as f32,
-            );
+            self.blown(torch, z * size, s.id as f32, back);
         }
         if s.asleep() {
             for k in 0..3 {
