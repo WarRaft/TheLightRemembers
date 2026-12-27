@@ -120,12 +120,12 @@ fn step(motion: Motion) -> f32 {
     (motion.stride * 4.2).sin() * 0.17 * motion.pace
 }
 
-/// Стучат, думают в одиночестве, поют у огня и уснувшему и ждут, пока остынет уголь, сидя.
+/// Стучат, думают в одиночестве, поют и рассказывают у огня и уснувшему и ждут, пока остынет уголь, сидя.
 fn seated(s: &Settler, motion: Motion) -> bool {
     let brooding = (s.work > 0
         && matches!(
             s.plan.front(),
-            Some(Action::Brood | Action::Lull(_) | Action::Recall(_) | Action::Nurse(_, Aid::Sit))
+            Some(Action::Brood | Action::Lull(_) | Action::Recall(_) | Action::Tale(_) | Action::Nurse(_, Aid::Sit))
         ))
         || s.watching()
         || s.pleading() == Some(Way::Circle);
@@ -697,8 +697,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
     };
     let torch = s.torch > 0;
     let working = s.work > 0;
-    // Срыв рук не занимает, но видно его по ним.
-    let broken = s.plan.front().copied().filter(|a| matches!(a, Action::Break(_)));
+    // Срыв и рассказ рук не занимают, но видно их по ним.
+    let telling = Action::Tale(s.id);
+    let broken = s.plan.front().copied().filter(|a| matches!(a, Action::Break(_)) || *a == telling);
     let pose = match s.doing(Slots::HANDS).or(broken) {
         Some(
             Action::Extract(_, Thing::Tree | Thing::Trunk | Thing::Log | Thing::Rock | Thing::Vein | Thing::Bamboo, _)
@@ -862,6 +863,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         // Сидит, протянув руку к больному.
         Some(Action::Nurse(_, Aid::Sit)) if working => (vec2(0.10, 0.56), vec2(0.46, 0.66 + 0.02 * (t * 1.2).sin())),
         Some(Action::Give(_) | Action::Bestow(_) | Action::Rig(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
+        // Рассказчик показывает руками: то обеими вширь, то одной вперёд.
+        Some(Action::Tale(id)) if working && id == s.id => {
+            let (wide, reach) = ((t * 1.7).sin(), (t * 2.6).sin().max(0.0));
+            (vec2(-0.30 - 0.10 * wide, 0.78 + 0.16 * wide), vec2(0.36 + 0.10 * reach, 0.80 + 0.18 * reach))
+        }
         Some(Action::Comfort(_)) if working => (vec2(0.38, 0.80), vec2(0.46, 0.90)),
         Some(Action::Apologize(_)) if working => (vec2(0.06, 0.66), vec2(0.12, 0.64)),
         Some(action @ (Action::Talk(..) | Action::Pastime(_) | Action::Confront(_) | Action::Persuade(..)))

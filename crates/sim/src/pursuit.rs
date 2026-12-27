@@ -96,6 +96,7 @@ impl Pursuit {
             Goal::Probe(..) | Goal::Burn(_) | Goal::Sniff(_) | Goal::Rub(_) | Goal::Bind => Pursuit::Trials,
             Goal::Talk(..)
             | Goal::Gathering
+            | Goal::Tale(_)
             | Goal::Quaff
             | Goal::Treat(_)
             | Goal::Bestow(_)

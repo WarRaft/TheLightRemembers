@@ -97,6 +97,8 @@ pub enum Action {
     Lull(u32),
     /// Петь у огня песню погибшего.
     Recall(u32),
+    /// Рассказывать у огня об охоте или слушать этого человека.
+    Tale(u32),
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
     /// Снять с палки высохшее.
@@ -555,7 +557,7 @@ impl Action {
             }
             Action::Brood => vec![],
             Action::Encore(id) | Action::Chant(id) | Action::Lull(id) => vec![Fact::Beside(Who::Person(id))],
-            Action::Recall(_) => vec![Fact::HandsFree, Fact::Near(home, 2)],
+            Action::Recall(_) | Action::Tale(_) => vec![Fact::HandsFree, Fact::Near(home, 2)],
             Action::Stretch => vec![Fact::Roped, Fact::Holding(Item::Pelt, 1), by_fire],
             Action::Whittle => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), by_fire],
             Action::Bind => vec![Fact::Armed(Tool::Flake), Fact::Armed(Tool::Stick), Fact::Roped, by_fire],
@@ -721,7 +723,7 @@ impl Action {
             }
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
-            Action::Lull(_) | Action::Recall(_) => Slots::HEAD.and(Slots::LEGS),
+            Action::Lull(_) | Action::Recall(_) | Action::Tale(_) => Slots::HEAD.and(Slots::LEGS),
             Action::Haul(_) | Action::Bear(_) | Action::Struggle | Action::Fan | Action::Cover(_) => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
@@ -756,6 +758,7 @@ impl Action {
             Action::Chant(_) => "подпевать",
             Action::Lull(_) => "петь колыбельную",
             Action::Recall(_) => "петь у огня",
+            Action::Tale(_) => "сидеть за рассказом",
             Action::Unearth(_) | Action::Unhoard(_) => "раскапывать",
             Action::Hoard(..) => "закапывать",
             Action::Paint(_) => "расписывать",
@@ -977,6 +980,7 @@ impl Action {
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
+            Action::Tale(id) => format!("об охоте: {}", name(id)),
             Action::Inscribe(_) => "знак на коре".into(),
             Action::Read(_) => "резную доску".into(),
             Action::Peer => "во тьму".into(),
@@ -1161,6 +1165,7 @@ impl World {
             }
             Goal::Lull(id) => vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Lull(id))],
             Goal::Recall(id) => vec![Fact::Done(Action::Recall(id))],
+            Goal::Tale(id) => vec![Fact::Done(Action::Tale(id))],
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

@@ -1890,6 +1890,7 @@ impl View {
             Some(
                 Action::Talk(_, id)
                 | Action::Rouse(id)
+                | Action::Tale(id)
                 | Action::Consult(id)
                 | Action::Complain(id)
                 | Action::Show(id, ..)

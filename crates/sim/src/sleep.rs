@@ -64,6 +64,7 @@ impl Action {
             Action::Press(..) | Action::Rally => 4,
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
             Action::Talk(..)
+            | Action::Tale(_)
             | Action::Bind
             | Action::Whittle
             | Action::Stretch
@@ -136,7 +137,7 @@ impl Goal {
             Goal::Refit(..) | Goal::Span(..) | Goal::Build(_) | Goal::Quarrel(_) => 5,
             Goal::Furnish(piece, _) if piece != Piece::Bed => 5,
             Goal::Probe(Tool::Stick, ..) | Goal::Press | Goal::Recall(_) => 4,
-            Goal::Bind | Goal::Whittle | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,
+            Goal::Tale(_) | Goal::Bind | Goal::Whittle | Goal::Haft | Goal::Inscribe(_) | Goal::Bury(..) => 3,
             _ => 0,
         }
     }

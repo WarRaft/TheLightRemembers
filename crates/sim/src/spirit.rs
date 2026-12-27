@@ -47,7 +47,7 @@ impl Solace {
             Goal::Drum | Goal::Join(_) | Goal::Chant(_) | Goal::Recall(_) => Solace::Music,
             Goal::Pastime(p) if singing(p) => Solace::Music,
             Goal::Quaff => Solace::Drink,
-            Goal::Talk(..) | Goal::Gathering => Solace::Company,
+            Goal::Talk(..) | Goal::Gathering | Goal::Tale(_) => Solace::Company,
             Goal::Alone => Solace::Solitude,
             _ => {
                 let p = Pursuit::of(goal)?;

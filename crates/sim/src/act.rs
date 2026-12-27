@@ -561,6 +561,11 @@ impl World {
                 Some(true) => Done,
                 Some(false) => Failed,
             },
+            Action::Tale(id) => match self.tale(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
             Action::Chant(_) => {
                 let lead = self.chant_lead(i);
                 if *work == 0 {

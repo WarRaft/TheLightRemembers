@@ -1044,6 +1044,7 @@ impl World {
             };
             let until = self.tick + 2_000;
             self.settlers[i].feel(("победа над тенью", 14.0), until);
+            self.prey_melted(i);
             // Кто светил или стоял рядом, с тем и во тьму не страшно.
             let (me, here) = (self.settlers[i].id, self.settlers[i].pos);
             let near = |o: &&crate::Settler| o.id != me && !o.asleep() && o.pos.distance(here) <= 4;

@@ -10,6 +10,7 @@
 use crate::lore::Truth;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::settler::{FEAR_MAX, Wear};
+use crate::tale::Outcome;
 use crate::{Goal, Item, Settler, Shade, World};
 
 /// Сколько тиков после погони чужая тень ещё считается бедой этой охоты.
@@ -36,6 +37,10 @@ pub(crate) struct Chase {
     /// Руки успели начать таять.
     deep: bool,
     caught: bool,
+    /// Кинулась другая.
+    struck: bool,
+    /// Добычу дотащили до света, и она растаяла.
+    slain: bool,
 }
 
 impl World {
@@ -191,15 +196,28 @@ impl World {
                 let caught = matches!(s.goal, Goal::Haul(_));
                 let old = s.chase.filter(|c| c.shade == shade);
                 let deep = !safe && s.fear >= FEAR_MAX / 3 || old.is_some_and(|c| c.deep);
-                s.chase = Some(Chase { shade, last: now, deep, caught: caught || old.is_some_and(|c| c.caught) });
+                let (struck, slain) = old.map_or((false, false), |c| (c.struck, c.slain));
+                let caught = caught || old.is_some_and(|c| c.caught);
+                s.chase = Some(Chase { shade, last: now, deep, caught, struck, slain });
                 continue;
             }
             let Some(chase) = s.chase else { continue };
-            if !safe && now - chase.last <= AFTERMATH {
+            // О таком не забывают, пока не доберутся до своих.
+            if !safe && (chase.struck || chase.slain || now - chase.last <= AFTERMATH) {
                 continue;
             }
             s.chase = None;
-            if !safe || !chase.deep || chase.caught || s.holds(Truth::Lures) {
+            let empty = safe && chase.deep && !chase.caught;
+            let known = s.holds(Truth::Lures);
+            let tale = match () {
+                _ if chase.struck => Some(Outcome::Struck),
+                _ if chase.slain => Some(Outcome::Slain),
+                _ => empty.then_some(Outcome::Empty),
+            };
+            if let Some(what) = tale {
+                self.live_through(i, what);
+            }
+            if !empty || known {
                 continue;
             }
             let odds = self.odds(Chance::ChaseLink);
@@ -210,11 +228,21 @@ impl World {
         }
     }
 
+    /// Добыча растаяла в руках.
+    pub(crate) fn prey_melted(&mut self, i: usize) {
+        if let Some(c) = &mut self.settlers[i].chase {
+            c.slain = true;
+        }
+    }
+
     /// На охотника кинулась не та тень, за которой он гнался. Понимает и он, и кто это видел.
     pub(crate) fn blindsided(&mut self, k: usize, i: usize) {
         let recent = |c: &Chase| c.shade != self.shades[k].id && self.tick - c.last <= AFTERMATH;
         if !self.settlers[i].chase.as_ref().is_some_and(recent) {
             return;
+        }
+        if let Some(c) = &mut self.settlers[i].chase {
+            c.struck = true;
         }
         let at = self.settlers[i].pos;
         let odds = self.odds(Chance::PackLink);

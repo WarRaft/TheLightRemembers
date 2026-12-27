@@ -65,6 +65,7 @@ pub mod spirit;
 pub mod spoil;
 pub mod strain;
 pub mod summons;
+pub mod tale;
 pub mod taste;
 pub mod terrain;
 pub mod tide;

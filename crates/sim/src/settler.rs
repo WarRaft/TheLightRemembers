@@ -377,6 +377,8 @@ pub enum Goal {
     Lull(u32),
     /// Спеть у огня песню того, кого нет.
     Recall(u32),
+    /// Рассказать у огня, что было на охоте, или послушать этого человека.
+    Tale(u32),
     /// Бросить в огонь и посмотреть, что будет.
     Burn(Item),
     /// Понюхать незнакомый плод.
@@ -548,6 +550,7 @@ impl Goal {
                 true
             }
             (Goal::Lull(_), Goal::Lull(_)) | (Goal::Recall(_), Goal::Recall(_)) => true,
+            (Goal::Tale(_), Goal::Tale(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Rally(_), Goal::Rally(_)) => true,
@@ -613,6 +616,7 @@ impl Goal {
                 | Goal::Chant(_)
                 | Goal::Lull(_)
                 | Goal::Recall(_)
+                | Goal::Tale(_)
                 | Goal::Press
                 | Goal::Lamp
                 | Goal::Forge
@@ -673,6 +677,7 @@ impl Goal {
             Goal::Chant(_) => "подпевать",
             Goal::Lull(_) => "убаюкать",
             Goal::Recall(_) => "спеть о том, кого нет",
+            Goal::Tale(_) => "рассказ у костра",
             Goal::Press => "выдавить масло",
             Goal::Lamp => "сделать лампу",
             Goal::Forge => "испытать руду огнём",
@@ -948,6 +953,9 @@ pub struct Settler {
     pub(crate) chase: Option<crate::hunt::Chase>,
     /// Когда уговор охотиться вдвоём был ещё в силе.
     pub(crate) accord: Option<u64>,
+    /// Что было на охоте и о чём рассказывает сейчас.
+    pub(crate) tales: Vec<crate::tale::Tale>,
+    pub(crate) telling: Option<crate::tale::Outcome>,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
     /// Сколько снов увидено у этого костра.
@@ -1142,6 +1150,8 @@ impl Settler {
             called_at: None,
             chase: None,
             accord: None,
+            tales: Vec::new(),
+            telling: None,
             spell: None,
             sleeps: 0,
             drowsy: false,

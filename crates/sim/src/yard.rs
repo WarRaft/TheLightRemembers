@@ -64,6 +64,8 @@ pub struct Yard {
     pub(crate) feast_until: u64,
     /// До какого тика все званы к столу.
     pub(crate) table_until: u64,
+    /// Когда здесь в последний раз рассказывали.
+    pub(crate) told_at: u64,
 }
 
 impl Yard {
@@ -99,6 +101,7 @@ impl Yard {
             wardrobe: Vec::new(),
             feast_until: 0,
             table_until: 0,
+            told_at: 0,
         }
     }
 }

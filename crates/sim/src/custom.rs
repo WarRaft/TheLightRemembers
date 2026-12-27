@@ -123,7 +123,7 @@ impl Way {
             Goal::Chant(_) | Goal::Recall(_) => Way::Song,
             Goal::Drum | Goal::Join(_) => Way::Drum,
             Goal::Quaff => Way::Cup,
-            Goal::Gathering => Way::Circle,
+            Goal::Gathering | Goal::Tale(_) => Way::Circle,
             Goal::Pastime(p) if PASTIMES[p as usize].verb == "петь" => Way::Song,
             Goal::Pastime(p) if PASTIMES[p as usize].verb == "плясать" => Way::Dance,
             _ => return None,
@@ -140,9 +140,12 @@ impl Way {
         }
         match s.plan.front()? {
             // По дороге к делу ещё не заняты им.
-            Action::Pastime(_) | Action::Recall(_) | Action::Drum(_) | Action::Quaff(_) | Action::Linger => {
-                Way::of(s.goal)
-            }
+            Action::Pastime(_)
+            | Action::Recall(_)
+            | Action::Tale(_)
+            | Action::Drum(_)
+            | Action::Quaff(_)
+            | Action::Linger => Way::of(s.goal),
             _ => (matches!(s.goal, Goal::Chant(_)) && s.singing().is_some()).then_some(Way::Song),
         }
     }
