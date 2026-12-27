@@ -33,11 +33,6 @@ const CHOOSE_TICKS: u64 = 50;
 const UNMOUNT_LEFT: f32 = 0.1;
 /// Сколько масла сверх нужды должно набраться, чтобы отданную лампу взяли обратно: целая давка.
 const TAKE_BACK: f32 = YIELD as f32 * OIL_FIRE;
-/// Мысль, которая не даёт покоя: любопытного тянет сильнее.
-fn restless(s: &Settler) -> f32 {
-    0.34 + 0.25 * s.curiosity()
-}
-
 impl Settler {
     /// Знает ли человек, что этот плод жирный.
     pub(crate) fn knows_fat(&self, kind: Kind) -> bool {
@@ -187,7 +182,7 @@ impl World {
                 true if needed => Some(0.55),
                 true => Some(0.36),
                 // Жир на пальцах, жир в огне: мысль выжать его весь не даёт покоя, как незнакомая руда.
-                false => Some(restless(s)),
+                false => Some(s.restless()),
             };
             options.extend(eager.map(|e| (Goal::Press, e)));
         }
@@ -200,7 +195,7 @@ impl World {
                 true => Some(0.55),
                 false if s.holds(Truth::Lamp) => Some(0.42),
                 // Досуга мысль ждёт, но масло стоит без дела, и в свободную минуту другим затеям она не уступает.
-                false => self.urge(s, Craft::Lampwork).map(|u| u.max(restless(s))),
+                false => self.urge(s, Craft::Lampwork).map(|u| u.max(s.restless())),
             };
             options.extend(eager.map(|e| (Goal::Lamp, e)));
         }

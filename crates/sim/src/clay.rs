@@ -215,14 +215,18 @@ impl World {
         if busy || self.is_high() || !self.makes(s, Craft::Pottery) || s.carry.is_some_and(|c| c.0 != CLAY) {
             return;
         }
-        // Кто не знает, что выйдет, берётся за это только из любопытства.
-        let Some(eager) = (if s.holds(Truth::DryHardens) { Some(0.45) } else { self.urge(s, Craft::Pottery) }) else {
+        // Высохший горшок стоит перед глазами: начатое доводят до конца, не дожидаясь досуга.
+        if self.drying().is_some_and(|dryness| dryness >= 1.0) {
+            return options.push((Goal::Harden, s.restless().max(0.45)));
+        }
+        // Кто не знает, что выйдет, берётся за это только из любопытства. Но в свободную минуту другим затеям
+        // глина не уступает: без горшка едят одно сырое.
+        let idea = || self.urge(s, Craft::Pottery).map(|u| u.max(s.restless()));
+        let Some(eager) = (if s.holds(Truth::DryHardens) { Some(0.45) } else { idea() }) else {
             return;
         };
         match self.drying() {
-            Some(dryness) if dryness >= 1.0 || !self.patient(s) => {
-                options.push((Goal::Harden, eager));
-            }
+            Some(_) if !self.patient(s) => options.push((Goal::Harden, eager)),
             Some(_) => {}
             None => {
                 let clay = self.stock(CLAY).max(s.carried(CLAY)) >= POT_CLAY;
@@ -238,5 +242,30 @@ impl World {
     pub fn baking(&self) -> bool {
         let at_it = |s: &Settler| s.plan.front() == Some(&crate::Action::Harden) && s.work > 0;
         self.settlers.iter().any(|s| at_it(s) && s.pos.distance(self.forge_place()) <= 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Hex;
+
+    #[test]
+    fn a_dry_pot_does_not_wait_for_leisure_and_a_wet_one_does() {
+        let mut world = World::new(7);
+        world.settlers.truncate(1);
+        let s = &mut world.settlers[0];
+        s.truths.retain(|t| !matches!(t.0, Truth::DryHardens | Truth::WetCracks));
+        s.knacks.clear();
+        // До затей руки не доходят.
+        (s.pos, s.carry, s.torch, s.idea_at) = (Hex::new(1, 0), None, 0, u64::MAX);
+        let mut wish = |dried: u32| {
+            world.yard.ware.raw = Some((dried, 0));
+            let mut options = Vec::new();
+            world.weigh_clay(0, &mut options);
+            options.iter().any(|o| o.0 == Goal::Harden)
+        };
+        assert!(!wish(0), "сырой в огонь суют только из любопытства");
+        assert!(wish(u32::MAX), "высохший стоит перед глазами");
     }
 }

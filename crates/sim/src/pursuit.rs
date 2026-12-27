@@ -150,6 +150,11 @@ impl Settler {
         (now >= self.idea_at).then(|| 0.15 + 0.3 * self.curiosity() + 0.2 * self.boredom / 100.0)
     }
 
+    /// Вес мысли, которая не даёт покоя: дело стоит перед глазами. Любопытного тянет сильнее.
+    pub(crate) fn restless(&self) -> f32 {
+        0.34 + 0.25 * self.curiosity()
+    }
+
     /// Когда придёт следующая затея.
     pub(crate) fn muse(&mut self, now: u64) {
         let pause = 300.0 + 1_800.0 * (1.0 - self.curiosity());
