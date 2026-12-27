@@ -27,6 +27,8 @@ pub struct Motion {
     pub pace: f32,
     /// 0 — шагом, 1 — во весь дух.
     pub run: f32,
+    /// 0 — сам себе хозяин, 1 — тень волочёт.
+    pub haul: f32,
     pub rest: Rest,
 }
 
@@ -123,9 +125,23 @@ fn step(motion: Motion) -> f32 {
 }
 
 /// Бегущий весь подаётся вперёд и подпрыгивает: наклоняется и он, и всё, что на нём и в руках.
-pub fn poise(pen: Pen, motion: Motion) -> Pen {
+/// Схваченного тянут за спину: он заваливается назад и рвётся.
+pub fn poise(pen: Pen, motion: Motion, t: f32) -> Pen {
     let bounce = (motion.stride * 4.2).cos().abs() * 0.09 * motion.run;
-    Pen { at: pen.to_screen(vec2(0.0, bounce)), turn: pen.turn + 0.26 * motion.run * pen.flip, ..pen }
+    let jerk = (t * 7.0).sin() * 0.05 + (t * 17.0).sin() * 0.02;
+    let lean = 0.26 * motion.run - (HAULED + jerk) * motion.haul;
+    Pen { at: pen.to_screen(vec2(0.0, bounce)), turn: pen.turn + lean * pen.flip, ..pen }
+}
+
+/// Насколько завален назад тот, кого волокут.
+const HAULED: f32 = 0.42;
+
+/// Нога схваченного: выставлена вперёд, пятка пашет землю. Ноги упираются по очереди.
+fn brace(side: f32, t: f32) -> (Vec2, Vec2) {
+    let push = (t * 8.0 + side * 1.4).sin() * 0.05;
+    let x = 0.27 + side * 0.09 + push;
+    // Тело повёрнуто, а пятка всё равно на земле.
+    (vec2(x, 0.06 - HAULED * x), vec2(0.19 + side * 0.07 + 0.5 * push, 0.31 + 0.4 * push))
 }
 
 /// Нога бегущего: ступня и колено. Вперёд её несут согнутой, назад выпрямляют и захлёстывают пятку.
@@ -285,6 +301,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
             let foot = vec2(side * 0.09 + swing, 0.05 + swing.max(0.0) * 0.35);
             let (fast, bent) = bound(motion, side);
             let (foot, knee) = (foot.lerp(fast, motion.run), hip.lerp(foot, 0.5).lerp(bent, motion.run));
+            let (heel, stiff) = brace(side, t);
+            let (foot, knee) = (foot.lerp(heel, motion.haul), knee.lerp(stiff, motion.haul));
             pen.limb(hip, knee, 0.13, cloth);
             pen.limb(knee, foot, 0.125, cloth);
             foot
@@ -391,6 +409,8 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         if bowed { (vec2(0.06, NECK - 0.03), 0.30) } else { (vec2(0.02, NECK + breath), droop(s.mood())) };
     // Бегущий смотрит вперёд, а не под ноги.
     let bow = bow * (1.0 - motion.run) - 0.16 * motion.run;
+    // Схваченный тянет голову туда, где свет.
+    let bow = bow * (1.0 - motion.haul) + 0.30 * motion.haul;
     let head = Pen { turn: pen.turn + bow * pen.flip, ..atop(pen, neck) };
     draw_head(head, s, look, t);
     // Ладони у лица ложатся поверх него.
@@ -807,8 +827,9 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         }
         Some(Action::Seize(_)) if working => (vec2(0.42, 0.92), vec2(0.52, 1.00)),
         Some(Action::Struggle) => {
-            let (a, b) = ((t * 11.0).sin() * 0.16, (t * 13.0).cos() * 0.16);
-            (vec2(-0.36, 1.05 + a), vec2(0.38, 1.05 + b))
+            // Обе руки тянутся к свету, хватая воздух то одной, то другой.
+            let (a, b) = ((t * 9.0).sin(), (t * 9.0 + 2.6).sin());
+            (vec2(0.36 + 0.09 * a, 0.90 + 0.05 * a), vec2(0.46 + 0.10 * b, 1.08 + 0.06 * b))
         }
         // Факел держат у самых губ и дуют.
         Some(Action::Fan) => (vec2(0.14, 0.84), vec2(0.24, 0.88 + (t * 5.0).sin() * 0.02)),

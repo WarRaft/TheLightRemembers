@@ -21,6 +21,7 @@ use tlr_sim::{
 };
 
 use crate::figure::{self, Motion, Rest, darker};
+use crate::furrow::Furrows;
 use crate::melt::{Melt, Tear};
 use crate::pen::{FINE, Pen, blot};
 use crate::produce;
@@ -166,6 +167,7 @@ pub struct View {
     sparks: Vec<Spark>,
     /// Где дух только что дал о себе знать и сколько секунд назад.
     ripples: Vec<(Hex, f32)>,
+    furrows: Furrows,
     /// Дворы у костров, какими они были в этот кадр.
     sides: Vec<Side>,
     /// Насколько пламя прижато к земле: примета близкого прилива.
@@ -187,6 +189,7 @@ impl View {
             bodies: HashMap::new(),
             sparks: Vec::new(),
             ripples: Vec::new(),
+            furrows: Furrows::default(),
             sides: Vec::new(),
             hush: 0.0,
             dread: 0.0,
@@ -297,7 +300,7 @@ impl View {
                 // Чуть ближе к зрителю, чем мебель, чтобы рисоваться поверх.
                 _ => place(world, s.pos) + vec2(0.0, 0.02),
             };
-            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, rest };
+            let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, haul: 0.0, rest };
             let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still });
             let left = spot - body.at;
             // Садятся, только дойдя.
@@ -310,14 +313,35 @@ impl View {
             body.at += step;
             // Бегут широким шагом: ноги мелькают ненамного чаще.
             body.motion.stride += step.length() * (1.0 - 0.4 * body.motion.run);
-            if step.x.abs() > 0.002 {
-                body.motion.facing = step.x.signum();
+            // Волокут спиной вперёд: лицом человек к свету, прочь от тени.
+            let captor =
+                world.gripped(s.id).map(|x| self.shades.get(&x.id).copied().unwrap_or(x.pos.to_plane().into()));
+            let turn = captor.map_or(step.x, |at| body.at.x - at.x);
+            // Тень почти над ним или под ним — не вертится.
+            if turn.abs() > if captor.is_some() { 0.2 } else { 0.002 } {
+                body.motion.facing = turn.signum();
             }
-            let walking = if step.length() > 0.2 * speed * dt && pace > 0.0 { 1.0 } else { 0.0 };
+            let hauled = if captor.is_some() { 1.0 } else { 0.0 };
+            body.motion.haul += (hauled - body.motion.haul) * (1.0 - (-9.0 * dt).exp());
+            if captor.is_some() {
+                let hex = Hex::from_plane(body.at.x, body.at.y);
+                self.furrows.drag(s.id, body.at, soft(world, hex));
+            } else {
+                self.furrows.release(s.id);
+            }
+            let walking = if captor.is_some() {
+                0.0
+            } else if step.length() > 0.2 * speed * dt && pace > 0.0 {
+                1.0
+            } else {
+                0.0
+            };
             body.motion.pace += (walking - body.motion.pace) * (1.0 - (-10.0 * dt).exp());
             let rush = if running { walking } else { 0.0 };
             body.motion.run += (rush - body.motion.run) * (1.0 - (-7.0 * dt).exp());
         }
+        let known = |p: Vec2| world.tile(Hex::from_plane(p.x, p.y)).is_some();
+        self.furrows.settle(dt * pace, |id| world.gripped(id).is_some(), known);
         let glide = 1.0 - (-5.0 * dt * pace.max(0.5)).exp();
         self.shades.retain(|id, _| world.shades().iter().any(|s| s.id == *id));
         for s in world.shades() {
@@ -358,6 +382,7 @@ impl View {
         clear_background(DARKNESS);
         self.camera = *camera;
         self.draw_ground(world, camera);
+        self.draw_furrows(world, camera);
         self.draw_glow(world, camera);
         self.draw_edge(world, camera);
 
@@ -442,6 +467,22 @@ impl View {
             }
         }
         flush(&mut vertices, &mut indices);
+    }
+
+    fn draw_furrows(&self, world: &World, camera: &Camera) {
+        for f in self.furrows.iter() {
+            let at = f.middle();
+            let hex = Hex::from_plane(at.x, at.y);
+            let Some(tile) = world.tile(hex).filter(|_| camera.sees(camera.to_screen(at))) else { continue };
+            let look = self.look(hex);
+            // У края мира земля темнеет, и след темнеет вместе с ней.
+            let whole = hex.neighbors().iter().all(|n| world.tile(*n).is_some());
+            let look = Look { brightness: look.brightness * if whole { 1.0 } else { 0.5 }, ..look };
+            let soil = ground(hex, tile, None, self.time);
+            // Под дёрном темнее, чем сам дёрн.
+            let cut = figure::darker(CUT, 0.62);
+            f.draw(|p| camera.to_screen(p), camera.zoom, look.paint(soil), look.paint(cut));
+        }
     }
 
     /// Чем сильнее тьма, тем гуще чернота у кромки света: наползает на неё языками и шевелится.
@@ -1818,7 +1859,7 @@ impl View {
         let lit = under.brightness.clamp(0.42, 0.96);
         let look = Look { brightness: lit * (1.0 - 0.45 * melt.gone), warmth: melt.color, ..under };
         let body = self.bodies.get(&s.id);
-        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, rest: Rest::Nowhere };
+        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, haul: 0.0, rest: Rest::Nowhere };
         let mut motion = body.map_or(still, |b| b.motion);
         // В воде стоят по щиколотку, а где глубже, там и по колено.
         let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
@@ -1830,9 +1871,10 @@ impl View {
         if selected {
             draw_ellipse_lines(p.x, p.y, z * 0.50, z * 0.24, 0.0, 2.5, FLAME);
         }
-        // Собеседники смотрят друг на друга, работающие — на дело.
+        // Собеседники смотрят друг на друга, работающие — на дело, а схваченному не до того.
         if let Some(x) = self.gaze(world, s)
             && motion.pace < 0.3
+            && motion.haul < 0.3
         {
             motion.facing = if x < p.x { -1.0 } else { 1.0 };
         }
@@ -1841,7 +1883,17 @@ impl View {
             // Изголовье всегда слева, а лежат выше земли.
             pen = Pen { at: p - vec2(0.0, 0.16 * z), flip: 1.0, ..pen };
         }
-        let pen = figure::poise(pen, motion);
+        if motion.haul > 0.3 && deep == 0 {
+            // Из-под пяток летят комья.
+            for k in 0..5 {
+                let own = |salt: i64| noise::hash01(s.face, k, salt, 13);
+                let age = (self.time * (1.5 + own(0)) + own(1)).fract();
+                let from = vec2(0.36 + 0.10 * own(2), 0.02);
+                let at = from + vec2((0.12 + 0.28 * own(3)) * age, (0.9 * age * (1.0 - age)) * (0.5 + own(2)));
+                pen.dot(at, 0.030 * (1.0 - 0.5 * age), look.paint(figure::darker(CUT, 0.75)));
+            }
+        }
+        let pen = figure::poise(pen, motion, figure::clock(s, self.time));
         let torch = pen.to_screen(figure::flame_at(s.lamp.is_some(), figure::sunk(s, motion), motion));
         // На бегу пламя стелется назад, и искры с него улетают за спину.
         let back = -motion.facing * motion.run;
@@ -2023,7 +2075,11 @@ impl View {
         if glides {
             self.glide(p, z, depth, size / z * wide, self.look(shade.pos), t);
         }
-        let pen = Pen::new(p + vec2(jerk * z, -lift * z), size);
+        // Схваченного держат обеими руками и тянут, откинувшись назад.
+        let prey = shade.grip.and_then(|id| world.person(id)).map(|s| self.camera.to_screen(self.body(s)));
+        let away = prey.map_or(0.0, |at| if at.x < p.x { 1.0 } else { -1.0 });
+        let heave = away * (0.20 + 0.05 * (t * 7.0).sin());
+        let pen = Pen { turn: heave, ..Pen::new(p + vec2(jerk * z, -lift * z), size) };
         let waterline = sink * z / size;
         let v = |x: f32, y: f32| vec2(x * wide, y * tall);
         for k in 0..7 {
@@ -2044,12 +2100,14 @@ impl View {
         if sink > 0.0 {
             self.lap(p, z, depth, sink, 0.62 * size / z * wide, self.look(shade.pos));
         }
-        // Схваченного держат обеими руками.
-        let prey = shade.grip.and_then(|id| world.person(id)).map(|s| self.camera.to_screen(self.body(s)));
         for side in [-1.0, 1.0] {
             let wave = (t * 2.0 + side).sin() * 0.06;
             let hand = match prey {
-                Some(at) => (at - pen.at) * vec2(1.0, -1.0) / size + vec2(0.10 * side, 0.62 + 0.14 * side),
+                Some(at) => {
+                    // За плечо и за пояс.
+                    let hold = at + vec2(away * (0.30 + 0.12 * side), -0.92 - 0.24 * side) * z;
+                    Vec2::from_angle(-heave).rotate(hold - pen.at) * vec2(1.0, -1.0) / size
+                }
                 None if snuffer => v(side * (0.42 + 0.20 * rage), 0.80 + 0.50 * rage + wave),
                 None => v(side * (0.45 + 0.50 * rage), 0.50 + 0.40 * rage + wave),
             };
@@ -2157,6 +2215,12 @@ fn place(world: &World, pos: Hex) -> Vec2 {
 /// Насколько здесь вода под ногами. На мосту сухо.
 fn wading(world: &World, hex: Hex) -> u32 {
     if world.bridge(hex).is_some_and(|b| b.down()) { 0 } else { world.depth(hex).unwrap_or(0) }
+}
+
+/// Остаётся ли здесь борозда: на камне, в воде и на мосту — нет.
+fn soft(world: &World, hex: Hex) -> bool {
+    let hard = |t: &Tile| matches!(t.terrain, Terrain::Rock | Terrain::Water | Terrain::Floor);
+    world.tile(hex).is_some_and(|t| !hard(t)) && world.bridge(hex).is_none()
 }
 
 /// Огонь глазами того, кто отбрасывает тень.

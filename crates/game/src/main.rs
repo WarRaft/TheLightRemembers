@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod figure;
+mod furrow;
 mod hint;
 mod hud;
 mod melt;
