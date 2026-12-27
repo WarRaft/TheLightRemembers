@@ -2108,7 +2108,7 @@ impl World {
             let beaten = self.is_bench(goal) && reach == 0 && self.occupied(goal, self.settlers[i].id);
             return if beaten { Failed } else { Done };
         }
-        if !(self.tick + i as u64).is_multiple_of(STEP_TICKS) {
+        if !self.steps_now(i) {
             return Going;
         }
         if self.reel_aside(i) {

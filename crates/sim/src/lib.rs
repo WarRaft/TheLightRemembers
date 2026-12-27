@@ -46,6 +46,7 @@ pub mod pursuit;
 pub mod recall;
 pub mod reckon;
 pub mod record;
+mod rescue;
 pub mod rhythm;
 mod rift;
 pub mod rite;

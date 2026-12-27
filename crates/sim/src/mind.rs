@@ -27,7 +27,7 @@ const STUBBORNNESS: f32 = 1.25;
 const EXPLORE_DISTANCE: f32 = 38.0;
 /// Слабее этого желание не стоит того, чтобы отвлекаться на ходу.
 const WORTH_ASIDE: f32 = 0.12;
-const HEARING: u32 = 25;
+pub(crate) const HEARING: u32 = 25;
 /// Насколько тянет поесть, когда едят все.
 const TOGETHER: f32 = 0.35;
 const CALL_TICKS: u64 = 80;
@@ -424,16 +424,18 @@ impl World {
     pub(crate) fn weigh_help(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         // Кто сам едва держится, тот не подмога.
-        if !s.knows_torch()
-            || s.heedless()
-            || s.health < 50.0
-            || s.hunger > 75.0
-            || s.fatigue > 92.0
-            || s.carry.is_some()
-        {
+        if !s.knows_torch() || s.heedless() || s.health < 50.0 || s.hunger > 75.0 || s.fatigue > 92.0 {
             return;
         }
         for o in &self.settlers {
+            if o.id != s.id && self.gripped(o.id).is_some() {
+                options.extend(self.rush(s, o));
+                continue;
+            }
+            // С полными руками идут, только если кого-то уже схватили.
+            if s.carry.is_some() {
+                continue;
+            }
             let calling = o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS);
             let distance = o.pos.distance(s.pos);
             // Посветить хватит и одного, отбиться — двоих. Остальные нужны дома.
@@ -452,10 +454,8 @@ impl World {
                 let regard = self.regard(s.id, o.id);
                 let care = 1.0 + (regard.liking + 2.0 * regard.trust) / 300.0;
                 let kind = if s.is(Trait::Kind) { 1.4 } else { 1.0 };
-                // Кто понял, что поглощённый кормит тьму, схваченного не отдаёт.
-                let feeds = if s.holds(Truth::TakenFeeds) && self.gripped(o.id).is_some() { 1.3 } else { 1.0 };
                 let goal = if hunting { Goal::Back(o.id) } else { Goal::Help(o.id) };
-                options.push((goal, 1.1 * s.courage() * care * kind * feeds));
+                options.push((goal, 1.1 * s.courage() * care * kind));
             }
         }
     }

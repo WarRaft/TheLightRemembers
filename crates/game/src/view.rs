@@ -43,6 +43,8 @@ const STEP: f32 = 1.732;
 const EMBER: Color = Color::new(0.95, 0.36, 0.10, 1.0);
 /// Гексов в секунду на плоскости: шаг симуляции занимает полсекунды.
 const WALK_SPEED: f32 = 1.732 * 2.1;
+/// Во сколько раз быстрее ноги у бегущего на выручку.
+const RUN: f32 = 1.7;
 /// Гексов в одном вызове отрисовки: у macroquad предел 5000 индексов.
 const HEXES_PER_MESH: usize = 250;
 /// Сколько языков черноты на каждой стороне гекса у кромки и из скольких звеньев каждый.
@@ -302,7 +304,8 @@ impl View {
             // Садятся, только дойдя.
             body.motion.rest = if left.length() < 0.1 { rest } else { Rest::Nowhere };
             // Ровный шаг; отстав, тело догоняет.
-            let speed = WALK_SPEED * (1.0 + (left.length() - 2.0).max(0.0)) * pace;
+            let run = if world.running(s) { RUN } else { 1.0 };
+            let speed = WALK_SPEED * run * (1.0 + (left.length() - 2.0).max(0.0)) * pace;
             let step = left.clamp_length_max(speed * dt);
             body.at += step;
             body.motion.stride += step.length();

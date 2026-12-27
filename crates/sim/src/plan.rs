@@ -608,7 +608,9 @@ impl Action {
             Action::Sip | Action::Wash(None) => vec![Fact::HandsFree, by_fire],
             Action::Wash(Some(hex)) => vec![Fact::HandsFree, Fact::Near(hex, 1)],
             Action::Talk(_, id) => vec![Fact::Beside(Who::Person(id))],
-            Action::Strike(id) | Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
+            // Свободны ли для удара руки, решает цель.
+            Action::Strike(id) => vec![Fact::Beside(Who::Shade(id))],
+            Action::Seize(id) => vec![Fact::HandsFree, Fact::Beside(Who::Shade(id))],
             Action::Pastime(p) if PASTIMES[p as usize].place == Place::Fire => {
                 vec![Fact::Near(home, 2)]
             }
@@ -1251,12 +1253,23 @@ impl World {
                 };
                 vec![place, Fact::Done(Action::Linger)]
             }
-            Goal::Fight(id) => vec![Fact::Done(Action::Strike(id))],
+            Goal::Fight(id) => {
+                // Друга отбивают факелом и с ношей под мышкой: относить её некогда.
+                let urgent = s.torch > 0 && self.shades.iter().any(|x| x.id == id && x.grip.is_some());
+                let free = (!urgent).then_some(Fact::HandsFree);
+                free.into_iter().chain([Fact::Done(Action::Strike(id))]).collect()
+            }
             Goal::Catch(id) => vec![Fact::Done(Action::Seize(id))],
             Goal::Haul(id) => vec![Fact::Done(Action::Haul(id))],
             Goal::Fan => vec![Fact::Done(Action::Fan)],
             Goal::Struggle => vec![Fact::Done(Action::Struggle)],
-            Goal::Help(id) => vec![Fact::TorchLit, Fact::Beside(Who::Person(id))],
+            Goal::Help(id) => {
+                // К схваченному бегут с тем огнём, что в руке, если его хватит и на дорогу назад.
+                let there = self.person(id)?.pos;
+                let lit = self.gripped(id).is_some() && s.torch > self.way_back(there);
+                let torch = (!lit).then_some(Fact::TorchLit);
+                torch.into_iter().chain([Fact::Beside(Who::Person(id))]).collect()
+            }
             Goal::Retrieve(id) => vec![Fact::TorchLit, Fact::HandsFree, Fact::Done(Action::Bear(id))],
             Goal::Unmount(hex) => {
                 // К погасшей лампе идут уже во тьму.
