@@ -468,6 +468,10 @@ mod tests {
     #[test]
     fn left_with_strange_things_people_sniff_and_rub_them() {
         let (mut world, fruit) = with(Scent::Faint);
+        // Масло и лампа тут ни при чём: они отвлекли бы от незнакомого.
+        for s in &mut world.settlers {
+            s.truths.retain(|t| !matches!(t.0, Truth::FatBurns | Truth::Press | Truth::Lamp));
+        }
         for _ in 0..6_000 {
             world.settlers.iter_mut().for_each(|s| (s.hunger, s.idea_at) = (10.0, 0));
             *world.stock_mut(Item::Fruit(fruit)) = 30;

@@ -3716,11 +3716,11 @@ mod tests {
     }
 
     /// Главное обещание игры: люди справляются без игрока.
-    /// Полчаса игрового времени, восемь разных миров.
+    /// Полчаса игрового времени, шестнадцать разных миров: на восьми итог решало, повезло ли с сидами.
     #[test]
     fn colonies_survive_on_their_own() {
         let results: Vec<_> = std::thread::scope(|s| {
-            let runs: Vec<_> = (0..8).map(|seed| s.spawn(move || half_an_hour(seed * 100))).collect();
+            let runs: Vec<_> = (0..16).map(|seed| s.spawn(move || half_an_hour(seed * 100))).collect();
             runs.into_iter().map(|r| r.join().unwrap()).collect()
         });
         for r in &results {
@@ -3728,27 +3728,31 @@ mod tests {
         }
         let alive = results.iter().filter(|r| r.0 > 0).count();
         let total = |f: fn(&Stats) -> u32| results.iter().map(|r| f(&r.1)).sum::<u32>();
-        assert!(total(|s| s.talks) > 200 && total(|s| s.sewn) > 10 && total(|s| s.kills) > 5);
+        assert!(total(|s| s.talks) > 400 && total(|s| s.sewn) > 20 && total(|s| s.kills) > 10);
         // Тысячи вылазок — это не жизнь, а метание между целями.
         assert!(results.iter().all(|r| r.1.trips < 400), "люди мечутся");
-        assert!(total(|s| s.trips) > 80, "во тьму незачем ходить");
-        assert!(alive >= 7, "выжило поселений: {alive} из 8");
+        assert!(total(|s| s.trips) > 160, "во тьму незачем ходить");
+        assert!(alive >= 14, "выжило поселений: {alive} из 16");
         assert!(total(|s| s.saved) > total(|s| s.lured), "дозор никого не бережёт");
         assert!(total(|s| s.quarrels) > 0 && total(|s| s.amends) > 0, "ни ссор, ни примирений");
         // Срыв — редкость: в большинстве поселений его не бывает вовсе. Считают поселения, а не срывы:
         // одна затяжная вражда даёт их десяток, и общий счёт решает, повезло ли с сидами.
         let shaken = results.iter().filter(|r| r.1.outbursts > 0).count();
-        assert!(shaken <= 3, "срывы в {shaken} поселениях из 8");
-        let homes = results.iter().filter(|r| r.3).count();
-        assert!(homes >= 6, "обжились поселений: {homes} из 8");
+        assert!(shaken <= 6, "срывы в {shaken} поселениях из 16");
+        // Лежанки слёживаются и стелются заново, поэтому смотрят не на последний миг, а на всё время.
+        let bedded = results.iter().map(|r| r.3).sum::<f32>() / results.len() as f32;
+        println!("постель есть {bedded:.2} времени");
+        assert!(bedded >= 0.75, "людям не на чем спать: постель есть лишь {bedded:.2} времени");
     }
 
-    fn half_an_hour(seed: u64) -> (usize, Stats, String, bool) {
+    fn half_an_hour(seed: u64) -> (usize, Stats, String, f32) {
         let mut world = World::new(seed);
         let mut settled = None;
         // Доли человеко-времени: сон и лавки, а ещё сколько времени спят не все и не никто.
         let (mut asleep, mut seated, mut apart) = (0.0, 0.0, 0.0);
         let mut tabled = 0.0;
+        // Доля людей с постелью, когда первые хлопоты уже позади.
+        let mut bedded = 0.0;
         let (mut max_tiles, mut low_fire, mut mood, mut strain) = (0, f32::MAX, 0.0, 0.0);
         for _ in 0..18_000 {
             world.tick();
@@ -3763,6 +3767,10 @@ mod tests {
             let people = world.settlers.len().max(1) as f32;
             let sleepers = world.settlers.iter().filter(|s| s.asleep()).count() as f32;
             asleep += sleepers / people / 18_000.0;
+            if world.tick > 6_000 {
+                let beds = world.settlers.iter().filter(|s| world.lacks_at_home(s.id) != Some(Piece::Bed)).count();
+                bedded += beds as f32 / people / 12_000.0;
+            }
             apart += (sleepers > 0.0 && sleepers < people) as i32 as f32 / 18_000.0;
             seated += world.settlers.iter().filter(|s| world.sitting(s)).count() as f32 / people / 18_000.0;
             mood += world.settlers.iter().map(Settler::mood).sum::<f32>() / people / 18_000.0;
@@ -3793,8 +3801,7 @@ mod tests {
             world.regards.values().map(|r| r.liking).collect::<Vec<_>>(),
             world.stats
         );
-        let home = world.settlers.iter().filter(|s| world.lacks_at_home(s.id) != Some(Piece::Bed)).count();
-        (world.settlers.len(), world.stats, report, home >= 4)
+        (world.settlers.len(), world.stats, report, bedded)
     }
 
     const BLUE_LONG: Kind = Kind { hue: Hue::Blue, shape: Shape::Long };
@@ -4008,6 +4015,8 @@ mod tests {
             s.retain(aspect, choice, Source::Seen, 0, true);
         }
         s.has_rope = true;
+        let id = s.id;
+        furnish(&mut world, Piece::Bed, Hex::new(2, 0), Some(id));
         *world.stock_mut(Item::Oil) = 1;
         world
     }
@@ -4026,6 +4035,15 @@ mod tests {
         assert!(wish(&all).is_some_and(|w| w >= 0.5), "угадывать нечего — это работа");
         assert!(wish(&all[..3]).is_some_and(|w| w < 0.5), "ещё гадает — это затея");
         assert_eq!(wish(&[]), None, "не до затей");
+        let mut idle = lampwright(&[]);
+        give_clay(&mut idle, [1, 0, 0]);
+        idle.settlers[0].carry = None;
+        idle.yard.cubes = std::mem::take(&mut idle.settlers[0].cubes);
+        (idle.settlers[0].idea_at, idle.settlers[0].boredom) = (0, 0.0);
+        let lamp = idle.weigh(0).into_iter().find(|o| o.0 == Goal::Lamp).map(|o| o.1);
+        assert!(lamp > idle.settlers[0].leisure(idle.tick), "масло без дела весомее прочих затей");
+        idle.furniture.clear();
+        assert!(idle.weigh(0).iter().all(|o| o.0 != Goal::Lamp), "сначала постель, потом фитиль");
         let mut world = lampwright(&all);
         give_clay(&mut world, [1, 0, 0]);
         assert!(world.make_lamp(0), "остался один способ, и он верный");

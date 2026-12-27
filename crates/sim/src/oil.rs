@@ -33,6 +33,10 @@ const CHOOSE_TICKS: u64 = 50;
 const UNMOUNT_LEFT: f32 = 0.1;
 /// Сколько масла сверх нужды должно набраться, чтобы отданную лампу взяли обратно: целая давка.
 const TAKE_BACK: f32 = YIELD as f32 * OIL_FIRE;
+/// Мысль, которая не даёт покоя: любопытного тянет сильнее.
+fn restless(s: &Settler) -> f32 {
+    0.34 + 0.25 * s.curiosity()
+}
 
 impl Settler {
     /// Знает ли человек, что этот плод жирный.
@@ -183,17 +187,20 @@ impl World {
                 true if needed => Some(0.55),
                 true => Some(0.36),
                 // Жир на пальцах, жир в огне: мысль выжать его весь не даёт покоя, как незнакомая руда.
-                false => Some(0.34 + 0.25 * s.curiosity()),
+                false => Some(restless(s)),
             };
             options.extend(eager.map(|e| (Goal::Press, e)));
         }
-        let parts = self.has_wick(s, rock) && self.stock(Item::Oil) > 0 && self.stock(CLAY) > 0;
+        // Фитиль и постель — из одного волокна: пока кому-то из своих не на чем спать, лампа подождёт.
+        let bedless = self.kin().any(|o| self.lacks_at_home(o.id) == Some(crate::Piece::Bed));
+        let parts = !bedless && self.has_wick(s, rock) && self.stock(Item::Oil) > 0 && self.stock(CLAY) > 0;
         if pressed && parts && self.wants_lamp() && alone(Goal::Lamp) && self.makes(s, Craft::Lampwork) {
             // Кто знает, как надо, или перебрал всё негодное, тот уже не пробует, а работает.
             let eager = match s.worked_out(Craft::Lampwork) {
                 true => Some(0.55),
                 false if s.holds(Truth::Lamp) => Some(0.42),
-                false => self.urge(s, Craft::Lampwork),
+                // Досуга мысль ждёт, но масло стоит без дела, и в свободную минуту другим затеям она не уступает.
+                false => self.urge(s, Craft::Lampwork).map(|u| u.max(restless(s))),
             };
             options.extend(eager.map(|e| (Goal::Lamp, e)));
         }
