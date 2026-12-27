@@ -995,8 +995,8 @@ pub struct Settler {
     pub(crate) senses: Vec<crate::Sense>,
     /// Чем испачканы пальцы и до какого тика.
     pub stain: Option<(crate::Stain, u64)>,
-    /// Краска на пальцах жирная.
-    pub greasy: bool,
+    /// До какого тика пальцы в жиру: от плода, который ели, мяли или давили.
+    pub grease: Option<u64>,
     /// Краска на лице и узор двора, каким его помнит.
     pub paint: Option<crate::Paint>,
     pub motif: Option<crate::Motif>,
@@ -1164,7 +1164,7 @@ impl Settler {
             relish: None,
             senses: Vec::new(),
             stain: None,
-            greasy: false,
+            grease: None,
             paint: None,
             motif: None,
             ate_at: None,

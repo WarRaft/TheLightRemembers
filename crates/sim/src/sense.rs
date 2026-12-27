@@ -168,12 +168,20 @@ impl Settler {
 
     /// Вода смывает с пальцев всё.
     pub(crate) fn rinse_hands(&mut self) {
-        (self.stain, self.greasy) = (None, false);
+        (self.stain, self.grease) = (None, None);
     }
 
-    /// `greasy` — сок жирный: водой его не смоешь с того, к чему он прилип.
+    /// Пальцы в жиру: блестят, а краска на них становится стойкой.
+    pub fn greasy(&self) -> bool {
+        self.grease.is_some()
+    }
+
+    /// `greasy` — сок жирный: водой его не смоешь с того, к чему он прилип. Жир, что уже был на пальцах, остаётся.
     pub(crate) fn soil_hands(&mut self, stain: Stain, until: u64, greasy: bool) {
-        (self.stain, self.greasy) = (Some((stain, until)), greasy);
+        self.stain = Some((stain, until));
+        if greasy {
+            self.grease = Some(until);
+        }
     }
 }
 

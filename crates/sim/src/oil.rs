@@ -2,6 +2,7 @@
 //!
 //! Путь к ней длинный: распробовать жирный плод, увидеть, как жир вспыхивает в огне, выдавить
 //! его камнем, а потом научиться делать плошку и фитиль. Какие плоды жирные, решает мир.
+//! Вспыхивает не только сам плод: жир остаётся на пальцах, и огонь фыркает, когда такой рукой подбрасывают дров.
 
 use crate::clay::CLAY;
 use crate::craft::{Aspect, Craft};
@@ -181,7 +182,8 @@ impl World {
             let eager = match pressed {
                 true if needed => Some(0.55),
                 true => Some(0.36),
-                false => s.leisure(self.tick),
+                // Жир на пальцах, жир в огне: мысль выжать его весь не даёт покоя, как незнакомая руда.
+                false => Some(0.34 + 0.25 * s.curiosity()),
             };
             options.extend(eager.map(|e| (Goal::Press, e)));
         }
@@ -238,6 +240,24 @@ impl World {
     pub(crate) fn flare(&mut self, i: usize) {
         self.settlers[i].speech = Some(("Жир вспыхнул!", self.tick + 40));
         self.witness(i, Truth::FatBurns);
+    }
+
+    /// Поел жирного руками: пальцы ещё долго блестят.
+    pub(crate) fn lick_fingers(&mut self, i: usize, kind: Kind) {
+        if self.savour(Food::raw(kind)).oily {
+            self.settlers[i].grease = Some(self.tick + self.law(crate::odds::Law::StainLasts) as u64);
+        }
+    }
+
+    /// Подбросил дров жирной рукой. Огонь фыркает, и однажды это связывают с жиром.
+    pub(crate) fn stoke_with_grease(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        if s.greasy()
+            && !s.holds(Truth::FatBurns)
+            && self.dawns(i, crate::odds::Glimpse::Truth(Truth::FatBurns), self.odds(crate::odds::Chance::GreasyHand))
+        {
+            self.flare(i);
+        }
     }
 
     /// Из горшка с жирным иногда капает в огонь.
@@ -336,5 +356,72 @@ impl World {
         let lamps = self.lamps.iter().filter(|l| self.forsaken.contains(&l.pos)).filter(dying);
         let free = lamps.filter(|l| !self.claimed(i, l.pos)).min_by_key(|l| l.pos.distance(s.pos));
         options.extend(free.map(|l| (Goal::Unmount(l.pos), 0.5)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lore::Source;
+
+    /// Двор без знаний о жире, и порода, жирная сырой.
+    fn yard() -> (World, Kind) {
+        let mut world = World::new(7);
+        for s in &mut world.settlers {
+            s.truths.retain(|t| !matches!(t.0, Truth::FatBurns | Truth::Press));
+            (s.pos, s.carry, s.torch, s.grease) = (Hex::new(1, 0), None, 0, None);
+        }
+        let kind = Kind::all().find(|&k| world.savour(Food::raw(k)).oily).unwrap();
+        (world, kind)
+    }
+
+    #[test]
+    fn greasy_fingers_make_the_fire_spit_and_clean_ones_do_not() {
+        let (mut world, kind) = yard();
+        let stoke = |w: &mut World| {
+            for _ in 0..300 {
+                w.tick += 1;
+                w.stoke_with_grease(0);
+            }
+            w.settlers[0].holds(Truth::FatBurns)
+        };
+        assert!(!stoke(&mut world), "чистой рукой");
+        let dry = Kind::all().find(|&k| !world.savour(Food::raw(k)).oily).unwrap();
+        world.lick_fingers(0, dry);
+        assert!(!world.settlers[0].greasy());
+        world.lick_fingers(0, kind);
+        assert!(world.settlers[0].greasy() && stoke(&mut world));
+    }
+
+    #[test]
+    fn who_saw_fat_burn_carries_it_home_and_presses_it_before_idle_ideas() {
+        let (mut world, kind) = yard();
+        let fruit = Fruit { kind, size: crate::fruit::Size::Plain, state: State::Fresh };
+        for item in Item::foods() {
+            *world.stock_mut(item) = 0;
+        }
+        *world.stock_mut(Item::Fruit(fruit)) = 40;
+        let raw = Food::raw(kind);
+        let savour = *world.savour(raw);
+        world.settlers[0].lore.push(crate::lore::Belief {
+            food: raw,
+            savour,
+            told_by: None,
+            sure: true,
+            carved: false,
+        });
+        world.settlers[0].realize(Truth::Yields(Tool::Hand, Thing::Rock), Source::Seen);
+        world.settlers[0].has_stone = true;
+        // Досужих затей в голове нет.
+        world.settlers[0].idea_at = u64::MAX;
+        let wish = |w: &World| {
+            let mut options = Vec::new();
+            w.weigh_oil(0, &mut options);
+            options.iter().find(|o| o.0 == Goal::Press).map(|o| o.1)
+        };
+        assert!(wish(&world).is_none(), "зачем давить, пока не видел, как горит");
+        world.settlers[0].realize(Truth::FatBurns, Source::Seen);
+        assert!(world.worth_carrying(&world.settlers[0], kind) >= 0.5);
+        assert!(wish(&world).is_some_and(|x| x > 0.3), "ждать досуга не нужно");
     }
 }

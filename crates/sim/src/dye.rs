@@ -253,7 +253,7 @@ impl World {
         if self.painted(&self.settlers[i], canvas).is_some() {
             return;
         }
-        let print = self.paint(None, stain, self.settlers[i].greasy, canvas);
+        let print = self.paint(None, stain, self.settlers[i].greasy(), canvas);
         if !self.apply(i, canvas, print) {
             return;
         }
@@ -352,11 +352,12 @@ impl World {
 
     /// Замешать краску на пальцах с маслом.
     pub(crate) fn mix_grease(&mut self, i: usize) -> bool {
+        let lasts = self.law(Law::StainLasts) as u64;
         let s = &mut self.settlers[i];
         let left = s.carried(Item::Oil).checked_sub(1);
         let (Some(left), true) = (left, s.stain.is_some()) else { return false };
         s.carry = (left > 0).then_some((Item::Oil, left));
-        s.greasy = true;
+        s.grease = Some(self.tick + lasts);
         self.stats.oil_paint += 1;
         true
     }
@@ -441,7 +442,7 @@ impl World {
         if !s.holds(Truth::OilBinds) {
             return None;
         }
-        if s.stain.is_some() && s.greasy {
+        if s.stain.is_some() && s.greasy() {
             return Some(vec![]);
         }
         // Жирный цветной плод — готовая краска, и масла на неё не нужно.
@@ -522,7 +523,7 @@ impl World {
     /// Расписать. Узор запоминают все, кто это видел у своего огня.
     pub(crate) fn adorn(&mut self, i: usize, canvas: Canvas) -> bool {
         let Some((stain, _)) = self.settlers[i].stain else { return false };
-        let greasy = self.settlers[i].greasy;
+        let greasy = self.settlers[i].greasy();
         if let Canvas::Post(hex) = canvas {
             return self.adorn_post(i, hex, stain);
         }
@@ -560,7 +561,7 @@ impl World {
     /// Расписать столбик. Это уже не забава: знак ушедшего остаётся на свету.
     fn adorn_post(&mut self, i: usize, hex: Hex, stain: Stain) -> bool {
         let Some(motif) = self.grave_at(hex).map(|f| Motif([(f.mark, f.id); 3])) else { return false };
-        let paint = self.paint(Some(motif), stain, self.settlers[i].greasy, Canvas::Post(hex));
+        let paint = self.paint(Some(motif), stain, self.settlers[i].greasy(), Canvas::Post(hex));
         let named = self.grave_at(hex).map(|f| f.name);
         let (Some(whose), true) = (named, self.apply(i, Canvas::Post(hex), paint)) else { return false };
         let now = self.tick;
@@ -689,7 +690,7 @@ mod tests {
             s.truths.retain(|t| !matches!(t.0, Truth::OilBinds | Truth::Press | Truth::FatBurns));
             (s.lore, s.senses) = (Vec::new(), Vec::new());
         }
-        (world.settlers[0].stain, world.settlers[0].greasy) = (Some((Stain::Sap, u64::MAX)), true);
+        (world.settlers[0].stain, world.settlers[0].grease) = (Some((Stain::Sap, u64::MAX)), Some(u64::MAX));
         assert!(world.adorn(0, Canvas::Pot) && world.adorn(0, Canvas::Face));
         world.settlers[0].rinse_paint();
         assert!(world.settlers[0].paint.is_some(), "жирную вода не берёт");

@@ -1074,6 +1074,7 @@ impl World {
         s.speech = s.speech.filter(|&(_, until)| until > now);
         s.relish = s.relish.filter(|r| r.until > now);
         s.stain = s.stain.filter(|x| x.1 > now);
+        s.grease = s.grease.filter(|&until| until > now);
         s.listening = s.listening.filter(|&(_, until)| until > now && safe);
 
         if dawning {

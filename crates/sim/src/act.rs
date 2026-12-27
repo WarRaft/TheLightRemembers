@@ -759,6 +759,7 @@ impl World {
                     && matches!(f.state, State::Fresh | State::Wilted)
                 {
                     self.drop_core(i, f.kind);
+                    self.lick_fingers(i, f.kind);
                 }
                 Done
             }
@@ -1884,6 +1885,7 @@ impl World {
                         0.6 * n as f32
                     }
                     (Item::Wood(cut), _) => {
+                        self.stoke_with_grease(i);
                         // Сколько поленьев понадобится, заранее не угадать: подбрасывают по одному.
                         let (used, fire) = self.kindle(i, cut, n, self.lamps[k].capacity() - self.lamps[k].fuel);
                         n = used;

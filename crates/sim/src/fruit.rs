@@ -492,8 +492,8 @@ impl World {
         let (raw, stewed) = (self.esteem(s, Food::raw(kind)), self.esteem(s, Food::stewed(kind)));
         // Замочить тоже способ, если знают, что из этого выйдет.
         let soaked = self.soak_hope(s, kind);
-        // Жирное пойдёт на масло, каким бы оно ни было на вкус.
-        if s.holds(Truth::Press) && s.knows_fat(kind) {
+        // Жирное несут, каким бы оно ни было на вкус: кто умеет — на масло, а кто видел, как жир горит, — разобраться.
+        if (s.holds(Truth::Press) || s.holds(Truth::FatBurns)) && s.knows_fat(kind) {
             return raw.max(stewed).max(0.5);
         }
         // Варить не в чем, а сырым не съесть: такое и нести незачем, если только оно не размокнет.

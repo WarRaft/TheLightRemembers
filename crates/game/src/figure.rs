@@ -353,7 +353,7 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     }
     held_behind(&pen, s, look);
     arm(&pen, vec2(0.17 * build, 0.93), hands.1, darker(shirt, 0.92), palm, build);
-    if s.greasy && s.stain.is_some() {
+    if s.greasy() {
         // Жирные пальцы блестят.
         pen.dot(hands.1 + vec2(-0.018, 0.020), 0.014, look.paint(WHITE).with_alpha(0.85));
     }
