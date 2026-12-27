@@ -20,7 +20,7 @@ use crate::social::{Lore, PASTIMES, Place, TALKS};
 use crate::society::{Deed, Value};
 use crate::soil::{LAYER, Matter};
 use crate::world::{STEP_TICKS, TORCH_MIN_FUEL};
-use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Shade, Slots, Terrain, Tide, World, noise};
+use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Slots, Terrain, Tide, World, noise};
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
@@ -415,51 +415,7 @@ impl World {
         options
     }
 
-    /// Стоит ли ловить эту тень голыми руками. Сильный управится сам, если свет недалеко,
-    /// а слабому нужен кто-то с факелом рядом. Кто не видел, как тени тают, о таком не думает.
-    pub(crate) fn hunts(&self, s: &Settler, shade: &Shade) -> Option<f32> {
-        if !s.holds(Truth::LightMelts) || s.carry.is_some() {
-            return None;
-        }
-        let edge = s.might() / shade.might;
-        let lit = self.lit_by_friend(s);
-        // Вдвое медленнее обычного шага, и надо успеть, пока тьма не забрала самого.
-        let steps = self.haven(s.pos).map_or(u32::MAX, |h| h.distance(s.pos));
-        let close = steps < 10;
-        // Далеко в черноту за тенью не гонятся: она там дома.
-        if steps > 14 {
-            return None;
-        }
-        if !(lit || (close && edge > 1.0)) {
-            return None;
-        }
-        let pelts = if self.stock(Item::Pelt) < 4 { 0.5 } else { 0.0 };
-        let busy = if shade.grip.is_some() || shade.stun > 0 { 0.3 } else { 0.0 };
-        Some((1.2 + pelts + busy) * edge.min(1.4))
-    }
-
-    /// Сильный выходит за тенью, что бродит у самой кромки: до света её потом рукой подать.
-    fn weigh_hunt(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
-        let s = &self.settlers[i];
-        let fit = s.health > 70.0 && s.hunger < 65.0 && s.fatigue < 60.0 && s.torch == 0;
-        let others = self.settlers.iter().any(|o| o.id != s.id && matches!(o.goal, Goal::Catch(_) | Goal::Haul(_)));
-        // Выходят за мехом, а не ради славы.
-        let cold = self.settlers.iter().any(|o| o.wears(Wear::Cloak).is_none());
-        let wanted = self.stock(Item::Pelt) < 4 && cold || self.wants_hide();
-        if !fit || others || !wanted || s.heedless() || self.on_watch(s.id) {
-            return;
-        }
-        let rim = |x: &Shade| self.safe.iter().map(|h| h.distance(x.pos)).min().unwrap_or(u32::MAX);
-        let calm =
-            |x: &&Shade| x.held.is_none() && x.scare == 0 && !x.burnt && !x.hidden() && x.pos.distance(s.pos) <= 10;
-        for shade in self.shades.iter().filter(calm).filter(|x| rim(x) <= 4) {
-            if let Some(eager) = self.hunts(s, shade) {
-                options.push((Goal::Catch(shade.id), 0.3 * eager * s.courage()));
-            }
-        }
-    }
-
-    fn weigh_help(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
+    pub(crate) fn weigh_help(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         // Кто сам едва держится, тот не подмога.
         if !s.knows_torch()
@@ -475,7 +431,8 @@ impl World {
             let calling = o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS);
             let distance = o.pos.distance(s.pos);
             // Посветить хватит и одного, отбиться — двоих. Остальные нужны дома.
-            let enough = if matches!(o.goal, Goal::Beckon(_)) || self.fire_is_dying() { 1 } else { 2 };
+            let hunting = matches!(o.goal, Goal::Rally(_));
+            let enough = if hunting || matches!(o.goal, Goal::Beckon(_)) || self.fire_is_dying() { 1 } else { 2 };
             let coming = self
                 .settlers
                 .iter()
@@ -483,7 +440,7 @@ impl World {
             if coming.count() >= enough {
                 continue;
             }
-            if o.id != s.id && calling && !self.is_safe(o.pos) && (2..=HEARING).contains(&distance) {
+            if o.id != s.id && calling && (hunting || !self.is_safe(o.pos) && distance >= 2) && distance <= HEARING {
                 // Во тьму идут за тем, кому верят, даже если не любят.
                 let regard = self.regard(s.id, o.id);
                 let care = 1.0 + (regard.liking + 2.0 * regard.trust) / 300.0;
@@ -497,7 +454,10 @@ impl World {
 
     /// Нужен ли этому человеку чужой факел прямо сейчас.
     fn relies_on(&self, o: &Settler, s: &Settler) -> bool {
-        let near = o.id != s.id && s.torch > 0 && o.pos.distance(s.pos) <= 5 && !self.is_safe(o.pos);
+        // Позвавшему на охоту светят с порога, а не когда он уже ушёл в темноту.
+        let called = matches!(o.goal, Goal::Rally(_) | Goal::Catch(_))
+            && matches!(s.goal, Goal::Help(id) | Goal::Escort(id) if id == o.id);
+        let near = o.id != s.id && s.torch > 0 && o.pos.distance(s.pos) <= 5 && (called || !self.is_safe(o.pos));
         let both_hands = matches!(o.goal, Goal::Beckon(_) | Goal::Gather(Item::Fruit(_), _));
         near && (o.torch == 0 || (both_hands && o.called_at.is_some_and(|at| self.tick - at <= CALL_TICKS)))
     }

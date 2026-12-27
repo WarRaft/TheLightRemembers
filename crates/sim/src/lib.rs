@@ -25,6 +25,7 @@ pub mod herb;
 pub mod hex;
 pub mod hoard;
 pub mod house;
+mod hunt;
 pub mod kiln;
 pub mod larder;
 mod light;

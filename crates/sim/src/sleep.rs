@@ -60,7 +60,8 @@ impl Action {
             | Action::Strike(_)
             | Action::Confront(_) => 5,
             Action::Seize(_) | Action::Struggle => 5,
-            Action::Press(..) => 4,
+            // Зовут вполголоса: спящие рядом ни при чём.
+            Action::Press(..) | Action::Rally => 4,
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
             Action::Talk(..)
             | Action::Bind
@@ -111,6 +112,7 @@ impl Action {
                 | Action::Bear(_)
                 | Action::Shout
                 | Action::Beckon
+                | Action::Rally
                 | Action::Strike(_)
                 | Action::Knock
                 | Action::Plead(_)

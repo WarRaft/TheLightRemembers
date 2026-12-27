@@ -387,6 +387,8 @@ pub enum Goal {
     Explore(Quest, Hex),
     /// Позвать кого-нибудь посветить: находку не унести одной рукой.
     Beckon(Hex),
+    /// Позвать кого-нибудь посветить на охоте: тень там не одна.
+    Rally(u32),
     /// Светить тому, у кого заняты обе руки.
     Escort(u32),
     /// Заправить лампу и накормить костёр.
@@ -546,6 +548,7 @@ impl Goal {
             (Goal::Lull(_), Goal::Lull(_)) | (Goal::Recall(_), Goal::Recall(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
+            (Goal::Rally(_), Goal::Rally(_)) => true,
             (Goal::Lay(_), Goal::Lay(_)) | (Goal::Sow(_), Goal::Sow(_)) => true,
             (Goal::Watch(_), Goal::Watch(_)) => true,
             (Goal::Drive(_), Goal::Drive(_)) => true,
@@ -708,6 +711,7 @@ impl Goal {
             Goal::Rub(_) => "растереть в пальцах",
             Goal::Burn(_) => "узнать, горит ли это",
             Goal::Beckon(_) => "позвать на подмогу",
+            Goal::Rally(_) => "позвать на охоту",
             Goal::Escort(_) => "посветить",
             Goal::Explore(Quest::Wood, _) => "найти лес во тьме",
             Goal::Explore(..) => "найти еду во тьме",
@@ -937,6 +941,8 @@ pub struct Settler {
     pub listening: Option<(u32, u64)>,
     /// Когда в последний раз звал на помощь.
     pub called_at: Option<u64>,
+    /// Погоня за тенью, из которой ещё не вернулся на свет.
+    pub(crate) chase: Option<crate::hunt::Chase>,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
     /// Сколько снов увидено у этого костра.
@@ -1129,6 +1135,7 @@ impl Settler {
             speech: None,
             listening: None,
             called_at: None,
+            chase: None,
             spell: None,
             sleeps: 0,
             drowsy: false,

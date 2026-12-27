@@ -713,6 +713,7 @@ impl World {
         self.tend_rites();
         self.cool_disputes();
         self.haunt();
+        self.tend_hunts();
         self.haul();
         self.part();
         self.relight();

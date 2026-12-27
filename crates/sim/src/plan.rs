@@ -194,6 +194,8 @@ pub enum Action {
     Search(Quest, Hex),
     /// Звать, пока кто-нибудь не придёт с огнём.
     Beckon,
+    /// Звать посветить на охоте.
+    Rally,
     /// Поставить лампу или воткнуть факел.
     Build(Item, Hex),
     Craft(Piece, Hex),
@@ -484,6 +486,7 @@ impl Action {
             | Action::Linger
             | Action::Peer
             | Action::Beckon
+            | Action::Rally
             | Action::Inquire(_)
             | Action::Haul(_)
             | Action::Bear(_)
@@ -704,7 +707,9 @@ impl Action {
             Action::Shout => Slots::HEAD,
             Action::Eat(_) => Slots::HEAD,
             Action::Sniff(_) => Slots::HEAD.and(Slots::HANDS),
-            Action::Peer | Action::Beckon | Action::Read(_) | Action::Inquire(_) => Slots::LEGS.and(Slots::HEAD),
+            Action::Peer | Action::Beckon | Action::Rally | Action::Read(_) | Action::Inquire(_) => {
+                Slots::LEGS.and(Slots::HEAD)
+            }
             Action::Confront(_) | Action::Apologize(_) | Action::Persuade(..) => Slots::ALL,
             // Сидя с больным, можно и поболтать, и поесть.
             Action::Nurse(_, Aid::Sit) => Slots::LEGS,
@@ -786,7 +791,7 @@ impl Action {
             Action::LightTorch => "зажечь",
             Action::DouseTorch => "погасить",
             Action::Search(..) => "искать",
-            Action::Beckon => "звать",
+            Action::Beckon | Action::Rally => "звать",
             Action::Build(Item::Lamp, _) => "ставить",
             Action::Build(..) => "втыкать",
             Action::Press(..) => "давить",
@@ -922,7 +927,7 @@ impl Action {
                 _ => "плоды с земли",
             }
             .into(),
-            Action::Beckon => "«посветите!»".into(),
+            Action::Beckon | Action::Rally => "«посветите!»".into(),
             Action::Eat(Item::Stew(_)) => "похлёбку".into(),
             Action::Eat(item) | Action::Rub(item) => item.label(),
             Action::Sniff(fruit) => Item::Fruit(fruit).label(),
@@ -1357,6 +1362,7 @@ impl World {
             }
             Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
             Goal::Beckon(hex) => vec![Fact::Near(hex, 0), Fact::Done(Action::Beckon)],
+            Goal::Rally(_) => vec![Fact::Done(Action::Rally)],
             Goal::Escort(id) => vec![Fact::Beside(Who::Person(id))],
             Goal::Refuel(hex) | Goal::Tend(hex) => {
                 let lamp = self.lamps.iter().find(|l| l.pos == hex)?;

@@ -835,6 +835,7 @@ impl World {
     }
 
     fn pounce(&mut self, k: usize, i: usize) {
+        self.blindsided(k, i);
         let s = &self.settlers[i];
         let armor: f32 = s.garments.iter().map(|g| g.kind.armor()).sum();
         let odds = self.odds(crate::odds::Chance::Pounce) * (1.0 - 0.5 * armor) * self.shades[k].might / s.might();

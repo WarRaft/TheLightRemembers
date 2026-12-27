@@ -22,6 +22,8 @@ pub(crate) const PICK_TICKS: u32 = 25;
 const DIG_TICKS: u32 = 45;
 /// Сколько ждут подмоги и когда зовут снова, если никто не пришёл.
 const BECKON_TICKS: u32 = 220;
+/// Сколько ждут второго на охоту.
+const RALLY_TICKS: u32 = 100;
 const BECKON_PAUSE: u64 = 900;
 const COOK_TICKS: u32 = 60;
 const WATCH_FIRE_TICKS: u32 = 30;
@@ -861,6 +863,27 @@ impl World {
                 s.given_up.push((s.goal, now + BECKON_PAUSE));
                 s.feel(("находка осталась во тьме", -5.0), now + FEELING_TICKS);
                 s.speech = Some(("Эх… не унести", now + 40));
+                Failed
+            }
+            Action::Rally => {
+                let (pos, now) = (self.settlers[i].pos, self.tick);
+                if self.lit_by_friend(&self.settlers[i]) {
+                    return Done;
+                }
+                if work.is_multiple_of(60) {
+                    let s = &mut self.settlers[i];
+                    s.called_at = Some(now);
+                    s.speech = Some(("Там не одна! Посветите!", now + 40));
+                }
+                // Кто-то уже зажигает или идёт — его дожидаются.
+                let me = self.settlers[i].id;
+                let coming = self.settlers.iter().any(|o| o.goal == Goal::Help(me) && o.pos.distance(pos) <= 12);
+                if !labour(work, if coming { 2 * RALLY_TICKS } else { RALLY_TICKS }) {
+                    return Going;
+                }
+                let s = &mut self.settlers[i];
+                s.given_up.push((s.goal, now + crate::shade::REST));
+                s.speech = Some(("Один не пойду", now + 40));
                 Failed
             }
             Action::PickUp(hex) => {

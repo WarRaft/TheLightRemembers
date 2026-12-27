@@ -1468,6 +1468,32 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
             pen.dot(e + vec2(0.0, -0.07), 0.015, paint(1.0, 0.85, 0.40));
         }
+        // Костёр, а от него — следы в темноту, где светятся глаза.
+        Note::Truth(Truth::Lures) => {
+            let c = at + vec2(left, 0.0);
+            pen.dot(c, 0.045, paint(1.0, 0.50, 0.14));
+            pen.dot(c + vec2(0.0, 0.012), 0.024, paint(1.0, 0.88, 0.45));
+            for k in 0..3 {
+                let x = left + 0.07 + 0.045 * k as f32;
+                pen.dot(at + vec2(x, if k % 2 == 0 { 0.02 } else { -0.01 }), 0.011, paint(0.80, 0.70, 0.50));
+            }
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.06, paint(0.10, 0.08, 0.14));
+            for x in [-0.02, 0.02] {
+                pen.dot(e + vec2(x, 0.01), 0.009, paint(0.95, 0.85, 0.40));
+            }
+        }
+        // Одна тень — и за ней ещё две.
+        Note::Truth(Truth::Pack) => {
+            for (c, r) in
+                [(vec2(left, 0.0), 0.05), (vec2(right - 0.055, 0.02), 0.04), (vec2(right + 0.022, -0.02), 0.04)]
+            {
+                pen.dot(at + c, r, paint(0.10, 0.08, 0.14));
+                for x in [-0.015, 0.015] {
+                    pen.dot(at + c + vec2(x, 0.0), 0.008, paint(0.95, 0.85, 0.40));
+                }
+            }
+        }
         // Лампа, а над ней — глаза тени.
         Note::Truth(Truth::LampFrail) => {
             lamp(pen, at + vec2(left - 0.02, -0.03), 0.05, look);
