@@ -1894,6 +1894,7 @@ impl View {
                 pen.dot(at, 0.030 * (1.0 - 0.5 * age), look.paint(figure::darker(CUT, 0.75)));
             }
         }
+        let pen = Pen { turn: pen.turn + figure::swaying(s), ..pen };
         let pen = figure::poise(pen, motion, figure::clock(s, self.time));
         let torch = pen.to_screen(figure::flame_at(s.lamp.is_some(), figure::sunk(s, motion), motion));
         // На бегу пламя стелется назад, и искры с него улетают за спину.
@@ -1960,6 +1961,15 @@ impl View {
 
     /// Куда человеку смотреть: x на экране.
     fn gaze(&self, world: &World, s: &Settler) -> Option<f32> {
+        // Поют и рассказывают лицом к огню: там и все остальные.
+        let to_fire = match s.plan.front() {
+            Some(Action::Recall(_)) => s.work > 0,
+            Some(Action::Tale(id)) => *id == s.id && s.work > 0,
+            _ => false,
+        };
+        if to_fire {
+            return Some(self.camera.to_screen(s.hearth.to_plane()).x);
+        }
         let other = match s.plan.front() {
             Some(
                 Action::Talk(_, id)
@@ -2004,6 +2014,7 @@ impl View {
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
+            Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),
             Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;

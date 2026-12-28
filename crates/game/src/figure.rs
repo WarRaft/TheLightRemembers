@@ -133,6 +133,15 @@ pub fn poise(pen: Pen, motion: Motion, t: f32) -> Pen {
     Pen { at: pen.to_screen(vec2(0.0, bounce)), turn: pen.turn + lean * pen.flip, ..pen }
 }
 
+/// Поющие у огня покачиваются все вместе: в одну сторону и в такт, за два круга туда и обратно.
+pub fn swaying(s: &Settler) -> f32 {
+    let sings = s.work > 0 && matches!(s.plan.front(), Some(Action::Recall(_)));
+    let round = s.work as f32 / (2 * tlr_sim::rhythm::BAR) as f32;
+    if sings { SWAY * (round * std::f32::consts::TAU).sin() } else { 0.0 }
+}
+
+const SWAY: f32 = 0.07;
+
 /// Насколько завален назад тот, кого волокут.
 const HAULED: f32 = 0.42;
 
@@ -502,6 +511,21 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
     let chewing = matches!(s.doing(Slots::HEAD), Some(Action::Eat(_)))
         || s.doing(Slots::HEAD).is_some_and(|a| a.verb() == "жевать");
     let mouth = vec2(0.06, -0.125);
+    if face.cut == 4 {
+        // Лысина и борода. Рот поверх неё, а губы светлее, иначе не видно, что человек говорит или поёт.
+        pen.limb(vec2(-0.19, 0.02), vec2(-0.17, 0.10), 0.05, hair);
+        let beard = [
+            vec2(-0.17, -0.06),
+            vec2(0.00, -0.15),
+            vec2(0.12, -0.15),
+            vec2(0.19, -0.07),
+            vec2(0.14, -0.27),
+            vec2(0.04, -0.33),
+            vec2(-0.09, -0.26),
+        ];
+        pen.shape(&beard, hair);
+        pen.oval(mouth, vec2(0.062, 0.046), darker(skin, 0.88));
+    }
     // Поющий открывает рот на каждой ноте и молчит на вдохе.
     let note = s.singing().map(|v| v.note);
     if s.speech.is_some_and(|l| matches!(l.0, "А-а-а!" | "Помогите!" | "Да сколько можно!!")) {
@@ -522,7 +546,7 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
         produce::token(&pen, vec2(-0.118, -0.012), 0.040, &p, s.id, skin, look);
     }
 
-    // Чёлка и бороды.
+    // Чёлка.
     let cap = [
         vec2(-0.215, 0.00),
         vec2(-0.205, 0.13),
@@ -543,20 +567,6 @@ pub fn draw_head(pen: Pen, s: &Settler, look: Look, t: f32) {
             }
         }
         2 => pen.dot(vec2(-0.08, 0.30), 0.10, hair),
-        4 => {
-            // Лысина и борода.
-            pen.limb(vec2(-0.19, 0.02), vec2(-0.17, 0.10), 0.05, hair);
-            let beard = [
-                vec2(-0.17, -0.06),
-                vec2(0.00, -0.15),
-                vec2(0.12, -0.15),
-                vec2(0.19, -0.07),
-                vec2(0.14, -0.27),
-                vec2(0.04, -0.33),
-                vec2(-0.09, -0.26),
-            ];
-            pen.shape(&beard, hair);
-        }
         _ => {}
     }
     if let Some(hat) = cloth(s, Wear::Hat).map(|c| look.paint(c)) {

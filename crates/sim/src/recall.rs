@@ -104,9 +104,10 @@ impl World {
         self.settlers.iter().any(|s| s.refrain(id).is_some_and(|r| r.own))
     }
 
-    /// Кто сейчас поёт у огня песню этого человека. Первый ведёт.
-    pub(crate) fn circle(&self, id: u32) -> Vec<usize> {
-        let sings = |s: &Settler| s.plan.front() == Some(&Action::Recall(id)) && s.work > 0;
+    /// Кто сейчас поёт песню этого человека у того же огня, что и `i`. Первый ведёт. У другого костра свой круг.
+    pub(crate) fn circle(&self, i: usize, id: u32) -> Vec<usize> {
+        let fire = self.settlers[i].hearth;
+        let sings = |s: &Settler| s.hearth == fire && s.plan.front() == Some(&Action::Recall(id)) && s.work > 0;
         (0..self.settlers.len()).filter(|&j| sings(&self.settlers[j])).collect()
     }
 
@@ -121,10 +122,10 @@ impl World {
         wary || self.settlers.iter().any(|o| o.id != s.id && o.asleep() && o.pos.distance(s.pos) <= BESIDE)
     }
 
-    /// Может ли этот человек подсесть, если запоют: не спит, не ложится и не уходит в темноту.
-    fn may_join(&self, o: &Settler) -> bool {
+    /// Может ли `o` подсесть к `s`, если тот запоёт: живёт у того же костра, не спит, не ложится и не уходит в темноту.
+    fn may_join(&self, s: &Settler, o: &Settler) -> bool {
         let leaving = matches!(o.goal, Goal::Sleep | Goal::Explore(..) | Goal::Break(_));
-        !o.asleep() && !leaving && self.is_safe(o.pos) && !self.on_watch(o.id)
+        o.hearth == s.hearth && !o.asleep() && !leaving && self.is_safe(o.pos) && !self.on_watch(o.id)
     }
 
     /// Стоит ли спеть ещё круг: кто-то уже идёт к огню, или поют в одиночку, а рядом есть кому подсесть.
@@ -133,11 +134,15 @@ impl World {
         if began.is_none_or(|at| self.tick >= at + self.law(Law::SongWaits) as u64) {
             return false;
         }
-        let circle = self.circle(id);
+        let circle = self.circle(i, id);
+        let me = &self.settlers[i];
         let alone = circle.iter().all(|&j| j == i);
         let others = self.settlers.iter().enumerate().filter(|(j, _)| *j != i && !circle.contains(j));
-        let near = |o: &Settler| o.pos.distance(self.settlers[i].pos) <= EARSHOT;
-        others.into_iter().any(|(_, o)| o.goal == Goal::Recall(id) || alone && near(o) && self.may_join(o))
+        let near = |o: &Settler| o.pos.distance(me.pos) <= EARSHOT;
+        others.into_iter().any(|(_, o)| {
+            let coming = o.goal == Goal::Recall(id) && o.hearth == me.hearth;
+            coming || alone && near(o) && self.may_join(me, o)
+        })
     }
 
     /// Нельзя ли здесь петь даже вполголоса.
@@ -160,7 +165,7 @@ impl World {
         // Подпевают и те, кто песни не знает. К концу уже не подсаживаются.
         let sung = self.settlers.iter().find_map(|o| match (o.goal, o.plan.front()) {
             (Goal::Recall(id), Some(Action::Recall(_))) if (1..LATE).contains(&o.work) => {
-                (o.pos.distance(s.pos) <= EARSHOT).then_some(id)
+                (o.hearth == s.hearth && o.pos.distance(s.pos) <= EARSHOT).then_some(id)
             }
             _ => None,
         });
@@ -191,7 +196,7 @@ impl World {
             self.bond(s.id, f.id) / 100.0 + 0.5 * whim
         };
         let Some(f) = known.max_by(|a, b| liking(a).total_cmp(&liking(b))) else { return };
-        let near = |o: &Settler| o.id != s.id && self.may_join(o) && o.pos.distance(s.pos) <= EARSHOT;
+        let near = |o: &Settler| o.id != s.id && self.may_join(s, o) && o.pos.distance(s.pos) <= EARSHOT;
         // Песню поют для кого-то: чем больше своих рядом, тем охотнее. Когда все разошлись, её берегут.
         let company = self.settlers.iter().filter(|o| near(o)).count().min(4);
         if company < COMPANY.min(self.folk() - 1) {
@@ -210,7 +215,7 @@ impl World {
 
     /// Петь у огня. Подсевший вступает с той же доли и подхватывает то, что поют.
     pub(crate) fn recall(&mut self, i: usize, id: u32, work: &mut u32) -> Option<bool> {
-        let lead = self.circle(id).into_iter().find(|&j| j != i);
+        let lead = self.circle(i, id).into_iter().find(|&j| j != i);
         if *work == 0 {
             let Some(k) = self.fallen.iter().position(|f| f.id == id) else { return Some(false) };
             let mine = self.settlers[i].refrain(id);
@@ -242,7 +247,7 @@ impl World {
             }
             *work = lead.map_or(1, |j| self.in_step(i, j).max(1));
         } else {
-            let first = self.circle(id).first().copied().filter(|&j| j != i);
+            let first = self.circle(i, id).first().copied().filter(|&j| j != i);
             *work = first.map_or(*work + 1, |j| self.in_step(i, j));
             if first.is_none() && *work == 2 * BAR {
                 let line = self.settlers[i].recalled(id).map(|r| r.theme.line());
@@ -282,7 +287,8 @@ impl World {
     /// Допели. Горе легчает, а спевшие вместе становятся ближе.
     fn sung_through(&mut self, i: usize, id: u32) {
         let me = self.settlers[i].id;
-        let company: Vec<u32> = self.circle(id).into_iter().filter(|&j| j != i).map(|j| self.settlers[j].id).collect();
+        let company: Vec<u32> =
+            self.circle(i, id).into_iter().filter(|&j| j != i).map(|j| self.settlers[j].id).collect();
         for &other in &company {
             self.change_bond(me, other, 1.5);
         }
@@ -384,6 +390,28 @@ mod tests {
             options[0].1
         };
         assert!(pull(Goal::Gathering) > pull(Goal::Cook) + 0.3);
+    }
+
+    #[test]
+    fn each_fire_has_its_own_circle() {
+        let (mut world, gone) = begun();
+        world.settlers[1].hearth = Hex::new(13, 0);
+        let mut options = vec![];
+        world.weigh_recall(1, &mut options);
+        assert!(options.is_empty(), "поют у чужого огня");
+        (world.settlers[1].goal, world.settlers[1].plan) = (Goal::Recall(gone), [Action::Recall(gone)].into());
+        world.settlers[1].work = 5;
+        assert_eq!((world.circle(0, gone), world.circle(1, gone)), (vec![0], vec![1]));
+    }
+
+    #[test]
+    fn they_sit_down_in_a_ring_by_the_fire() {
+        let (mut world, gone) = begun();
+        world.settlers[1].pos = Hex::new(3, 0);
+        let plan = world.plan(&world.settlers[1], Goal::Recall(gone)).unwrap();
+        let Some(&Action::Go { to, reach: 0 }) = plan.front() else { panic!("{plan:?}") };
+        assert_eq!(to.distance(world.yard.pos), 1);
+        assert_ne!(to, world.settlers[0].pos);
     }
 
     #[test]
