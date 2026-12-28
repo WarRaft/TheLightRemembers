@@ -762,7 +762,7 @@ impl Settler {
 
     /// Переубедит ли такой рассказ. Свой опыт чужими словами не перебить,
     /// а слух уступает тому, кто ел сам.
-    fn convinced_by(&self, news: &Belief) -> bool {
+    pub(crate) fn convinced_by(&self, news: &Belief) -> bool {
         self.belief(news.food)
             .is_none_or(|b| !b.sure && news.told_by.is_none() && b.savour.gist() != news.savour.gist())
     }

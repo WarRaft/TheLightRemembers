@@ -134,6 +134,7 @@ impl World {
         let name = self.settlers[i].name;
         if dryness < 1.0 {
             self.witness(i, Truth::WetCracks);
+            self.live_openly(i, crate::tale::Outcome::Crack);
             self.yard.ware.shards_until = self.tick + SHARD_TICKS;
             self.stats.cracked += 1;
             self.settlers[i].speech = Some(("Треснул!", self.tick + 40));

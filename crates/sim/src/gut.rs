@@ -172,6 +172,7 @@ impl World {
         s.speech = Some(("Ох, живот…", self.tick + 40));
         let name = s.name;
         self.stats.gripes += 1;
+        self.live_through(i, crate::tale::Outcome::Gripe(rotten));
         self.log(format!("{name} держится за живот"));
         let (truth, line) = if rotten {
             (Truth::RotGripes, "Это от гнилого…")

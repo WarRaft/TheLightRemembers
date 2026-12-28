@@ -11,6 +11,8 @@ use crate::fruit::State;
 use crate::lore::{Fuel, Source, Thing, Tool, Truth};
 use crate::plan::Into;
 use crate::sense::Rub;
+use crate::story;
+use crate::tale::Outcome;
 use crate::{Action, Cut, Goal, Hex, Item, Matter, Settler, Terrain, World};
 
 const FEELING_TICKS: u64 = 1_500;
@@ -352,6 +354,9 @@ impl World {
             }
         }
         if news {
+            if story::find_script(truth).is_some() {
+                self.live_openly(i, Outcome::Find(truth));
+            }
             let (what, how) = truth.label();
             self.log(format!("{name}, {way}: {what} = {how}"));
             if !truth.futile() {

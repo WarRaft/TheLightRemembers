@@ -675,6 +675,9 @@ impl World {
         s.speech = Some((line, now + 40));
         let (me, name) = (s.id, s.name);
         self.stats.surprised += wrong as u32;
+        if told.is_none() {
+            self.recall_bite(i, food);
+        }
         // Слово проверено делом: доверие к рассказчику крепнет или тает.
         if let Some((by, lie)) = told.and_then(|b| b.told_by.map(|by| (by, b.savour.gist() != savour.gist()))) {
             self.change_regard(me, by, (0.0, if lie { -4.0 } else { 2.0 }, 0.0));

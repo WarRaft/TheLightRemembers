@@ -177,7 +177,11 @@ impl World {
         s.speech = Some(("Ай! Порезался", self.tick + 40));
         let name = s.name;
         self.log(format!("{name}: порез, {}", why.why()));
-        let blames = why.tired > 0.0 && why.why() == "усталая рука" && !self.settlers[i].holds(Truth::TiredCuts);
+        let weary = why.tired > 0.0 && why.why() == "усталая рука";
+        if weary {
+            self.live_openly(i, crate::tale::Outcome::Cut);
+        }
+        let blames = weary && !self.settlers[i].holds(Truth::TiredCuts);
         if blames && self.dawns(i, Glimpse::Truth(Truth::TiredCuts), self.odds(Chance::CutLink)) {
             self.discover(i, Truth::TiredCuts, "догадка");
             self.settlers[i].speech = Some(("Рука устала, вот и сорвалась…", self.tick + 50));

@@ -29,7 +29,7 @@ pub(crate) struct Evening {
     pub since: u64,
     pub until: u64,
     /// Кто сидел и сколько тиков.
-    came: Vec<(u32, u32)>,
+    pub came: Vec<(u32, u32)>,
 }
 
 impl World {

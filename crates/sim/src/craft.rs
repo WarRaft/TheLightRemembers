@@ -2,12 +2,14 @@
 //! нужно ещё знать, как вязать. Верный ответ здесь тот же, что и в жизни.
 //!
 //! Секрет находят неудачами или подсматривают у мастера, если смотрят внимательно.
-//! Словами и знаками на коре ремеслу не научить: они предупреждают лишь о частой ошибке.
+//! Словами и знаками на коре ремеслу не научить: они предупреждают лишь о частой ошибке, а рассказ
+//! у костра — о той, что случилась с рассказчиком.
 //! Мастер делает и для других, поэтому сами они не учатся. Сделанное руками помнится долго,
 //! увиденное — вдвое меньше, а без дела забывается всё. Когда секрет не помнит никто,
 //! он утрачен: инструменты износятся, и путь к новым придётся искать заново.
 
 use crate::lore::Source;
+use crate::tale::Outcome;
 use crate::{Fate, Note, Pursuit, Settler, Truth, World, noise};
 
 const FEELING_TICKS: u64 = 1_500;
@@ -292,6 +294,11 @@ impl Settler {
         self.knacks.iter().any(|k| k.aspect == aspect && k.right())
     }
 
+    /// Обжигался ли на этом сам.
+    pub(crate) fn has_flubbed(&self, aspect: Aspect, choice: u8) -> bool {
+        self.knacks.iter().any(|k| k.aspect == aspect && k.choice == choice && k.times > 0)
+    }
+
     fn warned(&self, aspect: Aspect) -> bool {
         self.knacks.iter().any(|k| k.aspect == aspect && (k.right() || k.choice == PITFALL))
     }
@@ -386,6 +393,7 @@ impl World {
             }
             let (how, end) = aspect.way(choice);
             self.stats.flops += 1;
+            self.live_openly(i, Outcome::Flop(aspect, choice));
             self.settlers[i].speech = Some(("Эх, не то!", now + 40));
             self.log(format!("{name}, неудача: {} {how} — {end}", aspect.label()));
             return false;

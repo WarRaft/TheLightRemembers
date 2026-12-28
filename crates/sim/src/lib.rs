@@ -65,6 +65,7 @@ pub mod song;
 pub mod sound;
 pub mod spirit;
 pub mod spoil;
+pub mod story;
 pub mod strain;
 pub mod summons;
 pub mod tale;
