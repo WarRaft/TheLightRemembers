@@ -329,7 +329,12 @@ impl World {
     /// Во сколько раз меньше хочется шуметь, пока рядом спят. Кто не знает, что шум будит, не думает об этом.
     pub(crate) fn courtesy(&self, s: &Settler, goal: Goal) -> f32 {
         // Уже начатое слышно и так, даже если по замыслу оно тихое.
-        let din = if goal.same_kind(s.goal) { goal.din().max(s.din()) } else { goal.din() };
+        // А песню павшего рядом со спящими поют вполголоса.
+        let din = match goal {
+            Goal::Recall(_) => crate::voice::HUM_DIN,
+            _ if goal.same_kind(s.goal) => goal.din().max(s.din()),
+            _ => goal.din(),
+        };
         // Хмельному море по колено, и о спящих он не вспоминает.
         let aware = s.holds(Truth::NoiseWakes) || s.abides(Deed::Noise);
         if din == 0 || !aware || s.merry() {

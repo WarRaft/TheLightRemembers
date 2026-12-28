@@ -52,6 +52,8 @@ pub struct Fallen {
     pub(crate) choir: u32,
     /// Когда у огня в последний раз пели об этом человеке.
     pub(crate) sung_at: Option<u64>,
+    /// Допели ли её хоть раз.
+    pub(crate) sung: bool,
     /// Каким знаком метил вещи и чем расписан столбик.
     pub(crate) mark: crate::Mark,
     pub paint: Option<crate::Paint>,
@@ -144,6 +146,7 @@ impl World {
             song: None,
             choir: 0,
             sung_at: None,
+            sung: false,
             mark,
             paint: None,
             keepsake,
