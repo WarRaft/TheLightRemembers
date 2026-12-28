@@ -902,6 +902,7 @@ impl World {
                 continue;
             }
             self.settlers[i].pos = to;
+            self.plough(i, from, to);
             self.scrape(i);
             self.wade(i);
             let next = to.neighbors().into_iter().filter(|&h| h != from && !self.rocky(h) && !self.bars_shades(h));

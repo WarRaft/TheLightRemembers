@@ -1494,6 +1494,17 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 }
             }
         }
+        // Две колеи, а в конце — глаза в темноте.
+        Note::Truth(Truth::Dragged) => {
+            for y in [-0.022, 0.022] {
+                pen.limb(at + vec2(left - 0.03, y), at + vec2(left + 0.09, y), 0.014, paint(0.30, 0.20, 0.13));
+            }
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.06, paint(0.10, 0.08, 0.14));
+            for x in [-0.02, 0.02] {
+                pen.dot(e + vec2(x, 0.01), 0.009, paint(0.95, 0.85, 0.40));
+            }
+        }
         // Лампа, а над ней — глаза тени.
         Note::Truth(Truth::LampFrail) => {
             lamp(pen, at + vec2(left - 0.02, -0.03), 0.05, look);

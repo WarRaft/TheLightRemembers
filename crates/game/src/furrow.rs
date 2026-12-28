@@ -4,8 +4,6 @@ use macroquad::prelude::*;
 use std::collections::HashMap;
 use tlr_sim::noise;
 
-/// Сколько секунд обычного хода времени земля хранит борозду.
-const KEEPS: f32 = 240.0;
 /// Через сколько пройденного ложится новый кусок.
 const PIECE: f32 = 0.14;
 /// Насколько пятки врозь.
@@ -15,6 +13,7 @@ const APART: f32 = 0.085;
 pub struct Furrow {
     from: Vec2,
     to: Vec2,
+    /// 0 — только что вспахана, 1 — заровнялась. Сколько это длится, решает мир.
     age: f32,
 }
 
@@ -23,9 +22,8 @@ impl Furrow {
         self.from.lerp(self.to, 0.5)
     }
 
-    /// 1 — только что вспахана, 0 — заровнялась.
     fn fresh(&self) -> f32 {
-        (1.0 - self.age / KEEPS).clamp(0.0, 1.0)
+        (1.0 - self.age).clamp(0.0, 1.0)
     }
 
     /// Две колеи от пяток и комья по краям. `soil` — земля вокруг, `cut` — земля на срезе.
@@ -89,12 +87,13 @@ impl Furrows {
     }
 
     /// Земля понемногу заравнивается, а там, где тьма её забыла, следа уже нет.
-    pub fn settle(&mut self, dt: f32, held: impl Fn(u32) -> bool, known: impl Fn(Vec2) -> bool) {
+    /// `worn` — какая доля её срока прошла.
+    pub fn settle(&mut self, worn: f32, held: impl Fn(u32) -> bool, known: impl Fn(Vec2) -> bool) {
         self.heels.retain(|&id, _| held(id));
         for f in &mut self.all {
-            f.age += dt;
+            f.age += worn;
         }
-        self.all.retain(|f| f.age < KEEPS && known(f.middle()));
+        self.all.retain(|f| f.age < 1.0 && known(f.middle()));
     }
 }
 
@@ -112,9 +111,9 @@ mod tests {
         furrows.release(1);
         furrows.drag(1, vec2(9.0, 0.0), true);
         assert_eq!(furrows.iter().count(), 5, "между двумя хватками черты нет");
-        furrows.settle(1.0, |_| true, |p| p.x > 0.4);
+        furrows.settle(0.1, |_| true, |p| p.x > 0.4);
         assert_eq!(furrows.iter().count(), 3, "забытая земля забывает и след");
-        furrows.settle(KEEPS, |_| true, |_| true);
+        furrows.settle(1.0, |_| true, |_| true);
         assert_eq!(furrows.iter().count(), 0);
     }
 }

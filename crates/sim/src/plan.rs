@@ -200,6 +200,8 @@ pub enum Action {
     Rally,
     /// Держаться с факелом позади охотника и подойти, когда понадобится свет.
     Cover(u32),
+    /// Идти вдоль борозды.
+    Trace(u32),
     /// Поставить лампу или воткнуть факел.
     Build(Item, Hex),
     Craft(Piece, Hex),
@@ -492,6 +494,7 @@ impl Action {
             | Action::Beckon
             | Action::Rally
             | Action::Cover(_)
+            | Action::Trace(_)
             | Action::Inquire(_)
             | Action::Haul(_)
             | Action::Bear(_)
@@ -726,7 +729,12 @@ impl Action {
             Action::Remember(_) | Action::Brood => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) | Action::Tale(_) => Slots::HEAD.and(Slots::LEGS),
-            Action::Haul(_) | Action::Bear(_) | Action::Struggle | Action::Fan | Action::Cover(_) => Slots::ALL,
+            Action::Haul(_)
+            | Action::Bear(_)
+            | Action::Struggle
+            | Action::Fan
+            | Action::Cover(_)
+            | Action::Trace(_) => Slots::ALL,
             Action::Sleep | Action::Stray(..) | Action::Knock | Action::Rouse(_) => Slots::ALL,
         }
     }
@@ -801,6 +809,7 @@ impl Action {
             Action::Search(..) => "искать",
             Action::Beckon | Action::Rally => "звать",
             Action::Cover(_) => "светить",
+            Action::Trace(_) => "идти",
             Action::Build(Item::Lamp, _) => "ставить",
             Action::Build(..) => "втыкать",
             Action::Press(..) => "давить",
@@ -938,6 +947,7 @@ impl Action {
             .into(),
             Action::Beckon | Action::Rally => "«посветите!»".into(),
             Action::Cover(_) => "охотнику".into(),
+            Action::Trace(_) => "по следу".into(),
             Action::Eat(Item::Stew(_)) => "похлёбку".into(),
             Action::Eat(item) | Action::Rub(item) => item.label(),
             Action::Sniff(fruit) => Item::Fruit(fruit).label(),
@@ -1270,6 +1280,7 @@ impl World {
                 let torch = (!lit).then_some(Fact::TorchLit);
                 torch.into_iter().chain([Fact::Beside(Who::Person(id))]).collect()
             }
+            Goal::Track(id) => vec![Fact::TorchLit, Fact::HandsFree, Fact::Done(Action::Trace(id))],
             Goal::Retrieve(id) => vec![Fact::TorchLit, Fact::HandsFree, Fact::Done(Action::Bear(id))],
             Goal::Unmount(hex) => {
                 // К погасшей лампе идут уже во тьму.

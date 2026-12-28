@@ -325,7 +325,7 @@ impl View {
             body.motion.haul += (hauled - body.motion.haul) * (1.0 - (-9.0 * dt).exp());
             if captor.is_some() {
                 let hex = Hex::from_plane(body.at.x, body.at.y);
-                self.furrows.drag(s.id, body.at, soft(world, hex));
+                self.furrows.drag(s.id, body.at, world.takes_marks(hex));
             } else {
                 self.furrows.release(s.id);
             }
@@ -340,8 +340,9 @@ impl View {
             let rush = if running { walking } else { 0.0 };
             body.motion.run += (rush - body.motion.run) * (1.0 - (-7.0 * dt).exp());
         }
+        let keeps = world.law(Law::FurrowKeeps) / tlr_sim::world::TICKS_PER_SECOND as f32;
         let known = |p: Vec2| world.tile(Hex::from_plane(p.x, p.y)).is_some();
-        self.furrows.settle(dt * pace, |id| world.gripped(id).is_some(), known);
+        self.furrows.settle(dt * pace / keeps, |id| world.gripped(id).is_some(), known);
         let glide = 1.0 - (-5.0 * dt * pace.max(0.5)).exp();
         self.shades.retain(|id, _| world.shades().iter().any(|s| s.id == *id));
         for s in world.shades() {
@@ -2215,12 +2216,6 @@ fn place(world: &World, pos: Hex) -> Vec2 {
 /// Насколько здесь вода под ногами. На мосту сухо.
 fn wading(world: &World, hex: Hex) -> u32 {
     if world.bridge(hex).is_some_and(|b| b.down()) { 0 } else { world.depth(hex).unwrap_or(0) }
-}
-
-/// Остаётся ли здесь борозда: на камне, в воде и на мосту — нет.
-fn soft(world: &World, hex: Hex) -> bool {
-    let hard = |t: &Tile| matches!(t.terrain, Terrain::Rock | Terrain::Water | Terrain::Floor);
-    world.tile(hex).is_some_and(|t| !hard(t)) && world.bridge(hex).is_none()
 }
 
 /// Огонь глазами того, кто отбрасывает тень.

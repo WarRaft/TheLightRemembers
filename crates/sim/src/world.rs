@@ -255,6 +255,10 @@ pub struct Stats {
     /// Рассказы об охоте у костра и сколько раз слушатель вынес из них урок.
     pub tales: u32,
     pub morals: u32,
+    /// Сколько раз заметили борозду, не видя того, кого тащили; сколько раз след довёл до него и сколько оборвался.
+    pub furrows: u32,
+    pub traced: u32,
+    pub lost_trails: u32,
     pub handed: u32,
     pub silenced: u32,
     /// Сколько раз уголь вспыхнул от ранней раскопки и сколько раз родилось правило «отпеть и открыть».
@@ -478,6 +482,8 @@ pub struct World {
     pub(crate) fallen: Vec<Fallen>,
     /// Тела на тёмной земле: пока она помнится, их можно вынести на свет.
     pub(crate) bodies: Vec<crate::memory::Body>,
+    /// Борозды от тех, кого волокли тени.
+    pub(crate) trails: Vec<crate::trail::Trail>,
     /// Какую игру втроём уже отметили: когда начал ведущий.
     pub(crate) trio_at: Option<u64>,
     pub(crate) tablets: Vec<Tablet>,
@@ -594,6 +600,7 @@ impl World {
             watch: None,
             fallen: Vec::new(),
             bodies: Vec::new(),
+            trails: Vec::new(),
             trio_at: None,
             tablets: Vec::new(),
             last_sign: 0,
@@ -717,6 +724,7 @@ impl World {
         self.cool_disputes();
         self.haunt();
         self.tend_hunts();
+        self.tend_trails();
         self.haul();
         self.part();
         self.relight();

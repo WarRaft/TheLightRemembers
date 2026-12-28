@@ -70,6 +70,7 @@ pub mod tale;
 pub mod taste;
 pub mod terrain;
 pub mod tide;
+mod trail;
 pub mod trust;
 pub mod vigil;
 pub mod voice;

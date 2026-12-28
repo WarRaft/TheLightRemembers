@@ -180,6 +180,7 @@ impl World {
                 Action::Go { .. }
                     | Action::Approach(_)
                     | Action::Search(..)
+                    | Action::Trace(_)
                     | Action::Stray(..)
                     | Action::Struggle
                     | Action::Strike(_)
@@ -891,6 +892,7 @@ impl World {
                 s.speech = Some(("Один не пойду", now + 40));
                 Failed
             }
+            Action::Trace(id) => self.trace(i, id),
             Action::Cover(id) => {
                 let Some(at) = self.person(id).map(|o| o.pos).filter(|_| self.on_the_hunt(id)) else {
                     return Done;
@@ -2097,7 +2099,7 @@ impl World {
         Done
     }
 
-    fn go(&mut self, i: usize, goal: Hex, reach: u32) -> Progress {
+    pub(crate) fn go(&mut self, i: usize, goal: Hex, reach: u32) -> Progress {
         let pos = self.settlers[i].pos;
         // Мимо занятого места проходят дальше, к свободному.
         let busy = !self.settlers[i].path.is_empty() && self.occupied(pos, self.settlers[i].id);

@@ -301,6 +301,7 @@ impl World {
         self.weigh_help(i, &mut options);
         self.weigh_rescue(i, &mut options);
         self.weigh_bodies(i, &mut options);
+        self.weigh_trails(i, &mut options);
         self.weigh_unmount(i, &mut options);
         self.weigh_foxfire(i, safe, &mut options);
 
@@ -316,7 +317,8 @@ impl World {
             options.push((Goal::Return, if full { 0.95 } else { 0.5 }));
         } else if s.torch > 0 {
             // У огня факел гасят, если не собираются с ним уходить.
-            let leaving = matches!(s.goal, Goal::Explore(..) | Goal::Help(_) | Goal::Back(_) | Goal::Beckon(_));
+            let leaving =
+                matches!(s.goal, Goal::Explore(..) | Goal::Help(_) | Goal::Back(_) | Goal::Track(_) | Goal::Beckon(_));
             options.push((Goal::Return, if safe && !leaving { 0.5 } else { 0.08 }));
         }
         self.weigh_gathering(i, safe, &mut options);
