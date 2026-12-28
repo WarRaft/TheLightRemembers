@@ -1126,7 +1126,16 @@ impl World {
 
     /// Станет ли человек шуметь: кто ценит покой, бережёт чужой сон, а кто обещал — держит слово.
     pub(crate) fn would_disturb(&self, s: &Settler) -> bool {
-        self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6).any(|o| {
+        self.minded_by(s, |_| true)
+    }
+
+    /// То же, но только из-за тех, кто не спит.
+    pub(crate) fn would_disturb_waking(&self, s: &Settler) -> bool {
+        self.minded_by(s, |o| !o.asleep())
+    }
+
+    fn minded_by(&self, s: &Settler, who: impl Fn(&Settler) -> bool) -> bool {
+        self.settlers.iter().filter(|o| o.id != s.id && o.pos.distance(s.pos) <= 6 && who(o)).any(|o| {
             let deed = if o.asleep() { Deed::Noise } else { Deed::Song };
             let mindful = s.holds(Truth::NoiseWakes) && s.cares(Value::Quiet) > 0.5;
             // Уговор о тишине бережёт тех, кому она дорога, а у остальных гремят спокойно.

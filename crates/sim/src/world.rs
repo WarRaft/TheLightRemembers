@@ -252,6 +252,8 @@ pub struct Stats {
     pub choirs: u32,
     /// Сколько раз пели у огня песни павших, сколько раз их переняли и сколько песен забыли совсем.
     pub recalls: u32,
+    pub handed: u32,
+    pub silenced: u32,
     /// Вечера у костра и сколько человек на них просидело.
     pub evenings: u32,
     pub guests: u32,
@@ -268,8 +270,6 @@ pub struct Stats {
     pub furrows: u32,
     pub traced: u32,
     pub lost_trails: u32,
-    pub handed: u32,
-    pub silenced: u32,
     /// Сколько раз уголь вспыхнул от ранней раскопки и сколько раз родилось правило «отпеть и открыть».
     pub flares: u32,
     pub rites: u32,

@@ -984,6 +984,8 @@ pub struct Settler {
     /// Чужие песни, которые помнит, и та, которую подхватывает у огня.
     pub(crate) refrains: Vec<crate::recall::Refrain>,
     pub(crate) learning: Option<crate::recall::Refrain>,
+    /// Поёт у огня вполголоса: рядом спят или страшно приманить тень.
+    pub(crate) undertone: bool,
     pub(crate) sang_at: Option<u64>,
     /// Сколько тиков напевает без стука, и кто пел колыбельную уснувшему.
     pub(crate) hum: u32,
@@ -1172,6 +1174,7 @@ impl Settler {
             song: None,
             refrains: Vec::new(),
             learning: None,
+            undertone: false,
             sang_at: None,
             hum: 0,
             lulled_by: None,

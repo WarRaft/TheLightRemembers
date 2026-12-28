@@ -3,9 +3,13 @@
 //!
 //! Поют её такой, какой помнят, и не переделывают: свои напевы меняются, а эта нет. Кто подсел
 //! и подпевал, тот уносит её с собой, даже если человека не застал. Если такой песни никто
-//! не слышал, поют ту, что сложили у столбика. Не с кем спеть и некому помнить — песни больше нет.
+//! не слышал, поют ту, что сложили у столбика.
+//!
+//! Запевают не просто так: вернулся от столбика, и человек не идёт из головы, или все сидят вечером у огня,
+//! или самому одиноко. Песню, которой у огня ещё
+//! не было, хочется спеть сильнее. Если рядом спят или видна тень, а шума боятся, поют вполголоса. Не с кем спеть и некому помнить — песни больше нет.
 
-use crate::craft::SIGHT;
+use crate::odds::Law;
 use crate::omen::Rite;
 use crate::rhythm::BAR;
 use crate::song::{Melody, Song, Theme};
@@ -15,8 +19,20 @@ use crate::{Action, Goal, Settler, World, noise};
 pub(crate) const RECALL_TICKS: u32 = 10 * BAR;
 /// Сколько кругов надо услышать, чтобы напев запомнился.
 const FAMILIAR: u32 = 6;
-/// Сколько своих должно быть рядом, чтобы запеть.
-const COMPANY: usize = 2;
+/// Сколько своих должно быть рядом, чтобы запеть: песню поют для кого-то, но хватит и одного.
+const COMPANY: usize = 1;
+/// Начатую песню мелкие дела не перебивают, только беда.
+const ENGROSSED: f32 = 0.9;
+/// На общем вечере сперва поминают, а потом рассказывают.
+const EVENING: f32 = 0.2;
+/// Насколько тянет запеть после столбика.
+const FROM_GRAVE: f32 = 0.25;
+/// Песню, которую у огня ещё ни разу не пели, хочется спеть сильнее: её пора вернуть.
+const UNSUNG: f32 = 0.2;
+/// За сколько шагов слышно, что запели, и откуда подсаживаются.
+const EARSHOT: u32 = 8;
+/// Кто спит в стольких шагах, при том поют вполголоса.
+const BESIDE: u32 = 6;
 /// Подпевая, запоминают быстрее.
 const LEARNED: u32 = 4;
 /// Как часто у костра вспоминают песней, и как долго не повторяют одну и ту же.
@@ -90,14 +106,25 @@ impl World {
         self.settlers.iter().any(|s| matches!(s.goal, Goal::Recall(_)))
     }
 
+    /// Спит ли кто-нибудь рядом или страшно приманить тень: тогда поют вполголоса.
+    fn sings_low(&self, s: &Settler) -> bool {
+        let wary = s.believes(Rite::NoiseLures) && self.shade_in_sight(s.pos);
+        wary || self.settlers.iter().any(|o| o.id != s.id && o.asleep() && o.pos.distance(s.pos) <= BESIDE)
+    }
+
+    /// Нельзя ли здесь петь даже вполголоса.
+    fn must_be_silent(&self, s: &Settler) -> bool {
+        self.would_disturb(s) && (self.would_disturb_waking(s) || self.hum_wakes(s))
+    }
+
     /// Тихо у костра, и кто-то вспоминает песню того, кого нет. Остальные подсаживаются.
     pub(crate) fn weigh_recall(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if self.is_high() || s.carry.is_some() || s.hunger > 75.0 {
+        if self.is_high() || s.carry.is_some() || s.hunger > 75.0 || self.cry_from_dark() {
             return;
         }
         if let Goal::Recall(_) = s.goal {
-            return options.push((s.goal, 0.6));
+            return options.push((s.goal, ENGROSSED));
         }
         if s.fatigue > 80.0 {
             return;
@@ -105,7 +132,7 @@ impl World {
         // Подпевают и те, кто песни не знает. К концу уже не подсаживаются.
         let sung = self.settlers.iter().find_map(|o| match (o.goal, o.plan.front()) {
             (Goal::Recall(id), Some(Action::Recall(_))) if (1..RECALL_TICKS * 2 / 3).contains(&o.work) => {
-                (o.pos.distance(s.pos) <= SIGHT).then_some(id)
+                (o.pos.distance(s.pos) <= EARSHOT).then_some(id)
             }
             _ => None,
         });
@@ -114,12 +141,11 @@ impl World {
             let pull = 0.52 + 0.25 * dear + 0.15 * s.loneliness / 100.0 + 0.15 * s.boredom / 100.0;
             return options.push((Goal::Recall(id), pull));
         }
-        let loud = |g: Goal| matches!(g, Goal::Drum | Goal::Recall(_));
+        let loud = |g: Goal| matches!(g, Goal::Drum | Goal::Recall(_) | Goal::Tale(_));
         let last = self.fallen.iter().filter_map(|f| f.sung_at).max();
         if self.settlers.iter().any(|o| loud(o.goal))
             || last.is_some_and(|at| self.tick < at + REST)
-            || self.would_disturb(s)
-            || (s.believes(Rite::NoiseLures) && self.shade_in_sight(s.pos))
+            || self.must_be_silent(s)
         {
             return;
         }
@@ -133,7 +159,7 @@ impl World {
             self.bond(s.id, f.id) / 100.0 + 0.5 * whim
         };
         let Some(f) = known.max_by(|a, b| liking(a).total_cmp(&liking(b))) else { return };
-        let near = |o: &Settler| o.id != s.id && !o.asleep() && self.is_safe(o.pos) && o.pos.distance(s.pos) <= SIGHT;
+        let near = |o: &Settler| o.id != s.id && !o.asleep() && self.is_safe(o.pos) && o.pos.distance(s.pos) <= EARSHOT;
         // Песню поют для кого-то: чем больше своих рядом, тем охотнее. Когда все разошлись, её берегут.
         let company = self.settlers.iter().filter(|o| near(o)).count().min(4);
         if company < COMPANY.min(self.folk() - 1) {
@@ -141,7 +167,13 @@ impl World {
         }
         let dear = self.bond(s.id, f.id).max(0.0) / 100.0;
         let calm = 0.18 + 0.05 * company as f32 + 0.20 * dear + 0.10 * s.ardour;
-        options.push((Goal::Recall(f.id), calm + 0.25 * s.boredom / 100.0));
+        let longing = 0.15 * s.loneliness / 100.0 + 0.25 * s.boredom / 100.0;
+        // Был у столбика — и человек не идёт из головы.
+        let lingers = self.law(Law::GraveLingers) as u64;
+        let grave = if s.visited_at.is_some_and(|at| self.tick <= at + lingers) { FROM_GRAVE } else { 0.0 };
+        let unsung = if f.sung_at.is_none() { UNSUNG } else { 0.0 };
+        let evening = if self.yard.evening.is_some() { EVENING } else { 0.0 };
+        options.push((Goal::Recall(f.id), calm + longing + grave + evening + unsung));
     }
 
     /// Петь у огня. Подсевший вступает с той же доли и подхватывает то, что поют.
@@ -184,6 +216,9 @@ impl World {
                 let line = self.settlers[i].recalled(id).map(|r| r.theme.line());
                 self.settlers[i].speech = line.map(|l| (l, self.tick + 2 * BAR as u64));
             }
+        }
+        if *work == 1 || work.is_multiple_of(BAR) {
+            self.settlers[i].undertone = self.sings_low(&self.settlers[i]);
         }
         if work.is_multiple_of(BAR) {
             let s = &mut self.settlers[i];
@@ -245,6 +280,70 @@ impl World {
         for name in names {
             self.stats.silenced += 1;
             self.log(format!("Песню, которая помнила имя {name}, больше никто не знает"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Hex;
+    use crate::evening::Evening;
+
+    /// Двое у костра, и первый помнит песню третьего, которого уже нет.
+    fn bereaved() -> (World, u32) {
+        let mut world = World::new(1);
+        world.settlers.truncate(3);
+        world.enlighten();
+        for (k, s) in world.settlers.iter_mut().enumerate() {
+            (s.pos, s.carry, s.hunger, s.fatigue) = (Hex::new(1, k as i32 - 1), None, 0.0, 0.0);
+            (s.boredom, s.loneliness) = (0.0, 0.0);
+            s.promises.clear();
+        }
+        let dead = world.settlers.pop().unwrap();
+        let (gone, name) = (dead.id, dead.name);
+        world.settlers[0].keep_lament(gone, Melody { notes: [1, 2, 3, 0, 1, 2, 3, 1] }, name);
+        world.mourn(dead);
+        (world.fallen[0].mourned, world.tick) = (true, world.tick + 2 * REST);
+        world.relight();
+        (world, gone)
+    }
+
+    fn pull(world: &World) -> Option<f32> {
+        let mut options = vec![];
+        world.weigh_recall(0, &mut options);
+        options.first().map(|o| o.1)
+    }
+
+    #[test]
+    fn a_visit_to_the_grave_and_a_common_evening_call_for_the_song() {
+        let (mut world, _) = bereaved();
+        let plain = pull(&world).expect("хватит и одного слушателя");
+        world.settlers[0].visited_at = Some(world.tick);
+        assert!(pull(&world).unwrap() > plain + 0.2);
+        world.tick += Law::GraveLingers.range().1 as u64 + 1;
+        assert!((pull(&world).unwrap() - plain).abs() < 0.1, "отлегло");
+        world.yard.evening = Some(Evening { since: world.tick, until: world.tick + 900, came: vec![] });
+        assert!(pull(&world).unwrap() > plain + 0.1);
+        world.settlers[1].pos = Hex::new(30, 0);
+        assert_eq!(pull(&world), None, "петь некому");
+    }
+
+    #[test]
+    fn beside_sleepers_they_sing_in_an_undertone() {
+        for (asleep, din) in [(false, 4), (true, crate::voice::HUM_DIN)] {
+            let (mut world, gone) = bereaved();
+            world.settlers[1].pos = Hex::new(-3, 0);
+            if asleep {
+                world.settlers[1].plan = [Action::Sleep].into();
+                world.settlers[1].work = 1;
+            }
+            assert_eq!(world.settlers[1].asleep(), asleep);
+            (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Recall(gone), [Action::Recall(gone)].into());
+            let mut work = 0;
+            assert_eq!(world.recall(0, gone, &mut work), None);
+            world.settlers[0].work = work;
+            assert_eq!(world.settlers[0].din(), din);
         }
     }
 }

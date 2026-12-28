@@ -215,7 +215,8 @@ impl Settler {
             let r = self.recalled(id)?;
             let note = r.melody.notes[((self.work - 1) % BAR * STEPS / BAR / 2) as usize % NOTES] > 0;
             let (pitch, bar) = (self.voice(), (self.work - 1) / BAR);
-            return Some(Singing { melody: r.melody, pitch, bar, lead: None, loud: 0.8, note, post: Some(id) });
+            let loud = if self.undertone { 0.4 } else { 0.8 };
+            return Some(Singing { melody: r.melody, pitch, bar, lead: None, loud, note, post: Some(id) });
         }
         let song = self.song?;
         let (clock, lead, loud) = match self.plan.front() {

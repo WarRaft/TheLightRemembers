@@ -266,15 +266,19 @@ impl World {
         (0..self.settlers.len()).filter(|&j| hears(&self.settlers[j])).collect()
     }
 
+    /// Зовёт ли кто-то из темноты: тут не до рассказов и не до песен.
+    pub(crate) fn cry_from_dark(&self) -> bool {
+        let calls = |o: &Settler| !self.is_safe(o.pos) && o.called_at.is_some_and(|at| self.tick - at <= CRY);
+        self.settlers.iter().any(calls)
+    }
+
     /// Рассказать, что с ним было, или подсесть к тому, кто рассказывает.
     pub(crate) fn weigh_tale(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         if self.is_high() || s.carry.is_some() || s.hunger > 75.0 {
             return;
         }
-        // Кто-то зовёт из темноты — не до рассказов.
-        let calls = |o: &Settler| !self.is_safe(o.pos) && o.called_at.is_some_and(|at| self.tick - at <= CRY);
-        if self.settlers.iter().any(calls) {
+        if self.cry_from_dark() {
             return;
         }
         if let Goal::Tale(_) = s.goal {

@@ -185,7 +185,11 @@ impl Settler {
     /// На сколько шагов его сейчас слышно.
     pub fn din(&self) -> u32 {
         let hum = if self.hum > 0 { crate::voice::HUM_DIN } else { 0 };
-        if self.asleep() { 0 } else { self.loudest().map_or(!self.path.is_empty() as u32, Action::din).max(hum) }
+        let din = |a: Action| match a {
+            Action::Recall(_) if self.undertone => crate::voice::HUM_DIN,
+            _ => a.din(),
+        };
+        if self.asleep() { 0 } else { self.loudest().map_or(!self.path.is_empty() as u32, din).max(hum) }
     }
 }
 
