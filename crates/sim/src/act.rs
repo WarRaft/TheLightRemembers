@@ -1039,8 +1039,11 @@ impl World {
                 if self.still_pleading(&self.settlers[i], way) { Going } else { Done }
             }
             Action::Linger => {
+                if *work == 0 {
+                    self.open_evening(i);
+                }
                 *work += 1;
-                if self.tick < self.yard.table_until || self.sits_by_custom(i, *work) {
+                if self.tick < self.yard.table_until || self.yard.evening.is_some() || self.sits_by_custom(i, *work) {
                     return Going;
                 }
                 let me = &self.settlers[i];

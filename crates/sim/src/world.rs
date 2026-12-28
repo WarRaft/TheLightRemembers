@@ -252,6 +252,9 @@ pub struct Stats {
     pub choirs: u32,
     /// Сколько раз пели у огня песни павших, сколько раз их переняли и сколько песен забыли совсем.
     pub recalls: u32,
+    /// Вечера у костра и сколько человек на них просидело.
+    pub evenings: u32,
+    pub guests: u32,
     /// Рассказы о хватке, а из них те, где есть кого благодарить.
     pub ordeals: u32,
     pub praises: u32,
@@ -718,6 +721,7 @@ impl World {
         self.soak_up_cold();
         self.listen();
         self.observe();
+        self.at_every_fire(World::tend_evening);
         self.tend_pacts();
         self.tend_spirit();
         self.tend_wishes();

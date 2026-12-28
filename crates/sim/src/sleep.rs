@@ -226,6 +226,8 @@ impl World {
         let asleep = self.kin().filter(|o| o.id != s.id && o.asleep()).count();
         match () {
             _ if s.drowsy => DROWSY,
+            // Насидевшись у огня, расходятся спать.
+            _ if s.mellow && self.yard.evening.is_none() => self.law(crate::odds::Law::EveningSleep),
             _ if s.holds(Truth::SleepTogether) && asleep > 0 && 2 * asleep >= others => WITH_ALL,
             _ => SLEEPY,
         }
@@ -303,6 +305,7 @@ impl World {
             s.feel(("сон урывками", -5.0), until);
         }
         s.sleeps += 1;
+        s.mellow = false;
         self.woke_lulled(i);
         if let Some(b) = bed {
             self.wear_out(b);

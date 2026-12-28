@@ -28,6 +28,8 @@ const COMPANY: usize = 2;
 const ENGROSSED: f32 = 0.95;
 /// Как долго у костра не рассказывают снова.
 const REST: u64 = 1_500;
+/// На общем вечере рассказы идут один за другим.
+const BREATH: u64 = 100;
 /// А если слушать было некому, пробуют снова через столько.
 const AGAIN: u64 = 400;
 /// Столько тиков зов из темноты ещё стоит в ушах.
@@ -217,7 +219,8 @@ impl World {
             return options.push((Goal::Tale(o.id), pull));
         }
         let busy = |g: Goal| matches!(g, Goal::Drum | Goal::Recall(_) | Goal::Tale(_));
-        if self.settlers.iter().any(|o| busy(o.goal)) || self.tick < self.yard.told_at + REST || self.would_disturb(s) {
+        let rest = if self.yard.evening.is_some() { BREATH } else { REST };
+        if self.settlers.iter().any(|o| busy(o.goal)) || self.tick < self.yard.told_at + rest || self.would_disturb(s) {
             return;
         }
         let Some((_, listeners)) = self.tale_to_tell(s) else { return };

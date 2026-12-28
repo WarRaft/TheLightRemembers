@@ -416,6 +416,7 @@ impl World {
             }
         }
         if safe {
+            self.weigh_evening(i, &mut options);
             self.weigh_custom(i, &mut options);
             self.weigh_rite(i, &mut options);
         }

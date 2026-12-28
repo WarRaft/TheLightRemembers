@@ -959,6 +959,8 @@ pub struct Settler {
     /// Что было на охоте или в хватке и о чём рассказывает сейчас.
     pub(crate) tales: Vec<crate::tale::Tale>,
     pub(crate) telling: Option<crate::tale::Outcome>,
+    /// Уже посидел вечером со всеми и с тех пор не спал.
+    pub(crate) mellow: bool,
     /// Чары и место, куда они ведут.
     pub spell: Option<(Spell, Hex)>,
     /// Сколько снов увидено у этого костра.
@@ -1155,6 +1157,7 @@ impl Settler {
             accord: None,
             tales: Vec::new(),
             telling: None,
+            mellow: false,
             spell: None,
             sleeps: 0,
             drowsy: false,

@@ -1257,11 +1257,12 @@ impl World {
             }
             Goal::Pastime(p) => vec![Fact::Done(Action::Pastime(p))],
             Goal::Gathering => {
-                let place = match self.seat_for(s) {
+                let place = match self.seat_for(s).or_else(|| self.place_by_fire(s)) {
                     Some(seat) => Fact::Near(seat, 0),
                     None => Fact::Near(self.yard.pos, 2),
                 };
-                vec![place, Fact::Done(Action::Linger)]
+                // С ношей в руках не сидят.
+                vec![Fact::HandsFree, place, Fact::Done(Action::Linger)]
             }
             Goal::Fight(id) => {
                 // Друга отбивают факелом и с ношей под мышкой: относить её некогда.

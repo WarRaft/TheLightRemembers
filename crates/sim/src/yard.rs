@@ -66,6 +66,8 @@ pub struct Yard {
     pub(crate) table_until: u64,
     /// Когда здесь в последний раз рассказывали.
     pub(crate) told_at: u64,
+    /// Вечер, на который сошлись к этому огню.
+    pub(crate) evening: Option<crate::evening::Evening>,
 }
 
 impl Yard {
@@ -102,6 +104,7 @@ impl Yard {
             feast_until: 0,
             table_until: 0,
             told_at: 0,
+            evening: None,
         }
     }
 }
