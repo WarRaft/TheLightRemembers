@@ -15,6 +15,7 @@ use crate::moat::Moat;
 use crate::odds::{Chance, Law};
 use crate::settler::{FEAR_MAX, Wear};
 use crate::society::Deed;
+use crate::tale::Outcome;
 use crate::{Goal, Hex, Terrain, World, noise};
 
 const STEP_TICKS: u64 = 4;
@@ -348,11 +349,15 @@ impl World {
         let limit = if shade.grip.is_some() || (dash && shade.nerve >= 100.0) { GREED } else { PRUDENCE };
         if shade.melt > limit * MELT_MAX {
             shade.burnt = true;
+            let (id, dropped) = (shade.id, shade.grip);
             shade.recoil(0, 0);
+            if let Some(who) = dropped {
+                self.singed(who, id);
+            }
         } else if shade.melt < 0.1 * MELT_MAX {
             shade.burnt = false;
         }
-        let (pos, melt) = (shade.pos, shade.melt);
+        let (pos, melt) = (self.shades[k].pos, self.shades[k].melt);
         if melt > 0.25 * MELT_MAX {
             self.notice_melting(pos);
         }
@@ -957,6 +962,7 @@ impl World {
         }
         self.shades[k].recoil(STUN_TICKS * 2, 120);
         self.stats.freed += 1;
+        self.live_through(i, Outcome::Torn);
         self.log(format!("{name} вырывается из хватки тени"));
         true
     }
@@ -988,8 +994,9 @@ impl World {
         s.speech = Some(("Попалась! На свет её!", self.tick + 30));
         self.stats.caught += 1;
         self.log(format!("{name} ловит тень"));
-        if freed.is_some() {
+        if let Some(friend) = freed {
             self.deed(i, Deed::Aid, freed);
+            self.let_go(friend, Outcome::Saved(me));
         }
         true
     }
@@ -1007,6 +1014,7 @@ impl World {
         self.stats.repelled += 1;
         if let Some(friend) = freed {
             self.deed(i, Deed::Aid, Some(friend));
+            self.let_go(friend, Outcome::Saved(self.settlers[i].id));
             let name = self.name_of(friend).unwrap_or("друг");
             self.log(format!("{}: тень отпустила ({name})", self.settlers[i].name));
         }

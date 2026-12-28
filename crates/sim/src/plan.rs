@@ -97,7 +97,7 @@ pub enum Action {
     Lull(u32),
     /// Петь у огня песню погибшего.
     Recall(u32),
-    /// Рассказывать у огня об охоте или слушать этого человека.
+    /// Рассказывать у огня, что было, или слушать этого человека.
     Tale(u32),
     /// Спросить вслух, кто это умеет.
     Inquire(Craft),
@@ -992,7 +992,7 @@ impl Action {
             Action::Carve(id, _) | Action::Remember(id) | Action::Recall(id) => {
                 world.fallen_by_id(id).map_or("имя".into(), |f| format!("имя: {}", f.name))
             }
-            Action::Tale(id) => format!("об охоте: {}", name(id)),
+            Action::Tale(id) => format!("что было: {}", name(id)),
             Action::Inscribe(_) => "знак на коре".into(),
             Action::Read(_) => "резную доску".into(),
             Action::Peer => "во тьму".into(),

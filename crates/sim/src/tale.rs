@@ -1,13 +1,17 @@
-//! Рассказы об охоте у костра. Кто вернулся живым, тому есть что рассказать, а остальные подсаживаются.
+//! Рассказы у костра: об охоте и о спасении. Кто вернулся живым, тому есть что рассказать, а остальные подсаживаются.
 //!
 //! Рассказывают то, что было, а не готовый вывод. Если рассказчик сам всё понял, он это и скажет,
 //! и дослушавшие запомнят. Не понял — догадаться может любой из слушателей, а то и сам рассказчик,
 //! пока говорит. Один и тот же случай дважды одному человеку не рассказывают, а старый забывается.
+//!
+//! О спасении рассказывают того, кто отбил или нашёл. Рассказчик снова благодарен, а слушатели узнают,
+//! на кого можно положиться, даже если сами ничего не видели.
 
 use crate::craft::SIGHT;
 use crate::lore::{Source, Truth};
 use crate::odds::{Chance, Glimpse, Law};
 use crate::settler::Trait;
+use crate::society::Deed;
 use crate::{Action, Goal, Settler, World};
 
 /// Сколько тиков длится рассказ и сколько из них ждут, пока подсядут.
@@ -18,8 +22,10 @@ const PATIENCE: u64 = 150;
 /// Подсевший позже начала уже не поймёт, и столько надо прослушать, чтобы было о чём подумать.
 const LATE: u32 = 120;
 const HEARD: u32 = 100;
-/// Сколько своих должно быть рядом, чтобы начать.
+/// Сколько своих должно быть рядом, чтобы рассказывать об охоте. О спасении расскажут и одному.
 const COMPANY: usize = 2;
+/// Начатый рассказ мелкие дела не перебивают, только беда.
+const ENGROSSED: f32 = 0.95;
 /// Как долго у костра не рассказывают снова.
 const REST: u64 = 1_500;
 /// А если слушать было некому, пробуют снова через столько.
@@ -27,8 +33,12 @@ const AGAIN: u64 = 400;
 /// Столько тиков зов из темноты ещё стоит в ушах.
 const CRY: u64 = 80;
 const FEELING_TICKS: u64 = 1_500;
+/// Кого нашли по следу и тут же отбили, для того это один случай.
+const SAME: u64 = 300;
+/// На сколько шагов от схваченного факел своего ещё жжёт тень.
+const TORCHLIT: u32 = 4;
 
-/// Чем кончилась охота.
+/// Чем кончилась охота или хватка.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Ушёл за тенью далеко, руки начали таять, вернулся ни с чем.
@@ -37,6 +47,14 @@ pub enum Outcome {
     Struck,
     /// Тень растаяла на свету.
     Slain,
+    /// Вырвался из хватки сам.
+    Torn,
+    /// Тень тащила через свет, обожглась и выпустила.
+    Scorched,
+    /// Отбил вот этот человек.
+    Saved(u32),
+    /// Нашёл по борозде вот этот человек.
+    Found(u32),
 }
 
 impl Outcome {
@@ -45,8 +63,27 @@ impl Outcome {
         match self {
             Outcome::Empty => Truth::Lures,
             Outcome::Struck => Truth::Pack,
-            Outcome::Slain => Truth::LightMelts,
+            Outcome::Slain | Outcome::Scorched => Truth::LightMelts,
+            Outcome::Torn | Outcome::Saved(_) | Outcome::Found(_) => Truth::Dragged,
         }
+    }
+
+    /// Кому рассказчик обязан спасением.
+    fn savior(self) -> Option<u32> {
+        match self {
+            Outcome::Saved(id) | Outcome::Found(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Из хватки ли эта история.
+    fn is_grip(self) -> bool {
+        !matches!(self, Outcome::Empty | Outcome::Struck | Outcome::Slain)
+    }
+
+    /// О том же ли это: из всех хваток рассказывают последнюю, чем бы она ни кончилась.
+    fn alike(self, other: Outcome) -> bool {
+        self == other || self.is_grip() && other.is_grip()
     }
 
     /// Рассказ по частям.
@@ -55,6 +92,10 @@ impl Outcome {
             Outcome::Empty => ["Тень — от меня, я — за ней…", "Гляжу: огня уже не видно", "Руки тают… и бегом домой!"],
             Outcome::Struck => ["Иду за одной, она уже рядом…", "И тут сбоку — вторая!", "Еле ноги уношу…"],
             Outcome::Slain => ["Хватаю её, а она рвётся!", "Держу, тащу на свет…", "Дымится — и нет её!"],
+            Outcome::Torn => ["Схватила — и во тьму!", "Упираюсь, рвусь из лап…", "Ещё рывок — и на воле!"],
+            Outcome::Scorched => ["Схватила — не вырваться!", "Держит, а сама дымится…", "Обожглась — и выпустила!"],
+            Outcome::Saved(_) => ["Схватила — и во тьму!", "Кричу, а сил уже нет…", "И тут свои! Отбили меня!"],
+            Outcome::Found(_) => ["Темно, огня не видно…", "Куда идти — не знаю…", "Вдруг факел! Нашли по следу!"],
         }
     }
 
@@ -63,7 +104,8 @@ impl Outcome {
         match self {
             Outcome::Empty => "В темноте за ней не угнаться",
             Outcome::Struck => "Значит, по одной они не ходят",
-            Outcome::Slain => "Так вот чего они боятся!",
+            Outcome::Slain | Outcome::Scorched => "Так вот чего они боятся!",
+            Outcome::Torn | Outcome::Saved(_) | Outcome::Found(_) => "Увидите борозду — ищите по ней",
         }
     }
 
@@ -72,6 +114,10 @@ impl Outcome {
             Outcome::Empty => "как тень уводила в темноту",
             Outcome::Struck => "как сбоку кинулась вторая тень",
             Outcome::Slain => "как тень растаяла на свету",
+            Outcome::Torn => "как удалось вырваться из хватки",
+            Outcome::Scorched => "как тень обожглась и выпустила",
+            Outcome::Saved(_) => "как пришла помощь",
+            Outcome::Found(_) => "как нашли по следу",
         }
     }
 }
@@ -90,8 +136,32 @@ impl World {
     pub(crate) fn live_through(&mut self, i: usize, what: Outcome) {
         let at = self.tick;
         let tales = &mut self.settlers[i].tales;
-        tales.retain(|t| t.what != what);
+        let found = |t: &Tale| matches!(t.what, Outcome::Found(_)) && at - t.at <= SAME;
+        if what.is_grip() && tales.iter().any(found) {
+            return;
+        }
+        tales.retain(|t| !t.what.alike(what));
         tales.push(Tale { what, at, heard: Vec::new() });
+    }
+
+    /// Хватка кончилась, и человек жив: будет что рассказать.
+    pub(crate) fn let_go(&mut self, who: u32, what: Outcome) {
+        if let Some(i) = self.settlers.iter().position(|s| s.id == who) {
+            self.live_through(i, what);
+        }
+    }
+
+    /// Тень обожглась и выпустила добычу. Светил ли ей в глаза тот, кто прибежал на помощь?
+    pub(crate) fn singed(&mut self, who: u32, shade: u32) {
+        let Some(at) = self.person(who).map(|s| s.pos) else { return };
+        let comes = |g: Goal| match g {
+            Goal::Help(id) | Goal::Escort(id) | Goal::Back(id) => id == who,
+            Goal::Fight(id) | Goal::Catch(id) => id == shade,
+            _ => false,
+        };
+        let lit = |s: &&Settler| s.id != who && s.torch > 0 && comes(s.goal) && s.pos.distance(at) <= TORCHLIT;
+        let friend = self.settlers.iter().filter(lit).min_by_key(|s| (s.pos.distance(at), s.id)).map(|s| s.id);
+        self.let_go(who, friend.map_or(Outcome::Scorched, Outcome::Saved));
     }
 
     /// Самый свежий случай, которого кто-то из сидящих рядом ещё не слышал, и сколько таких.
@@ -105,11 +175,9 @@ impl World {
                 && !self.avoids(o, s.id)
         };
         let around: Vec<u32> = self.settlers.iter().filter(near).map(|o| o.id).collect();
-        // Рассказ — для круга, но новым он может быть хоть для одного.
-        if around.len() < COMPANY.min(self.folk() - 1).max(1) {
-            return None;
-        }
-        let fresh = s.tales.iter().rev().filter(|t| self.tick < t.at + fades);
+        // Рассказ об охоте — для круга, но новым он может быть хоть для одного.
+        let circle = around.len() >= COMPANY.min(self.folk() - 1).max(1);
+        let fresh = s.tales.iter().rev().filter(|t| self.tick < t.at + fades && (circle || t.what.is_grip()));
         fresh.map(|t| (t.what, around.iter().filter(|id| !t.heard.contains(id)).count())).find(|&(_, new)| new > 0)
     }
 
@@ -125,7 +193,7 @@ impl World {
         (0..self.settlers.len()).filter(|&j| hears(&self.settlers[j])).collect()
     }
 
-    /// Рассказать, что было на охоте, или подсесть к тому, кто рассказывает.
+    /// Рассказать, что с ним было, или подсесть к тому, кто рассказывает.
     pub(crate) fn weigh_tale(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         if self.is_high() || s.carry.is_some() || s.hunger > 75.0 {
@@ -137,7 +205,7 @@ impl World {
             return;
         }
         if let Goal::Tale(_) = s.goal {
-            return options.push((s.goal, 0.7));
+            return options.push((s.goal, ENGROSSED));
         }
         if s.fatigue > 80.0 || self.on_watch(s.id) {
             return;
@@ -223,10 +291,14 @@ impl World {
             return;
         }
         self.stats.tales += 1;
-        self.log(format!("{name} рассказывает у огня, {}", what.label()));
+        self.stats.ordeals += what.is_grip() as u32;
+        let hero = what.savior().and_then(|id| self.name_of(id)).map_or(String::new(), |n| format!(" ({n})"));
+        self.log(format!("{name} рассказывает у огня, {}{hero}", what.label()));
         let (moral, odds) = (what.moral(), self.odds(Chance::TaleLink));
+        // Кого не волокли, тому и про борозду сказать нечего: догадываться тут не о чем.
+        let clue = moral != Truth::Dragged;
         // Говоря вслух, иной раз и сам понимаешь, что это было.
-        if !self.settlers[i].holds(moral) && self.dawns(i, Glimpse::Truth(moral), odds) {
+        if clue && !self.settlers[i].holds(moral) && self.dawns(i, Glimpse::Truth(moral), odds) {
             self.settlers[i].realize(moral, Source::Seen);
         }
         let known = self.settlers[i].holds(moral);
@@ -235,7 +307,7 @@ impl World {
             self.settlers[i].speech = Some((what.insight(), now + 60));
         }
         for &j in &heard {
-            if !self.settlers[j].holds(moral) && (known || self.dawns(j, Glimpse::Truth(moral), odds)) {
+            if !self.settlers[j].holds(moral) && (known || clue && self.dawns(j, Glimpse::Truth(moral), odds)) {
                 self.teach_truth(i, j, moral);
                 self.stats.morals += 1;
                 if !spoke {
@@ -247,12 +319,34 @@ impl World {
             s.loneliness = (s.loneliness - 20.0).max(0.0);
             s.feel(("рассказ у костра", 6.0), now + FEELING_TICKS);
         }
-        for id in ids {
+        for &id in &ids {
             self.change_bond(me, id, 1.5);
+        }
+        if let Some(hero) = what.savior() {
+            self.praise(i, hero, &heard);
         }
         let s = &mut self.settlers[i];
         (s.strain, s.loneliness) = ((s.strain - 6.0).max(0.0), (s.loneliness - 25.0).max(0.0));
         s.feel(("выслушали", 8.0), now + FEELING_TICKS);
+    }
+
+    /// Рассказ о том, кто спас: рассказчик снова благодарен, слушатели верят ему на слово, а сам спаситель смущён.
+    fn praise(&mut self, i: usize, hero: u32, heard: &[usize]) {
+        let (me, now) = (self.settlers[i].id, self.tick);
+        self.stats.praises += 1;
+        self.change_regard(me, hero, (4.0, 3.0, 2.0));
+        for &j in heard {
+            let id = self.settlers[j].id;
+            if id == hero {
+                self.change_regard(hero, me, (4.0, 0.0, 0.0));
+                let s = &mut self.settlers[j];
+                s.feel(("помнят добро", 8.0), now + FEELING_TICKS);
+                s.speech = Some(("Да ладно, чего там…", now + 60));
+            } else {
+                let score = self.settlers[j].verdict(Deed::Aid) * self.belief(id, me);
+                self.judge(j, hero, Deed::Aid, score, Some(me), false);
+            }
+        }
     }
 }
 
@@ -336,6 +430,87 @@ mod tests {
             !world.settlers[0].holds(Truth::Lures) && world.settlers[1].holds(Truth::Lures)
         });
         assert!(guessed);
+    }
+
+    #[test]
+    fn a_tale_of_rescue_praises_the_one_who_came() {
+        let mut world = fireside(Outcome::Torn);
+        let [me, hero, other] = [0, 1, 2].map(|i| world.settlers[i].id);
+        world.settlers[0].realize(Truth::Dragged, Source::Seen);
+        world.tick += SAME;
+        world.live_through(0, Outcome::Saved(hero));
+        assert_eq!(world.settlers[0].tales.len(), 1, "последняя хватка вытесняет прежнюю");
+        let before = [(me, hero), (other, hero)].map(|(a, b)| world.regard(a, b).trust);
+        assert!(tell(&mut world, &[1, 2]));
+        let after = [(me, hero), (other, hero)].map(|(a, b)| world.regard(a, b).trust);
+        assert!(after[0] > before[0] && after[1] > before[1], "{before:?} {after:?}");
+        assert!(world.settlers[1].speech.is_some_and(|s| s.0 == "Да ладно, чего там…"));
+        assert!(world.settlers[2].holds(Truth::Dragged), "теперь поймёт борозду");
+        assert_eq!((world.stats.tales, world.stats.ordeals, world.stats.praises), (1, 1, 1));
+    }
+
+    #[test]
+    fn who_was_not_dragged_teaches_nothing_about_furrows() {
+        for k in 0..30 {
+            let mut world = fireside(Outcome::Torn);
+            world.tick += 1_000 * k;
+            world.live_through(0, Outcome::Torn);
+            tell(&mut world, &[1, 2]);
+            assert!(world.settlers.iter().all(|s| !s.holds(Truth::Dragged)));
+        }
+    }
+
+    #[test]
+    fn a_rescue_is_told_even_to_one() {
+        for (what, told) in [(Outcome::Slain, false), (Outcome::Torn, true)] {
+            let mut world = fireside(what);
+            world.settlers[2].pos = Hex::new(40, 0);
+            assert_eq!(offers(&world, 0).is_some(), told, "{what:?}");
+        }
+    }
+
+    #[test]
+    fn found_by_the_trail_and_then_freed_is_one_tale() {
+        let mut world = fireside(Outcome::Slain);
+        world.live_through(0, Outcome::Found(7));
+        world.tick += SAME / 2;
+        world.live_through(0, Outcome::Saved(7));
+        let kept: Vec<_> = world.settlers[0].tales.iter().map(|t| t.what).collect();
+        assert_eq!(kept, [Outcome::Slain, Outcome::Found(7)]);
+        world.tick += SAME;
+        world.live_through(0, Outcome::Torn);
+        assert_eq!(world.settlers[0].tales.last().unwrap().what, Outcome::Torn);
+    }
+
+    #[test]
+    fn every_way_out_of_the_grip_is_remembered() {
+        let grip = |torch: u32| {
+            let mut world = fireside(Outcome::Slain);
+            let id = world.settlers[0].id;
+            world.settlers[0].tales.clear();
+            let at = Hex::new(2, 0);
+            world.shades = vec![crate::Shade { grip: Some(id), ..crate::Shade::new(91, at) }];
+            (world.settlers[1].torch, world.settlers[1].goal) = (torch, Goal::Help(id));
+            world.settlers[1].pos = Hex::new(2, -1);
+            world
+        };
+        let last = |w: &World| w.settlers[0].tales.last().map(|t| t.what);
+        let mut world = grip(0);
+        let hero = world.settlers[1].id;
+        assert!(world.strike(1, 91));
+        assert_eq!(last(&world), Some(Outcome::Saved(hero)));
+        for (torch, what) in [(0, Outcome::Scorched), (500, Outcome::Saved(hero))] {
+            let mut world = grip(torch);
+            let id = world.settlers[0].id;
+            world.singed(id, 91);
+            assert_eq!(last(&world), Some(what));
+        }
+        let mut world = grip(0);
+        world.shades[0].might = 0.01;
+        while !world.wrest(0) {
+            world.tick += 1;
+        }
+        assert_eq!(last(&world), Some(Outcome::Torn));
     }
 
     #[test]

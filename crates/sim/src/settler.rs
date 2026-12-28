@@ -956,7 +956,7 @@ pub struct Settler {
     pub(crate) chase: Option<crate::hunt::Chase>,
     /// Когда уговор охотиться вдвоём был ещё в силе.
     pub(crate) accord: Option<u64>,
-    /// Что было на охоте и о чём рассказывает сейчас.
+    /// Что было на охоте или в хватке и о чём рассказывает сейчас.
     pub(crate) tales: Vec<crate::tale::Tale>,
     pub(crate) telling: Option<crate::tale::Outcome>,
     /// Чары и место, куда они ведут.

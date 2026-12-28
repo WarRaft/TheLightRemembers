@@ -380,6 +380,11 @@ impl World {
         }
     }
 
+    /// Насколько верит чужим словам: чем больше доверия, тем крепче.
+    pub(crate) fn belief(&self, listener: u32, teller: u32) -> f32 {
+        0.6 + self.regard(listener, teller).trust / 200.0
+    }
+
     /// Пересказать другому, что болит самому.
     pub(crate) fn tell_tales(&mut self, i: usize, j: usize) {
         let (me, listener) = (self.settlers[i].id, self.settlers[j].id);
@@ -392,7 +397,7 @@ impl World {
             return;
         }
         // С чужих слов задевает слабее, а тому, кому веришь, веришь.
-        let belief = 0.6 + self.regard(listener, me).trust / 200.0;
+        let belief = self.belief(listener, me);
         let score = self.settlers[j].verdict(deed).min(0.0) * belief;
         self.judge(j, by, deed, score, Some(me), false);
     }

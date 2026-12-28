@@ -179,6 +179,10 @@ impl World {
         if alive || self.bodies.iter().any(|b| b.id == who && b.pos.distance(pos) <= SIGHT) {
             self.trails[k].walked = true;
             self.stats.traced += 1;
+            // Уже вышел на свет сам — значит, не нашли, а встретили.
+            if self.person(who).is_some_and(|o| alive && !self.is_safe(o.pos)) {
+                self.let_go(who, crate::tale::Outcome::Found(self.settlers[i].id));
+            }
             self.settlers[i].speech = Some((if alive { "Вот ты где! Держись!" } else { "Нет… Не успели…" }, until));
             self.log(format!("{}: след привёл куда надо", self.settlers[i].name));
             return Progress::Done;
