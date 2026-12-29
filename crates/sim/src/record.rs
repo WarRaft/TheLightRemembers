@@ -15,6 +15,8 @@ pub const SIGNS: usize = 8;
 /// О более слабом действии еды не пишут.
 const NOTEWORTHY: f32 = 0.35;
 const FEELING_TICKS: u64 = 1_500;
+/// С какого расстояния узнают вырезанное, если и так это знают.
+const GLANCE: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Note {
@@ -66,6 +68,15 @@ impl Settler {
     /// Сколько знаков здесь человек ещё не читал.
     pub(crate) fn unread(&self, tablet: &Tablet) -> usize {
         tablet.signs.iter().filter(|s| !self.read.contains(&s.id)).count()
+    }
+
+    /// Знает ли человек то же самое и без доски: такое узнают с одного взгляда.
+    fn recognizes(&self, note: &Note) -> bool {
+        match note {
+            Note::Truth(truth) => self.holds(*truth),
+            Note::Food(food, savour) => self.belief(*food).is_some_and(|b| b.savour.gist() == savour.gist()),
+            Note::Way(aspect) => self.warned(*aspect),
+        }
     }
 
     /// Неправда на доске видна только тому, кто пробовал сам.
@@ -177,7 +188,11 @@ impl World {
         if let Some((n, pos)) = unread.filter(|u| u.0 > 0).max_by_key(|&(n, h)| (n, h.q, h.r)) {
             // Чем меньше человек знает о мире, тем важнее ему зарубки.
             let need = if s.heedless() { 0.35 } else { 0.0 };
-            options.push((Goal::Read(pos), 0.25 + 0.05 * n as f32 + need));
+            // Незнакомый рисунок манит, а то, что и так знаешь, подождёт.
+            let signs = self.tablet_at(pos).map_or(&[][..], |t| &t.signs);
+            let strange = signs.iter().any(|x| !s.read.contains(&x.id) && !s.recognizes(&x.note));
+            let lure = if strange { 0.15 } else { 0.0 };
+            options.push((Goal::Read(pos), 0.25 + 0.05 * n as f32 + need + lure));
             return;
         }
         let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Inscribe(_)));
@@ -246,6 +261,24 @@ impl World {
         }
     }
 
+    /// Проходя мимо доски, знакомое узнают сразу. Садиться и читать приходится только новое.
+    pub(crate) fn glance_at_signs(&mut self, i: usize) {
+        let pos = self.settlers[i].pos;
+        for k in 0..self.tablets.len() {
+            let hex = self.tablets[k].pos;
+            if hex.distance(pos) > GLANCE || !self.is_safe(hex) {
+                continue;
+            }
+            let s = &mut self.settlers[i];
+            for sign in &self.tablets[k].signs {
+                if !s.read.contains(&sign.id) && s.recognizes(&sign.note) {
+                    s.read.push(sign.id);
+                    s.realize(Truth::Writing, Source::Carved(sign.by));
+                }
+            }
+        }
+    }
+
     /// Прочесть всё, чего ещё не читал. Своему опыту верят больше, чем доске.
     pub(crate) fn peruse(&mut self, i: usize, hex: Hex) -> bool {
         let Some(tablet) = self.tablet_at(hex) else { return false };
@@ -255,6 +288,8 @@ impl World {
         let mut learnt = Vec::new();
         let mut lie = false;
         for sign in fresh {
+            // Прочёл знак — понял, что знак хранит знание.
+            self.settlers[i].realize(Truth::Writing, Source::Carved(sign.by));
             if let Note::Way(aspect) = sign.note {
                 self.settlers[i].read.push(sign.id);
                 if self.read_knack(i, aspect, sign.by) {
@@ -264,8 +299,6 @@ impl World {
             }
             let s = &mut self.settlers[i];
             s.read.push(sign.id);
-            // Прочёл знак — понял, что знак хранит знание.
-            s.realize(Truth::Writing, Source::Carved(sign.by));
             lie |= s.disproves(&sign.note);
             let news = match sign.note {
                 Note::Truth(truth) => {

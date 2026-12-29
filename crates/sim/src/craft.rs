@@ -299,7 +299,7 @@ impl Settler {
         self.knacks.iter().any(|k| k.aspect == aspect && k.choice == choice && k.times > 0)
     }
 
-    fn warned(&self, aspect: Aspect) -> bool {
+    pub(crate) fn warned(&self, aspect: Aspect) -> bool {
         self.knacks.iter().any(|k| k.aspect == aspect && (k.right() || k.choice == PITFALL))
     }
 

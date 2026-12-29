@@ -3210,6 +3210,49 @@ mod tests {
     }
 
     #[test]
+    fn the_familiar_on_a_sign_is_known_at_a_glance_and_the_new_is_read() {
+        let mut world = wise(1);
+        let hex = Hex::new(2, 1);
+        let sign = |id, note| crate::record::Sign { id, note, by: 90 };
+        let signs = vec![
+            sign(1, Note::Truth(Truth::DarkTakes)),
+            sign(2, Note::Truth(Truth::FireParts)),
+            sign(3, Note::Way(Aspect::ALL[0])),
+        ];
+        world.tablets = vec![Tablet { pos: hex, signs }];
+        assert!(world.is_safe(hex));
+        let s = &mut world.settlers[0];
+        s.truths.retain(|t| t.0 != Truth::FireParts && t.0 != Truth::Writing);
+        s.knacks.clear();
+        // Издали не разглядеть.
+        s.pos = Hex::new(-2, 0);
+        world.glance_at_signs(0);
+        assert_eq!(world.settlers[0].unread(&world.tablets[0]), 3);
+        let pull = |w: &World| {
+            let mut options = Vec::new();
+            w.weigh_records(0, &mut options);
+            options.iter().find(|o| matches!(o.0, Goal::Read(_))).unwrap().1
+        };
+        let strange = pull(&world);
+        world.settlers[0].realize(Truth::FireParts, Source::Seen);
+        world.tablets[0].signs[2].note = Note::Truth(Truth::FireParts);
+        assert!(pull(&world) < strange, "знакомое не так манит");
+        world.settlers[0].truths.retain(|t| t.0 != Truth::FireParts);
+        world.tablets[0].signs[2].note = Note::Way(Aspect::ALL[0]);
+        // Мимоходом узнают своё, а с ним и то, зачем нужны знаки. Нового так не выучить.
+        world.settlers[0].pos = Hex::new(1, 1);
+        world.glance_at_signs(0);
+        let s = &world.settlers[0];
+        assert!(s.unread(&world.tablets[0]) == 2 && s.holds(Truth::Writing) && !s.holds(Truth::FireParts));
+        assert!(world.peruse(0, hex) && world.settlers[0].holds(Truth::FireParts));
+        // Чтобы понять письмо, хватает и одного предостережения мастера.
+        world.tablets[0].signs.remove(0);
+        world.tablets[0].signs.remove(0);
+        world.settlers[1].truths.retain(|t| t.0 != Truth::Writing);
+        assert!(world.peruse(1, hex) && world.settlers[1].holds(Truth::Writing));
+    }
+
+    #[test]
     fn simple_truths_drive_deeds() {
         let mut world = pair_of([Trait::Brave, Trait::Cheerful], [Trait::Careful, Trait::Kind]);
         world.lamps[0].fuel = 6.0;
