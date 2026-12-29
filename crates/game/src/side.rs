@@ -28,7 +28,7 @@ pub struct Side {
     pub drum: Option<(f32, u8, bool)>,
     pub vats: Vec<Vat>,
     pub racks: Vec<Rack>,
-    pub tub: Option<tlr_sim::Tub>,
+    pub tubs: Vec<tlr_sim::Tub>,
     pub airing: Vec<Airing>,
     /// Пучки травы на жерди и насколько они высохли.
     pub hanging: Vec<(tlr_sim::Herb, f32)>,
@@ -66,7 +66,7 @@ impl Side {
             drum: world.drum(),
             vats: world.vats().to_vec(),
             racks: world.racks().to_vec(),
-            tub: world.tub(),
+            tubs: world.tubs().to_vec(),
             airing: world.airing().to_vec(),
             hanging: world.hanging(),
             lidded: world.lidded(),

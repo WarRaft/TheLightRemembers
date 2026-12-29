@@ -88,7 +88,17 @@ impl Tub {
 impl World {
     /// Размокло ли у костра волокно на верёвку: вить из него проще, чем из сухого.
     pub(crate) fn fiber_ready(&self) -> bool {
-        self.yard.tub.is_some_and(|t| t.supple() == Some(Stuff::Fiber))
+        self.supple_tub(Stuff::Fiber).is_some()
+    }
+
+    /// В каком туеске это уже размокло.
+    fn supple_tub(&self, stuff: Stuff) -> Option<usize> {
+        self.yard.tubs.iter().position(|t| t.supple() == Some(stuff))
+    }
+
+    /// Что из волокна и коры сейчас в воде, готовое или нет.
+    fn stuff_soaking(&self) -> Option<Stuff> {
+        self.yard.tubs.iter().find_map(|t| Stuff::of(t.load?.0))
     }
 
     /// Что навело на мысль размочить: лопнувшая сухая верёвка или другое, что в воде уже размякло.
@@ -98,25 +108,24 @@ impl World {
         s.holds(Truth::Softens) || kin || (stuff == Stuff::Fiber && snapped)
     }
 
-    /// Есть ли что положить и во что. Кора нужна и на короб, и на туесок, если его ещё нет.
+    /// Есть ли что положить и во что. Кора нужна и на короб, и на туесок, если свободного ещё нет.
     fn enough(&self, s: &Settler, stuff: Stuff) -> bool {
         let (item, n) = stuff.load();
-        let vessel = self.yard.tub.is_none() && self.vessel(s) == Some(item);
-        self.stock(item) >= n + vessel as u32
+        let vessel = !self.empty_tub() && self.tub_vessel(s) == Some(item);
+        let have = if item == BARK { self.spare_bark() } else { self.stock(item) };
+        have >= n + vessel as u32
     }
 
     /// Нужна ли этому человеку кора: на короб или на туесок, чтобы размочить волокно.
     pub(crate) fn wants_supple(&self, s: &Settler) -> bool {
-        let soaking = self.yard.tub.is_some_and(|t| t.load.is_some());
         let basket = s.holds(Truth::SuppleBark) && s.basket.is_none();
         let dry = s.holds(Truth::SuppleFiber) && !s.has_rope && self.stock(Item::Fiber) >= ROPE_FIBER;
-        !soaking && (basket || (dry && self.yard.tub.is_none() && self.vessel(s).is_none()))
+        self.stuff_soaking().is_none() && (basket || (dry && !self.empty_tub() && self.tub_vessel(s).is_none()))
     }
 
     /// Мокнет ли волокно на верёвку: кто знает, зачем, тот подождёт и сухую вить не станет.
     pub(crate) fn awaits_fiber(&self, s: &Settler) -> bool {
-        let steeping = self.yard.tub.and_then(|t| t.load).is_some_and(|(item, _)| item == Item::Fiber);
-        steeping && s.holds(Truth::SuppleFiber)
+        self.stuff_soaking() == Some(Stuff::Fiber) && s.holds(Truth::SuppleFiber)
     }
 
     /// Годится ли место у воды, чтобы заметить это без всякого туеска.
@@ -141,7 +150,7 @@ impl World {
             return;
         }
         // Размокшее ждать не станет: закиснет.
-        match self.yard.tub.and_then(|t| t.supple()) {
+        match self.yard.tubs.iter().find_map(|t| t.supple()) {
             Some(Stuff::Fiber)
                 if !s.has_rope && Stuff::Fiber.familiar(s) && self.others_after(i, |g| g == Goal::Twist) == 0.0 =>
             {
@@ -152,7 +161,8 @@ impl World {
             }
             _ => {}
         }
-        if self.others_after(i, |g| matches!(g, Goal::Soak(_) | Goal::Steep(..))) > 0.0 {
+        let busy = self.others_after(i, |g| matches!(g, Goal::Soak(_) | Goal::Steep(..))) > 0.0;
+        if busy || self.stuff_soaking().is_some() {
             return;
         }
         let Some(from) = self.soak_from(s) else { return };
@@ -173,9 +183,9 @@ impl World {
     pub(crate) fn supple_steps(&self, s: &Settler, goal: Goal) -> Option<Vec<Fact>> {
         let done = Fact::Done;
         let Goal::Steep(stuff, from) = goal else {
-            return (self.yard.tub?.supple()? == Stuff::Bark).then(|| vec![done(Action::Bend)]);
+            return self.supple_tub(Stuff::Bark).map(|_| vec![done(Action::Bend)]);
         };
-        if self.yard.tub.is_some_and(|t| t.load.is_some()) {
+        if self.stuff_soaking().is_some() {
             return None;
         }
         let (item, n) = stuff.load();
@@ -191,10 +201,8 @@ impl World {
 
     /// Свить верёвку прямо из воды.
     pub(crate) fn ply(&mut self, i: usize) -> bool {
-        if !self.fiber_ready() || self.settlers[i].has_rope {
-            return false;
-        }
-        self.yard.tub = Some(Tub::default());
+        let Some(k) = self.supple_tub(Stuff::Fiber).filter(|_| !self.settlers[i].has_rope) else { return false };
+        self.yard.tubs[k].clear();
         let news = !self.settlers[i].holds(Truth::SuppleFiber);
         self.witness(i, Truth::Yields(Tool::Hand, Thing::Fiber));
         self.witness(i, Truth::SuppleFiber);
@@ -211,10 +219,9 @@ impl World {
 
     /// Согнуть короб из размокшей коры.
     pub(crate) fn bend(&mut self, i: usize) -> bool {
-        if self.yard.tub.and_then(|t| t.supple()) != Some(Stuff::Bark) || self.settlers[i].basket.is_some() {
-            return false;
-        }
-        self.yard.tub = Some(Tub::default());
+        let bare = self.settlers[i].basket.is_none();
+        let Some(k) = self.supple_tub(Stuff::Bark).filter(|_| bare) else { return false };
+        self.yard.tubs[k].clear();
         self.witness(i, Truth::SuppleBark);
         let basket = Basket { holds: self.law(Law::BasketHolds), until: self.tick + self.law(Law::BasketLasts) as u64 };
         let s = &mut self.settlers[i];
@@ -254,7 +261,7 @@ mod tests {
     fn yard() -> World {
         let mut world = World::new(7);
         world.settlers.truncate(1);
-        world.yard.tub = Some(Tub::default());
+        world.yard.tubs = vec![Tub::default()];
         let s = &mut world.settlers[0];
         (s.pos, s.carry, s.torch, s.has_rope) = (Hex::new(1, 0), None, 0, false);
         s.traits = [Trait::Curious, Trait::Brave];
@@ -270,7 +277,7 @@ mod tests {
         let (item, n) = stuff.load();
         assert!(world.immerse(0, item, n));
         assert!(!world.ply(0) && !world.bend(0), "рано");
-        while world.yard.tub.unwrap().done < 1.0 {
+        while world.yard.tubs[0].done < 1.0 {
             world.steep();
         }
     }
@@ -308,7 +315,7 @@ mod tests {
         assert_eq!(plan.back(), Some(&Action::Ply), "{plan:?}");
         assert!(world.ply(0) && !world.fiber_ready());
         assert!(world.settlers[0].has_rope && world.settlers[0].holds(Truth::SuppleFiber));
-        assert!(world.yard.tub.is_some_and(|t| t.load.is_none()), "вода остаётся");
+        assert!(world.empty_tub(), "вода остаётся");
         world.settlers[0].knacks.clear();
         for tick in 0..60 {
             world.tick = tick;
@@ -344,13 +351,56 @@ mod tests {
         for _ in 0..20_000 {
             world.steep();
         }
-        assert!(world.yard.tub.is_some_and(|t| t.load.is_none()) && world.stats.mush == 1);
+        assert!(world.empty_tub() && world.stats.mush == 1);
+    }
+
+    #[test]
+    fn a_second_tub_is_set_only_when_the_first_is_taken() {
+        let mut world = yard();
+        let river = Hex::new(2, 0);
+        world.tiles.get_mut(&river).unwrap().terrain = Terrain::Water;
+        world.settlers[0].realize(Truth::SuppleFiber, Source::Seen);
+        assert!(!world.immerse(0, Item::Water, 1), "первый ещё пуст");
+        let plum = Fruit { kind: Kind::all().next().unwrap(), size: Size::Small, state: State::Fresh };
+        assert!(world.immerse(0, Item::Fruit(plum), 2));
+        // Плоды мокнут, а волокну нужен свой туесок: сперва за водой.
+        assert!(steeps(&world).contains(&Stuff::Fiber));
+        let plan: Vec<Action> = world.plan(&world.settlers[0], Goal::Steep(Stuff::Fiber, Some(river))).unwrap().into();
+        assert!(plan.contains(&Action::Put(Item::Water, 1, Into::Tub)), "{plan:?}");
+        assert!(world.immerse(0, Item::Water, 1) && world.immerse(0, Item::Fiber, ROPE_FIBER));
+        assert!(!world.immerse(0, Item::Water, 1) && steeps(&world).is_empty(), "третьего не ставят");
+        while !world.fiber_ready() {
+            world.steep();
+        }
+        // Верёвку вьют из своего туеска, а плоды вынимают из своего.
+        assert!(world.ply(0) && world.yard.tubs[0].fruit().is_some());
+        while world.yard.tubs[0].done < 1.0 {
+            world.steep();
+        }
+        assert!(world.unsoak(0, Fruit { state: State::Soaked, ..plum }, 2));
+        assert!(world.yard.tubs.len() == 1 && world.empty_tub());
+        assert_eq!(world.yard.tubs[0].slot, 1, "второй остался, где стоял");
+    }
+
+    #[test]
+    fn the_last_bark_is_left_for_the_signs() {
+        let mut world = yard();
+        world.yard.woodpile[crate::Cut::Bark as usize][0] = 1;
+        assert_eq!(world.spare_bark(), 1);
+        world.settlers[0].realize(Truth::Writing, Source::Seen);
+        assert!(world.note_from(&world.settlers[0]).is_some() && world.spare_bark() == 0);
+        assert!(!world.enough(&world.settlers[0], Stuff::Bark));
+        // Воду тогда носят в бамбуке.
+        (world.yard.tubs, *world.stock_mut(Item::Cane)) = (Vec::new(), 0);
+        assert_eq!(world.tub_vessel(&world.settlers[0]), None);
+        *world.stock_mut(Item::Cane) = 1;
+        assert_eq!(world.tub_vessel(&world.settlers[0]), Some(Item::Cane));
     }
 
     #[test]
     fn the_plan_fetches_water_and_leaves_bark_for_the_vessel() {
         let mut world = yard();
-        world.yard.tub = None;
+        world.yard.tubs.clear();
         let river = Hex::new(2, 0);
         world.tiles.get_mut(&river).unwrap().terrain = Terrain::Water;
         let goal = Goal::Steep(Stuff::Bark, Some(river));

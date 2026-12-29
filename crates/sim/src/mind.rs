@@ -707,9 +707,8 @@ impl World {
             options.push((Goal::Whittle, if s.goal == Goal::Whittle { 0.48 } else { 0.32 }));
         }
         let bark = Item::Wood(Cut::Bark);
-        let wanted = self.stock(bark) == 0
-            && !self.is_high()
-            && (self.note_from(s).is_some() || self.wants_lid(s) || self.wants_supple(s));
+        let signs = self.stock(bark) == 0 && (self.note_from(s).is_some() || self.wants_lid(s));
+        let wanted = !self.is_high() && (signs || (self.spare_bark() == 0 && self.wants_supple(s)));
         let others = self.others_after(i, |g| matches!(g, Goal::Gather(Item::Wood(Cut::Bark), _))) > 0.0;
         let able = s.holds(Truth::Yields(Tool::Flake, Thing::Trunk));
         if wanted

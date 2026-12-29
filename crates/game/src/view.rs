@@ -948,8 +948,9 @@ impl View {
                         let y = if vat.ways[1] == 1 { -0.34 } else { -0.30 };
                         pen.trace(look.ink(), |pen| produce::vat(pen, vec2(x, y), vat, self.time, look));
                     }
-                    if let Some(tub) = &side.tub {
-                        pen.trace(look.ink(), |pen| produce::tub(pen, vec2(0.58, -0.84), tub, self.time, look));
+                    for tub in &side.tubs {
+                        let x = if tub.slot == 0 { 0.58 } else { -0.58 };
+                        pen.trace(look.ink(), |pen| produce::tub(pen, vec2(x, -0.84), tub, self.time, look));
                     }
                     for rack in &side.racks {
                         let x = [-0.92, 0.92, -0.66, 0.66][rack.slot as usize % 4];

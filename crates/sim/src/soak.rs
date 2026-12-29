@@ -8,6 +8,7 @@
 //! Волокно и кору мочат в том же туеске, см. `supple.rs`.
 
 use crate::fruit::{Prep, State};
+use crate::larder::BARK;
 use crate::lore::Truth;
 use crate::odds::Law;
 use crate::plan::{Fact, Into};
@@ -18,6 +19,9 @@ use crate::{Action, Food, Fruit, Goal, Hex, Item, Kind, Settler, Terrain, World}
 /// Насколько лучше должен стать вкус, чтобы это заметить.
 const BETTER: f32 = 0.15;
 
+/// Сколько туесков стоит у костра: один под плоды, другой под волокно и кору. Второй ставят, только когда первый занят.
+const TUBS: usize = 2;
+
 /// Туесок с водой у костра.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tub {
@@ -25,9 +29,20 @@ pub struct Tub {
     pub load: Option<(Item, u32)>,
     /// Сколько уже мокнет: с 1 пора вынимать.
     pub done: f32,
+    /// С какой стороны от огня стоит.
+    pub slot: u8,
 }
 
 impl Tub {
+    /// Вынули или раскисло: остаётся туесок с водой.
+    pub(crate) fn clear(&mut self) {
+        (self.load, self.done) = (None, 0.0);
+    }
+
+    fn fill(&mut self, item: Item, n: u32) {
+        (self.load, self.done) = (Some((item, n)), 0.0);
+    }
+
     /// Мокнут ли в нём плоды и какие.
     pub fn fruit(&self) -> Option<(Fruit, u32)> {
         self.load.and_then(|(item, n)| if let Item::Fruit(f) = item { Some((f, n)) } else { None })
@@ -35,25 +50,47 @@ impl Tub {
 }
 
 impl World {
-    pub fn tub(&self) -> Option<Tub> {
-        self.yard.tub
+    pub fn tubs(&self) -> &[Tub] {
+        &self.yard.tubs
+    }
+
+    /// Стоит ли у костра туесок с водой, в котором ещё ничего не мокнет.
+    pub(crate) fn empty_tub(&self) -> bool {
+        self.yard.tubs.iter().any(|t| t.load.is_none())
+    }
+
+    /// Мокнут ли уже плоды.
+    fn fruit_soaking(&self) -> bool {
+        self.yard.tubs.iter().any(|t| t.fruit().is_some())
+    }
+
+    /// Плоды, которые пора вынимать.
+    fn fruit_ready(&self) -> Option<(usize, Fruit, u32)> {
+        let ready = |(k, t): (usize, &Tub)| t.fruit().filter(|_| t.done >= 1.0).map(|(f, n)| (k, f, n));
+        self.yard.tubs.iter().enumerate().find_map(ready)
     }
 
     /// Мокнет само, огонь для этого не нужен. А забытое закисает.
     pub(crate) fn steep(&mut self) {
-        let Some(Tub { load: Some((item, n)), .. }) = self.yard.tub else { return };
+        for k in 0..self.yard.tubs.len() {
+            self.steep_tub(k);
+        }
+    }
+
+    fn steep_tub(&mut self, k: usize) {
+        let Some((item, n)) = self.yard.tubs[k].load else { return };
         let span = match item {
             Item::Fruit(f) => self.law_of(Law::Soaks, f.kind.index() as i64),
             _ => self.law(Stuff::of(item).map_or(Law::Soaks, Stuff::soaks)),
         };
         let sours = self.law(Law::SoakSours);
-        let Some(tub) = &mut self.yard.tub else { return };
+        let tub = &mut self.yard.tubs[k];
         tub.done += 1.0 / span;
         if tub.done < sours {
             return;
         }
         let Item::Fruit(fruit) = item else {
-            *tub = Tub::default();
+            tub.clear();
             self.stats.mush += 1;
             return self.log(format!("Забытое в воде раскисло: {}", item.label()));
         };
@@ -114,19 +151,36 @@ impl World {
         Item::foods().filter_map(worth).max_by_key(|x| (x.2, self.stock(x.0)))
     }
 
+    /// Сколько коры можно пустить на туески и короб: один кусок оставляют тому, кто собрался вырезать знак.
+    pub(crate) fn spare_bark(&self) -> u32 {
+        let writes = |o: &Settler| o.holds(Truth::Writing) && self.note_from(o).is_some();
+        self.stock(BARK).saturating_sub(self.kin().any(writes) as u32)
+    }
+
+    /// Во что налить воду, чтобы замочить: туесок так у костра и останется.
+    pub(crate) fn tub_vessel(&self, s: &Settler) -> Option<Item> {
+        match self.vessel(s)? {
+            BARK if s.carried(BARK) == 0 && self.spare_bark() == 0 => {
+                (self.stock(Item::Cane) > 0).then_some(Item::Cane)
+            }
+            vessel => Some(vessel),
+        }
+    }
+
     /// Есть ли в чём мочить: вода уже стоит у костра или её есть чем и откуда принести.
     pub(crate) fn soak_from(&self, s: &Settler) -> Option<Option<Hex>> {
-        match self.yard.tub {
-            Some(tub) => tub.load.is_none().then_some(None),
-            None if self.vessel(s).is_none() => None,
-            None => self.water_for(s).map(|w| Some(w.0)),
+        match () {
+            _ if self.empty_tub() => Some(None),
+            _ if self.yard.tubs.len() >= TUBS || self.tub_vessel(s).is_none() => None,
+            _ => self.water_for(s).map(|w| Some(w.0)),
         }
     }
 
     fn may_soak(&self, i: usize, sure: bool) -> Option<Goal> {
         let s = &self.settlers[i];
         let free = s.carry.is_none() && s.torch == 0 && !self.is_high();
-        if !free || self.others_after(i, |g| matches!(g, Goal::Soak(_) | Goal::Steep(..))) > 0.0 {
+        if !free || self.fruit_soaking() || self.others_after(i, |g| matches!(g, Goal::Soak(_) | Goal::Steep(..))) > 0.0
+        {
             return None;
         }
         let from = self.soak_from(s)?;
@@ -166,8 +220,7 @@ impl World {
         if s.carry.is_some() || s.torch > 0 || self.is_high() {
             return;
         }
-        let ready = self.yard.tub.is_some_and(|t| t.fruit().is_some() && t.done >= 1.0);
-        if ready && self.others_after(i, |g| g == Goal::Unsoak) == 0.0 {
+        if self.fruit_ready().is_some() && self.others_after(i, |g| g == Goal::Unsoak) == 0.0 {
             options.push((Goal::Unsoak, 0.42));
         }
         options.extend(self.soak_on_a_guess(i));
@@ -190,9 +243,8 @@ impl World {
     /// Чем кончается каждое из этих дел.
     pub(crate) fn soak_steps(&self, s: &Settler, goal: Goal) -> Option<Vec<Fact>> {
         let done = Fact::Done;
-        let tub = self.yard.tub;
         if goal == Goal::Unsoak {
-            let (fruit, n) = tub?.fruit()?;
+            let (_, fruit, n) = self.fruit_ready()?;
             let fruit = if fruit.state == State::Rotten { fruit } else { Fruit { state: State::Soaked, ..fruit } };
             let item = Item::Fruit(fruit);
             // Вынув, тут же пробуют: иначе не узнать, вышло ли что.
@@ -201,7 +253,7 @@ impl World {
             return Some([done(Action::Unsoak(fruit, n))].into_iter().chain(taste).collect());
         }
         let Goal::Soak(from) = goal else { return None };
-        if tub.is_some_and(|t| t.load.is_some()) {
+        if self.fruit_soaking() {
             return None;
         }
         let (item, n, _) = self.fruit_to_soak(s)?;
@@ -210,27 +262,32 @@ impl World {
         Some(steps)
     }
 
-    /// Поставить у костра туесок с водой, если его там ещё нет.
+    /// Поставить у костра туесок с водой, если свободного там ещё нет.
     pub(crate) fn water_steps(&self, s: &Settler, from: Option<Hex>) -> Option<Vec<Fact>> {
         let pour = Fact::Done(Action::Put(Item::Water, 1, Into::Tub));
         Some(match from {
-            _ if self.yard.tub.is_some() => vec![],
+            _ if self.empty_tub() => vec![],
             _ if s.carried(Item::Water) > 0 => vec![pour],
-            _ => vec![Fact::Done(Action::Scoop(self.vessel(s)?, from?)), pour],
+            _ => vec![Fact::Done(Action::Scoop(self.tub_vessel(s)?, from?)), pour],
         })
     }
 
     /// Поставить туесок с водой или опустить в него плоды, волокно, кору.
     pub(crate) fn immerse(&mut self, i: usize, item: Item, n: u32) -> bool {
-        match (item, self.yard.tub) {
-            (Item::Water, None) => self.yard.tub = Some(Tub::default()),
-            (Item::Fruit(f), Some(Tub { load: None, .. })) if matches!(f.state, State::Fresh | State::Wilted) => {
-                self.yard.tub = Some(Tub { load: Some((item, n)), done: 0.0 });
+        let empty = self.yard.tubs.iter().position(|t| t.load.is_none());
+        match (item, empty) {
+            (Item::Water, None) if self.yard.tubs.len() < TUBS => {
+                self.stats.second_tubs += !self.yard.tubs.is_empty() as u32;
+                let slot = self.yard.tubs.iter().any(|t| t.slot == 0) as u8;
+                self.yard.tubs.push(Tub { slot, ..Tub::default() });
+            }
+            (Item::Fruit(f), Some(k)) if matches!(f.state, State::Fresh | State::Wilted) => {
+                self.yard.tubs[k].fill(item, n);
                 self.stats.soaked += n;
                 self.settlers[i].speech = Some(("Пусть полежит в воде", self.tick + 40));
             }
-            (_, Some(Tub { load: None, .. })) if Stuff::of(item).is_some() => {
-                self.yard.tub = Some(Tub { load: Some((item, n)), done: 0.0 });
+            (_, Some(k)) if Stuff::of(item).is_some() => {
+                self.yard.tubs[k].fill(item, n);
                 self.stats.wetted += 1;
                 self.settlers[i].speech = Some(("Пусть размокнет", self.tick + 40));
             }
@@ -241,14 +298,13 @@ impl World {
 
     /// Вынуть. Размяк ли твёрдый, чувствуют пальцы, а воду выплёскивают.
     pub(crate) fn unsoak(&mut self, i: usize, fruit: Fruit, n: u32) -> bool {
-        let Some((tub, (wet, have))) = self.yard.tub.and_then(|t| Some((t, t.fruit()?))) else { return false };
-        let done = tub.done;
+        let Some((k, wet, have)) = self.fruit_ready() else { return false };
         let same = (wet.kind, wet.size, have) == (fruit.kind, fruit.size, n)
             && (wet.state == State::Rotten) == (fruit.state == State::Rotten);
-        if done < 1.0 || !same || self.settlers[i].carry.is_some() {
+        if !same || self.settlers[i].carry.is_some() {
             return false;
         }
-        self.yard.tub = None;
+        self.yard.tubs.remove(k);
         self.settlers[i].carry = Some((Item::Fruit(fruit), n));
         self.settlers[i].rinse_hands();
         let until = self.tick + 50;
@@ -330,7 +386,7 @@ mod tests {
         assert!(world.immerse(0, Item::Water, 1) && world.immerse(0, Item::Fruit(fruit), 2));
         let wet = Fruit { state: State::Soaked, ..fruit };
         assert!(!world.unsoak(0, wet, 2), "рано");
-        while world.yard.tub.unwrap().done < 1.0 {
+        while world.yard.tubs[0].done < 1.0 {
             world.steep();
         }
         wet
@@ -361,7 +417,7 @@ mod tests {
         assert!(!world.would_eat(&world.settlers[0], Item::Fruit(fruit)), "сырым не разжевать, хоть умирай");
         let wet = soak(&mut world, fruit);
         assert!(world.unsoak(0, wet, 2));
-        assert!(world.settlers[0].holds(Truth::Softens) && world.yard.tub.is_none());
+        assert!(world.settlers[0].holds(Truth::Softens) && world.yard.tubs.is_empty());
         assert_eq!(world.settlers[0].carried(Item::Fruit(wet)), 2);
         assert!(world.would_eat(&world.settlers[0], Item::Fruit(wet)));
         world.ingest(0, Item::Fruit(wet));
@@ -390,7 +446,7 @@ mod tests {
     #[test]
     fn the_idea_needs_a_useless_fruit_and_the_plan_brings_the_water_first() {
         let (mut world, fruit) = with(yielding);
-        world.yard.tub = Some(Tub::default());
+        world.yard.tubs = vec![Tub::default()];
         // Есть больше нечего: пробуют и наугад, а сытый — только на досуге.
         assert!(world.soak_on_a_guess(0).is_some_and(|x| x.0 == Goal::Soak(None) && x.1 > 0.4));
         let mut options = Vec::new();
@@ -400,7 +456,7 @@ mod tests {
         let plan = world.plan(&world.settlers[0], Goal::Soak(None)).unwrap();
         assert_eq!(plan.back(), Some(&Action::Put(Item::Fruit(fruit), 2, Into::Tub)), "{plan:?}");
         // Воды у костра нет: сперва за ней с туеском.
-        world.yard.tub = None;
+        world.yard.tubs.clear();
         let bark = Item::Wood(crate::Cut::Bark);
         world.settlers[0].carry = Some((bark, 1));
         let river = Hex::new(2, 0);

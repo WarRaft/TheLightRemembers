@@ -251,7 +251,7 @@ fn fire(world: &World, hex: Hex) -> Lines {
             lines.extend(facts(world, &[Truth::OilBinds]));
         }
     }
-    if let Some(tub) = world.tub().filter(|t| t.load.is_some()) {
+    for tub in world.tubs().iter().filter(|t| t.load.is_some()) {
         let stuff = tub.load.and_then(|(item, _)| tlr_sim::Stuff::of(item));
         lines.push(
             match (stuff, tub.done < 1.0) {

@@ -42,8 +42,8 @@ pub struct Yard {
     pub mound: Option<Mound>,
     /// Палки с плодами у костра.
     pub racks: Vec<Rack>,
-    /// Туесок с водой, в котором мокнут плоды.
-    pub tub: Option<crate::Tub>,
+    /// Туески с водой: в одном мокнут плоды, в другом волокно или кора.
+    pub tubs: Vec<crate::Tub>,
     /// Пучки травы, которые сохнут на жерди.
     pub(crate) sheaves: Vec<crate::Sheaf>,
     /// Яма для плодов и сколько раз вместо неё докопались до скалы.
@@ -89,7 +89,7 @@ impl Yard {
             kiln: None,
             mound: None,
             racks: Vec::new(),
-            tub: None,
+            tubs: Vec::new(),
             sheaves: Vec::new(),
             pit: None,
             delved: 0,
