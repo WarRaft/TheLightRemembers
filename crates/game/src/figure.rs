@@ -161,16 +161,24 @@ fn bound(motion: Motion, side: f32) -> (Vec2, Vec2) {
     (foot, knee)
 }
 
-/// Стучат, думают в одиночестве, поют и рассказывают у огня и уснувшему и ждут, пока остынет уголь, сидя.
+/// Стучат, думают в одиночестве, коротают вечер, поют и рассказывают у огня и уснувшему и ждут, пока остынет
+/// уголь, сидя. Опускаются, только дойдя до места.
 fn seated(s: &Settler, motion: Motion) -> bool {
     let brooding = (s.work > 0
         && matches!(
             s.plan.front(),
-            Some(Action::Brood | Action::Lull(_) | Action::Recall(_) | Action::Tale(_) | Action::Nurse(_, Aid::Sit))
+            Some(
+                Action::Brood
+                    | Action::Linger
+                    | Action::Lull(_)
+                    | Action::Recall(_)
+                    | Action::Tale(_)
+                    | Action::Nurse(_, Aid::Sit)
+            )
         ))
         || s.watching()
         || s.pleading() == Some(Way::Circle);
-    motion.rest == Rest::Bench || s.drumming().is_some() || brooding
+    motion.rest == Rest::Bench || s.drumming().is_some() || (brooding && motion.pace < 0.5)
 }
 
 /// Сидит ли прямо на земле: лавки под ним нет.
@@ -1361,6 +1369,18 @@ mod tests {
         assert!(widest(&cloak) > widest(&bare) && top(&hat) > top(&bare));
         assert!((bare.last().unwrap().0 - TALL).abs() < 1e-4, "тень ростом с человека");
         assert!([bare, cloak, hat].iter().all(|l| l.is_sorted_by(|a, b| a.0 < b.0)), "части не ложатся внахлёст");
+    }
+
+    #[test]
+    fn those_who_gather_sit_down_once_they_arrive() {
+        let mut s = tlr_sim::World::new(1).settlers()[0].clone();
+        let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, haul: 0.0, rest: Rest::Nowhere };
+        let walking = Motion { pace: 1.0, ..still };
+        (s.plan, s.work) = ([Action::Linger].into(), 0);
+        assert!(!grounded(&s, still), "ещё не сел");
+        s.work = 1;
+        assert!(grounded(&s, still) && !grounded(&s, walking));
+        assert!(!grounded(&s, Motion { rest: Rest::Bench, ..still }), "на лавке не садятся на землю");
     }
 
     #[test]
