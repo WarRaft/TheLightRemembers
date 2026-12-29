@@ -1305,7 +1305,7 @@ impl Hud {
             (s.has_rope, "верёвка"),
             (s.has_flake, "скол"),
             (s.has_stone, "камень"),
-            (s.has_stick, "палка"),
+            (s.has_stick, if s.stub > 0 { "горелая палка" } else { "палка" }),
             (s.lamp.is_some() && s.torch == 0, "погасшая лампа"),
         ];
         let worn: Vec<&str> = things.into_iter().filter(|t| t.0).map(|t| t.1).collect();

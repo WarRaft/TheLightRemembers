@@ -14,6 +14,7 @@ use crate::shade::WRESTLE_TICKS;
 use crate::social::{Lore, PASTIMES, TALKS};
 use crate::society::{Deed, Value};
 use crate::trust::INQUIRE_TICKS;
+use crate::wood::STUB;
 use crate::world::{Lamp, STEP_TICKS, STEW_PER_POT, TORCH_MIN_FUEL};
 use crate::{Action, Cut, Fruit, Goal, Hex, Item, Make, Outburst, Piece, Settler, Slots, Terrain, World, noise};
 
@@ -716,7 +717,7 @@ impl World {
             }
             Action::Arm => {
                 if !self.settlers[i].has_stick {
-                    let found = self.torch_stick(i);
+                    let found = self.pile_stick(i);
                     self.settlers[i].has_stick = found;
                 }
                 if self.settlers[i].has_stick { Done } else { Failed }
@@ -830,11 +831,13 @@ impl World {
                     self.take_lamp(i);
                     return Done;
                 }
-                if !self.torch_stick(i) {
+                let left = self.torch_stick(i);
+                if left.is_none() {
                     let fire = self.fire_at();
                     self.lamps[fire].fuel -= EMBER_FUEL;
                 }
-                self.settlers[i].torch = TORCH_TICKS;
+                let s = &mut self.settlers[i];
+                (s.torch, s.smoulder) = (left.unwrap_or(TORCH_TICKS), None);
                 Done
             }
             Action::DouseTorch => {
@@ -842,10 +845,13 @@ impl World {
                     self.stow_lamp(i);
                     return Done;
                 }
-                // Недогоревшую палку затыкают за пояс: ещё пригодится.
-                let s = &mut self.settlers[i];
-                s.has_stick |= s.torch > TORCH_TICKS / 3;
-                s.torch = 0;
+                // Недогоревшую палку затыкают за пояс: ещё пригодится. А огарок — в костёр.
+                if self.settlers[i].torch > STUB {
+                    self.settlers[i].put_out();
+                } else {
+                    let left = std::mem::take(&mut self.settlers[i].torch);
+                    self.burn_stub(left);
+                }
                 Done
             }
             // Находку заметит само мышление и сменит цель; здесь только ходьба.
@@ -1150,7 +1156,9 @@ impl World {
                 (s.torch, s.smoulder) = (left, None);
                 match &mut s.lamp {
                     Some(oil) => *oil = 0,
-                    None => s.has_stick = false,
+                    // Тлеет та, что горела, а целую палку за поясом не трогают.
+                    None if s.stub > 0 => drop(s.draw_stick()),
+                    None => {}
                 }
                 s.speech = Some(("Гори, гори…", until));
                 self.stats.rekindled += 1;
@@ -2028,7 +2036,8 @@ impl World {
             return false;
         }
         let s = &mut self.settlers[i];
-        (s.has_stick, s.has_flake) = (false, false);
+        s.draw_stick();
+        s.has_flake = false;
         if s.has_axe {
             // Свой топор уже есть: этот — тому, у кого нет.
             let (me, name) = (s.id, s.name);

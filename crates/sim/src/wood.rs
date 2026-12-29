@@ -4,6 +4,7 @@
 //! и крайний, поэтому заранее дрова во время не пересчитать.
 
 use crate::lore::{Fuel, Truth};
+use crate::settler::TORCH_TICKS;
 use crate::{Item, Settler, World, noise};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,8 @@ impl crate::World {
 }
 
 /// Столько палок оставляют на факелы.
+/// Меньше стольких тиков в горелой палке — это уже огарок, в дорогу с ним не выходят.
+pub(crate) const STUB: u32 = TORCH_TICKS / 2;
 pub(crate) const TORCH_STICKS: u32 = 4;
 
 /// Что делают из дерева. Чем крупнее, тем дольше горит и тем труднее нести.
@@ -230,11 +233,27 @@ impl World {
         enough(cut, have)
     }
 
-    /// Палка на факел: своя из-за пояса или из запаса. Нет ни одной — берут головню из костра.
-    pub(crate) fn torch_stick(&mut self, i: usize) -> bool {
-        if std::mem::take(&mut self.settlers[i].has_stick) {
-            return true;
+    /// Палка на факел и на сколько её хватит: своя из-за пояса или из запаса. Нет ни одной — берут головню из костра.
+    /// Начатая палка годится, если её хватит туда и обратно. Нет — её бросают в костёр и берут целую.
+    pub(crate) fn torch_stick(&mut self, i: usize) -> Option<u32> {
+        let far = self.settlers[i].goal.destination().map_or(0, |h| 2 * self.way_back(h));
+        if let Some(left) = self.settlers[i].draw_stick() {
+            if left == TORCH_TICKS || left > far.max(STUB) {
+                return Some(left);
+            }
+            self.burn_stub(left);
         }
+        self.pile_stick(i).then_some(TORCH_TICKS)
+    }
+
+    /// Бросить огарок в костёр: сколько в нём осталось, столько огня и даст.
+    pub(crate) fn burn_stub(&mut self, left: u32) {
+        let fire = self.fire_at();
+        self.lamps[fire].feed(Cut::Stick.fire() * left as f32 / TORCH_TICKS as f32);
+    }
+
+    /// Взять палку из общей кучи.
+    pub(crate) fn pile_stick(&mut self, i: usize) -> bool {
         let pile = &mut self.yard.woodpile[Cut::Stick as usize];
         self.settlers[i].choose(pile, 1, false).iter().sum::<u32>() > 0
     }

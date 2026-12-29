@@ -792,7 +792,8 @@ impl World {
         let s = &mut self.settlers[i];
         // Палка прогорает и тлея, а масло в лампе цело.
         let lamp = s.lamp.is_some();
-        s.smoulder = Some((if lamp { s.torch } else { s.torch * 4 / 5 }, until));
+        s.torch = if lamp { s.torch } else { s.torch * 4 / 5 };
+        s.smoulder = Some((s.torch, until));
         s.put_out();
         s.speech = Some((if lamp { "Лампа!" } else { "Факел!" }, self.tick + 20));
         s.feel(("погасший факел", -8.0), until);

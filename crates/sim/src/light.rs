@@ -142,6 +142,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::shade::{Ilk, Shade};
+    use crate::wood::STUB;
     use crate::{Action, Item};
 
     /// Один человек далеко от костра, вокруг голая глина.
@@ -189,6 +190,35 @@ mod tests {
         (world.settlers[0].pos, world.settlers[0].torch, world.settlers[0].has_stick) = (Hex::new(1, 0), 500, false);
         world.perform(0, Action::DouseTorch, &mut 0);
         assert_eq!((world.settlers[0].torch, world.settlers[0].has_stick), (0, true));
+    }
+
+    #[test]
+    fn a_burnt_stick_remembers_how_much_is_left() {
+        let mut world = World::new(1);
+        world.settlers.truncate(1);
+        world.settlers[0].pos = Hex::new(1, 0);
+        world.yard.woodpile = Default::default();
+        let act = |world: &mut World, action| {
+            world.perform(0, action, &mut 0);
+            let s = &world.settlers[0];
+            (s.torch, s.has_stick, s.stub)
+        };
+        world.settlers[0].has_stick = true;
+        assert_eq!(act(&mut world, Action::LightTorch), (TORCH_TICKS, false, 0), "целая горит весь срок");
+        world.settlers[0].torch = 400;
+        assert_eq!(act(&mut world, Action::DouseTorch), (0, true, 400));
+        assert_eq!(act(&mut world, Action::LightTorch), (400, false, 0), "горелая — сколько осталось");
+        // Огарок бросают в костёр.
+        world.settlers[0].torch = STUB;
+        let fuel = world.fire().fuel;
+        assert_eq!(act(&mut world, Action::DouseTorch), (0, false, 0));
+        assert!(world.fire().fuel > fuel);
+        // В дальнюю дорогу берут целую, а начатая идёт в костёр.
+        (world.settlers[0].has_stick, world.settlers[0].stub) = (true, 400);
+        world.settlers[0].goal = Goal::Explore(crate::Quest::Food, Hex::new(30, 0));
+        world.yard.woodpile[crate::Cut::Stick as usize][0] = 1;
+        assert_eq!(act(&mut world, Action::LightTorch), (TORCH_TICKS, false, 0));
+        assert_eq!(world.stock(Item::Wood(crate::Cut::Stick)), 0);
     }
 
     #[test]

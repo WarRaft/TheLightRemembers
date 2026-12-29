@@ -919,6 +919,8 @@ pub struct Settler {
     pub(crate) cubes: Pile,
     /// Что заткнуто за пояс.
     pub has_stick: bool,
+    /// Палка за поясом уже горела: на сколько тиков её ещё хватит. Ноль — целая.
+    pub stub: u32,
     pub has_stone: bool,
     pub has_flake: bool,
     pub has_rope: bool,
@@ -1132,6 +1134,7 @@ impl Settler {
             logs: Logs::default(),
             cubes: Pile::default(),
             has_stick: false,
+            stub: 0,
             has_stone: false,
             has_flake: false,
             has_rope: false,
@@ -1230,8 +1233,22 @@ impl Settler {
         let left = std::mem::take(&mut self.torch);
         match &mut self.lamp {
             Some(oil) => *oil += left,
-            None => self.has_stick |= left > 0,
+            None => self.tuck(left),
         }
+    }
+
+    /// Заткнуть недогоревшую палку за пояс. Если там уже есть палка получше, эту бросают.
+    fn tuck(&mut self, left: u32) {
+        let worse = !self.has_stick || (1..left).contains(&self.stub);
+        if left > 0 && worse {
+            (self.has_stick, self.stub) = (true, left.min(TORCH_TICKS - 1));
+        }
+    }
+
+    /// Вынуть палку из-за пояса: на сколько тиков её хватит.
+    pub(crate) fn draw_stick(&mut self) -> Option<u32> {
+        let left = std::mem::take(&mut self.stub);
+        std::mem::take(&mut self.has_stick).then_some(if left > 0 { left } else { TORCH_TICKS })
     }
 
     /// Факел занимает руку, и лампа тоже.

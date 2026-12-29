@@ -27,6 +27,9 @@ pub fn hue(h: Hue) -> Color {
     Color::new(r, g, b, 1.0)
 }
 
+/// Обугленное дерево.
+const BURNT: Color = Color::new(0.10, 0.08, 0.08, 1.0);
+
 /// Половина ширины плода в гексах.
 pub fn radius(size: Size) -> f32 {
     match size {
@@ -899,6 +902,11 @@ pub fn belt(pen: &Pen, s: &Settler, look: Look) {
     if s.has_stick {
         let ends = (vec2(-0.26, 0.38), vec2(-0.10, 0.80));
         timber(pen, ends, 0.13, Cut::Stick, bark(Breed::all()[2]), look);
+        if s.stub > 0 {
+            // Верх обуглен, и тем ниже, чем меньше осталось.
+            let gone = 0.25 + 0.35 * (1.0 - s.stub as f32 / tlr_sim::settler::TORCH_TICKS as f32);
+            pen.limb(ends.1, ends.1.lerp(ends.0, gone), 0.045, look.paint(BURNT));
+        }
     }
     if s.has_axe {
         axe(pen, vec2(-0.14, 0.26), vec2(-0.12, 0.99), 0.85, s.axe_wear, look);

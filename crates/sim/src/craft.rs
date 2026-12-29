@@ -524,7 +524,7 @@ impl World {
         if !(s.has_stick && s.has_flake) {
             return false;
         }
-        s.has_stick = false;
+        s.draw_stick();
         if !self.attempt(i, Craft::Wedging) {
             return false;
         }
@@ -619,7 +619,8 @@ impl World {
             return false;
         }
         let s = &mut self.settlers[i];
-        (s.adze, s.adze_wear, s.has_stick) = (s.blade.take(), 0.0, false);
+        (s.adze, s.adze_wear) = (s.blade.take(), 0.0);
+        s.draw_stick();
         self.witness(i, Truth::Adze);
         true
     }
