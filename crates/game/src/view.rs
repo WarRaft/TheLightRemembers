@@ -292,11 +292,13 @@ impl View {
                 Rest::Bed
             } else if world.sitting(s) {
                 Rest::Bench
+            } else if world.joins_the_seated(s) {
+                Rest::Ground
             } else {
                 Rest::Nowhere
             };
             let spot = match rest {
-                Rest::Nowhere => stand(s.id, s.pos),
+                Rest::Nowhere | Rest::Ground => stand(s.id, s.pos),
                 // Чуть ближе к зрителю, чем мебель, чтобы рисоваться поверх.
                 _ => place(world, s.pos) + vec2(0.0, 0.02),
             };
@@ -1865,7 +1867,7 @@ impl View {
         // В воде стоят по щиколотку, а где глубже, там и по колено.
         let deep = wading(world, Hex::from_plane(self.body(s).x, self.body(s).y)).min(4);
         let sink = 0.09 * deep as f32;
-        if motion.rest == Rest::Nowhere && deep == 0 {
+        if matches!(motion.rest, Rest::Nowhere | Rest::Ground) && deep == 0 {
             // Под ногами темно и без огня, но длинную тень кладёт только он.
             fading_shadow(p, z * 0.26, 0.7 * melt.shadow);
         }
@@ -2015,6 +2017,9 @@ impl View {
             | Action::Sow(_, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),
+            Action::Eat(_) | Action::Quaff(_) if s.pos.distance(s.hearth) <= 2 => {
+                Some(camera.to_screen(s.hearth.to_plane()).x)
+            }
             Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Remember(id) => {
                 let grave = world.fallen().iter().find(|f| f.id == id)?.grave?;

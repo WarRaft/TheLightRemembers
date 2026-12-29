@@ -37,6 +37,8 @@ pub struct Motion {
 pub enum Rest {
     Nowhere,
     Bench,
+    /// На земле у огня, рядом с теми, кто уже сидит.
+    Ground,
     Bed,
 }
 
@@ -178,7 +180,7 @@ fn seated(s: &Settler, motion: Motion) -> bool {
         ))
         || s.watching()
         || s.pleading() == Some(Way::Circle);
-    motion.rest == Rest::Bench || s.drumming().is_some() || (brooding && motion.pace < 0.5)
+    matches!(motion.rest, Rest::Bench | Rest::Ground) || s.drumming().is_some() || (brooding && motion.pace < 0.5)
 }
 
 /// Сидит ли прямо на земле: лавки под ним нет.
@@ -1381,6 +1383,8 @@ mod tests {
         s.work = 1;
         assert!(grounded(&s, still) && !grounded(&s, walking));
         assert!(!grounded(&s, Motion { rest: Rest::Bench, ..still }), "на лавке не садятся на землю");
+        s.plan.clear();
+        assert!(grounded(&s, Motion { rest: Rest::Ground, ..still }), "подсел");
     }
 
     #[test]
