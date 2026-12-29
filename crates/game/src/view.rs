@@ -2054,7 +2054,15 @@ impl View {
             | Action::Sow(_, h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),
-            Action::Eat(_) | Action::Quaff(_) if s.pos.distance(s.hearth) <= 2 => {
+            Action::Eat(_)
+            | Action::Quaff(_)
+            | Action::Sew(_)
+            | Action::Twist
+            | Action::Bind
+            | Action::Whittle
+            | Action::Haft
+                if s.pos.distance(s.hearth) <= 2 =>
+            {
                 Some(camera.to_screen(s.hearth.to_plane()).x)
             }
             Action::Carve(_, h) | Action::Inscribe(h) | Action::Read(h) => Some(camera.to_screen(h.to_plane()).x),

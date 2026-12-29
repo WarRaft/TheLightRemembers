@@ -27,11 +27,17 @@ const BITE: u32 = 3;
 /// Насколько охотнее у общего огня рассказывают, слушают, говорят и поют.
 const COSY: f32 = 0.4;
 
-/// Можно ли это делать сидя: есть, пить, говорить или слушать без дела.
+/// Мелкая работа, которую держат на коленях: шьют, вяжут, строгают. Кожу на бревно натягивают стоя.
+fn lap_work(action: &Action) -> bool {
+    matches!(action, Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Haft)
+}
+
+/// Можно ли это делать сидя: мастерить на коленях, есть, пить, говорить или слушать без дела.
 fn at_ease(s: &Settler) -> bool {
     match s.plan.front() {
         Some(Action::Eat(_) | Action::Quaff(_)) => s.work > BITE,
         Some(&Action::Talk(t, _)) => s.work > 0 && !TALKS[t as usize].slots.overlaps(Slots::LEGS),
+        Some(a) if lap_work(a) => s.work > 0,
         _ => lends_an_ear(s),
     }
 }
@@ -127,22 +133,25 @@ impl World {
         [Fact::HandsFree].into_iter().chain(place).chain([Fact::Done(action)]).collect()
     }
 
-    /// Устроился ли на земле у огня: подсел к тем, кто уже сидит, или разговорился с тем, кто тоже не занят.
+    /// Устроился ли на земле у огня: взялся за мелкую работу, подсел к тем, кто уже сидит, или разговорился с тем,
+    /// кому не надо стоять.
     /// У пустого костра и на ходу едят стоя, а обнять и сплясать сидя нельзя.
     pub fn joins_the_seated(&self, s: &Settler) -> bool {
         let near = |o: &Settler| o.hearth == s.hearth && o.pos.distance(s.hearth) <= 2;
         let ground = near(s) && (s.path.is_empty() || lends_an_ear(s)) && self.is_dry(s.pos) && !self.is_bench(s.pos);
+        let crafts = |o: &Settler| o.plan.front().is_some_and(lap_work);
         let resting = |o: &Settler| {
             let sits = matches!(o.plan.front(), Some(Action::Linger | Action::Recall(_) | Action::Tale(_)));
-            o.work > 0 && sits || o.drumming().is_some()
+            o.work > 0 && (sits || crafts(o)) || o.drumming().is_some()
         };
         let mate = match s.plan.front() {
             Some(&Action::Talk(_, id)) => Some(id),
             _ => s.listening.map(|l| l.0),
         };
-        // Занятый слушает стоя, и говорят с ним стоя.
+        // Кто занят делом на ногах, слушает стоя, и говорят с ним стоя.
         let company = |o: &Settler| resting(o) || Some(o.id) == mate && at_ease(o);
-        ground && at_ease(s) && self.settlers.iter().any(|o| o.id != s.id && near(o) && company(o))
+        let joined = || self.settlers.iter().any(|o| o.id != s.id && near(o) && company(o));
+        ground && at_ease(s) && (crafts(s) || joined())
     }
 
     /// Незачем ли вставать: между двумя словами и двумя кусками не вскакивают.
@@ -150,6 +159,7 @@ impl World {
         let still = match s.plan.front() {
             Some(Action::Eat(_) | Action::Quaff(_) | Action::Linger | Action::Recall(_) | Action::Tale(_)) => true,
             Some(&Action::Talk(t, _)) => !TALKS[t as usize].slots.overlaps(Slots::LEGS),
+            Some(a) if lap_work(a) => true,
             _ => s.plan.is_empty() || lends_an_ear(s),
         };
         let place = s.pos.distance(s.hearth) <= 2 && self.is_dry(s.pos) && !self.is_bench(s.pos);
@@ -334,6 +344,26 @@ mod tests {
         world.settlers[1].plan.clear();
         world.settlers[1].pos = Hex::new(5, 0);
         assert_eq!(sit(&world), [false; 3], "далеко от огня");
+    }
+
+    #[test]
+    fn sewing_and_whittling_is_done_sitting_by_the_fire() {
+        let mut world = dusk();
+        let does = |world: &mut World, action: Action, work| {
+            (world.settlers[0].plan, world.settlers[0].work) = ([action].into(), work);
+            world.joins_the_seated(&world.settlers[0])
+        };
+        for action in [Action::Sew(crate::Wear::Scarf), Action::Twist, Action::Bind, Action::Whittle, Action::Haft] {
+            assert!(does(&mut world, action, 1) && !does(&mut world, action, 0), "{action:?}");
+        }
+        assert!(!does(&mut world, Action::Stretch, 9) && !does(&mut world, Action::Forge, 9));
+        // Рядом с мастером присядут и поговорить.
+        does(&mut world, Action::Whittle, 9);
+        let id = world.settlers[0].id;
+        (world.settlers[1].plan, world.settlers[1].work) = ([Action::Talk(0, id)].into(), 1);
+        assert!(world.joins_the_seated(&world.settlers[1]));
+        world.settlers[0].pos = Hex::new(5, 0);
+        assert!(!does(&mut world, Action::Whittle, 9), "далеко от огня");
     }
 
     #[test]
