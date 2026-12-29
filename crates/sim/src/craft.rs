@@ -367,7 +367,7 @@ impl World {
         if s.drunk() && noise::hash01(self.seed ^ 443, s.id as i64, self.tick as i64, aspect as i64) < fumble {
             return 1 + (self.tick % 2) as u8;
         }
-        if s.knows_how(aspect) {
+        if s.knows_how(aspect) || self.binds_wet(s, aspect) {
             return 0;
         }
         let ruled_out = |c: u8| s.knacks.iter().any(|k| k.aspect == aspect && k.choice == c);

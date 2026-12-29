@@ -370,6 +370,21 @@ impl World {
                 }
                 if self.twist(i) { Done } else { Failed }
             }
+            Action::Ply => {
+                if !self.fiber_ready() {
+                    return Failed;
+                }
+                if !labour(work, self.ply_ticks()) {
+                    return Going;
+                }
+                if self.ply(i) { Done } else { Failed }
+            }
+            Action::Bend => {
+                if !labour(work, crate::supple::BEND_TICKS) {
+                    return Going;
+                }
+                if self.bend(i) { Done } else { Failed }
+            }
             Action::Forge => {
                 if self.settlers[i].ore.is_none() || !self.forge_lit() {
                     return Failed;

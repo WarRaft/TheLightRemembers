@@ -472,7 +472,7 @@ mod tests {
         for s in &mut world.settlers {
             s.truths.retain(|t| !matches!(t.0, Truth::FatBurns | Truth::Press | Truth::Lamp));
         }
-        for _ in 0..6_000 {
+        for _ in 0..12_000 {
             world.settlers.iter_mut().for_each(|s| (s.hunger, s.idea_at) = (10.0, 0));
             *world.stock_mut(Item::Fruit(fruit)) = 30;
             world.lamps[0].fuel = 40.0;

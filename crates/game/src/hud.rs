@@ -1288,6 +1288,7 @@ impl Hud {
             None => "Руки свободны".into(),
         };
         let carry = if s.foxfire > 0 { format!("{carry}, на груди гнилушка") } else { carry };
+        let carry = if s.basket.is_some() { format!("{carry}, за спиной короб") } else { carry };
         let carry = match s.charm {
             Some(c) if c.by == s.id => format!("{carry}. На шее своя подвеска"),
             Some(c) => format!("{carry}. На шее подвеска, подарок: {}", world.name_of(c.by).unwrap_or("кто-то")),

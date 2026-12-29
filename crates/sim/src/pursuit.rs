@@ -68,6 +68,8 @@ impl Pursuit {
             | Goal::TakeDown(_)
             | Goal::Soak(_)
             | Goal::Unsoak
+            | Goal::Steep(..)
+            | Goal::Bend
             | Goal::Hoard(_)
             | Goal::Paint(_)
             | Goal::Unhoard(_)

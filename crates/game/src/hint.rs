@@ -252,11 +252,15 @@ fn fire(world: &World, hex: Hex) -> Lines {
         }
     }
     if let Some(tub) = world.tub().filter(|t| t.load.is_some()) {
+        let stuff = tub.load.and_then(|(item, _)| tlr_sim::Stuff::of(item));
         lines.push(
-            if tub.done < 1.0 {
-                "В туеске мокнут плоды"
-            } else {
-                "Плоды в туеске размокли, пора вынимать"
+            match (stuff, tub.done < 1.0) {
+                (None, true) => "В туеске мокнут плоды",
+                (None, false) => "Плоды в туеске размокли, пора вынимать",
+                (Some(tlr_sim::Stuff::Fiber), true) => "В туеске мокнет трава",
+                (Some(tlr_sim::Stuff::Fiber), false) => "Трава в туеске размокла и гнётся",
+                (Some(tlr_sim::Stuff::Bark), true) => "В туеске мокнет кора",
+                (Some(tlr_sim::Stuff::Bark), false) => "Кора в туеске размокла и гнётся",
             }
             .into(),
         );
@@ -528,11 +532,11 @@ pub fn stocked(world: &World, item: Item) -> Lines {
             if !world.tablets().is_empty() {
                 lines.push("На коре вырезают знаки".into());
             }
-            &[]
+            &[Truth::SuppleBark]
         }
         Item::Fiber => {
             lines.extend(worn(world, item).then(|| "Идёт на одежду".into()));
-            &[hand(Thing::Fiber), Truth::Burns(Fuel::Fiber)]
+            &[hand(Thing::Fiber), Truth::SuppleFiber, Truth::Burns(Fuel::Fiber)]
         }
         Item::Cane => &[hand(Thing::Cane), Truth::Burns(Fuel::Cane)],
         Item::Pelt => {

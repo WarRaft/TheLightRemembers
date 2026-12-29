@@ -29,7 +29,10 @@ const COSY: f32 = 0.4;
 
 /// Мелкая работа, которую держат на коленях: шьют, вяжут, строгают. Кожу на бревно натягивают стоя.
 fn lap_work(action: &Action) -> bool {
-    matches!(action, Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Haft)
+    matches!(
+        action,
+        Action::Sew(_) | Action::Twist | Action::Ply | Action::Bend | Action::Bind | Action::Whittle | Action::Haft
+    )
 }
 
 /// Можно ли это делать сидя: мастерить на коленях, есть, пить, говорить или слушать без дела.

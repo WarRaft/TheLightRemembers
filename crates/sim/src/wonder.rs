@@ -43,6 +43,8 @@ impl Goal {
                 | Goal::TakeDown(_)
                 | Goal::Soak(_)
                 | Goal::Unsoak
+                | Goal::Steep(..)
+                | Goal::Bend
                 | Goal::Hoard(_)
                 | Goal::Ferment
                 | Goal::Broach(_)
@@ -257,7 +259,9 @@ impl World {
         let beside = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Rock));
         let vein = s.pos.neighbors().into_iter().any(|h| at(h).is_some_and(|t| t.0 == Thing::Vein));
         let fallen = !s.holds(Truth::Softens) && self.fallen_in_water(s.pos);
+        let soft = self.supple_by_water(s);
         let (truth, line) = match at(s.pos) {
+            _ if soft.is_some() => return soft.into_iter().for_each(|(t, line)| self.chance(i, t, line, true)),
             _ if fallen => (Truth::Softens, "На ветке твёрдый, а в воде размяк!"),
             _ if vein && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Vein), "Блестит! Тяжёлый какой!"),
             _ if beside && s.has_stone => (Truth::Yields(Tool::Stone, Thing::Rock), "Камень упал и раскололся!"),
@@ -328,6 +332,8 @@ impl World {
             Truth::Burns(fuel) => 200 + fuel as i64,
             Truth::Rubs(rub) => 310 + rub as i64,
             Truth::Softens => 303,
+            Truth::SuppleFiber => 304,
+            Truth::SuppleBark => 305,
             Truth::RichSoil => 301,
             Truth::DenseClay => 302,
             _ => 300,

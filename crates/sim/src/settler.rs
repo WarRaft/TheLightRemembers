@@ -342,6 +342,9 @@ pub enum Goal {
     /// Замочить плоды: откуда черпать, если туеска с водой у костра ещё нет. И вынуть размокшие.
     Soak(Option<Hex>),
     Unsoak,
+    /// Размочить волокно или кору и согнуть из коры короб.
+    Steep(crate::Stuff, Option<Hex>),
+    Bend,
     /// Расписать горшок, рубаху или лицо.
     Paint(crate::Canvas),
     /// Закопать вещь и раскопать закопанное.
@@ -539,6 +542,7 @@ impl Goal {
             (Goal::Explore(a, _), Goal::Explore(b, _)) => a == b,
             (Goal::Probe(a, b, _), Goal::Probe(c, d, _)) => (a, b) == (c, d),
             (Goal::Burn(_), Goal::Burn(_)) => true,
+            (Goal::Steep(a, _), Goal::Steep(b, _)) => a == b,
             (Goal::Soak(_), Goal::Soak(_)) | (Goal::Hoard(_), Goal::Hoard(_)) => true,
             (Goal::Sniff(_), Goal::Sniff(_)) | (Goal::Rub(_), Goal::Rub(_)) => true,
             (Goal::Furnish(a, _), Goal::Furnish(b, _)) => a == b,
@@ -595,6 +599,8 @@ impl Goal {
                 | Goal::TakeDown(_)
                 | Goal::Soak(_)
                 | Goal::Unsoak
+                | Goal::Steep(..)
+                | Goal::Bend
                 | Goal::Hoard(_)
                 | Goal::Paint(_)
                 | Goal::Unhoard(_)
@@ -665,6 +671,9 @@ impl Goal {
             Goal::TakeDown(_) => "снять сушёное",
             Goal::Soak(_) => "замочить плоды",
             Goal::Unsoak => "вынуть замоченное",
+            Goal::Steep(crate::Stuff::Fiber, _) => "размочить траву",
+            Goal::Steep(crate::Stuff::Bark, _) => "размочить кору",
+            Goal::Bend => "согнуть короб",
             Goal::Paint(_) => "расписать узором",
             Goal::Hoard(_) => "закопать вещь",
             Goal::Unhoard(_) => "раскопать закопанное",
@@ -924,6 +933,10 @@ pub struct Settler {
     pub has_stone: bool,
     pub has_flake: bool,
     pub has_rope: bool,
+    /// До какого тика верёвка за поясом ещё мокрая.
+    pub(crate) rope_wet: u64,
+    /// Короб из коры за спиной.
+    pub basket: Option<crate::Basket>,
     pub has_axe: bool,
     pub has_wedge: bool,
     /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
@@ -1138,6 +1151,8 @@ impl Settler {
             has_stone: false,
             has_flake: false,
             has_rope: false,
+            rope_wet: 0,
+            basket: None,
             has_axe: false,
             has_wedge: false,
             ore: None,
@@ -1265,11 +1280,15 @@ impl Settler {
         }
     }
 
-    /// Перевязанная верёвкой охапка больше: ничего не рассыпается.
+    /// Перевязанная верёвкой охапка больше: ничего не рассыпается. А плодов больше входит в короб.
     fn load(&self, item: Item) -> u32 {
         let n = item.fits(self.free_hands());
         let tied = self.has_rope && matches!(item, Item::Wood(Cut::Stick | Cut::Billet) | Item::Fiber | Item::Cane);
-        if tied { n * 3 / 2 } else { n }
+        match self.basket {
+            Some(b) if matches!(item, Item::Fruit(_)) => (n as f32 * b.holds).round() as u32,
+            _ if tied => n * 3 / 2,
+            _ => n,
+        }
     }
 
     /// Есть ли это при себе.

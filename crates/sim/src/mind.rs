@@ -386,6 +386,7 @@ impl World {
             self.weigh_char(i, &mut options);
             self.weigh_spoil(i, &mut options);
             self.weigh_soak(i, &mut options);
+            self.weigh_supple(i, &mut options);
             self.weigh_hoard(i, &mut options);
             self.weigh_paint(i, &mut options);
             self.weigh_larder(i, &mut options);
@@ -692,7 +693,8 @@ impl World {
         }
         let beds = self.kin().any(|o| self.lacks_at_home(o.id) == Some(Piece::Bed));
         let spare = ROPE_FIBER + if beds { BED_FIBER } else { 0 };
-        if !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber)) && self.stock(Item::Fiber) >= spare {
+        let twists = !s.has_rope && s.holds(Truth::Yields(Tool::Hand, Thing::Fiber));
+        if twists && self.stock(Item::Fiber) >= spare && !self.awaits_fiber(s) {
             options.push((Goal::Twist, 0.28));
         }
         // Мастер вяжет и для тех, кто не умеет.
@@ -705,7 +707,9 @@ impl World {
             options.push((Goal::Whittle, if s.goal == Goal::Whittle { 0.48 } else { 0.32 }));
         }
         let bark = Item::Wood(Cut::Bark);
-        let wanted = self.stock(bark) == 0 && !self.is_high() && (self.note_from(s).is_some() || self.wants_lid(s));
+        let wanted = self.stock(bark) == 0
+            && !self.is_high()
+            && (self.note_from(s).is_some() || self.wants_lid(s) || self.wants_supple(s));
         let others = self.others_after(i, |g| matches!(g, Goal::Gather(Item::Wood(Cut::Bark), _))) > 0.0;
         let able = s.holds(Truth::Yields(Tool::Flake, Thing::Trunk));
         if wanted

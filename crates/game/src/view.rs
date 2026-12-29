@@ -2058,6 +2058,8 @@ impl View {
             | Action::Quaff(_)
             | Action::Sew(_)
             | Action::Twist
+            | Action::Ply
+            | Action::Bend
             | Action::Bind
             | Action::Whittle
             | Action::Haft

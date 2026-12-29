@@ -105,6 +105,9 @@ pub enum Action {
     TakeDown(u8),
     /// Вынуть размокшие плоды из туеска.
     Unsoak(Fruit, u32),
+    /// Вить верёвку из волокна, размокшего в туеске, и гнуть короб из размокшей коры.
+    Ply,
+    Bend,
     /// Расписать: краска уже на пальцах.
     Paint(crate::Canvas),
     /// Замешать краску на пальцах с маслом.
@@ -443,6 +446,7 @@ impl Sketch<'_> {
                 self.spend(ROPE_FIBER);
                 self.rope = true;
             }
+            Action::Ply => self.rope = true,
             Action::Mould => self.spend(POT_CLAY),
             Action::Press(_, n) => self.spend(n),
             Action::Build(..) => self.spend(1),
@@ -547,7 +551,13 @@ impl Action {
             Action::Hew(n) => vec![Fact::Armed(Tool::Adze), Fact::Holding(Item::Wood(Cut::Billet), n), by_fire],
             Action::Arm => vec![by_fire],
             Action::Twist => vec![Fact::Holding(Item::Fiber, ROPE_FIBER), by_fire],
-            Action::TakeDown(_) | Action::Unsoak(..) | Action::Broach(_) | Action::Quaff(_) | Action::Drum(_) => {
+            Action::TakeDown(_)
+            | Action::Unsoak(..)
+            | Action::Ply
+            | Action::Bend
+            | Action::Broach(_)
+            | Action::Quaff(_)
+            | Action::Drum(_) => {
                 vec![Fact::HandsFree, by_fire]
             }
             Action::Paint(canvas) => {
@@ -658,6 +668,8 @@ impl Action {
             Action::Extract(..)
             | Action::Hew(_)
             | Action::Twist
+            | Action::Ply
+            | Action::Bend
             | Action::Bind
             | Action::Whittle
             | Action::Stretch
@@ -761,7 +773,8 @@ impl Action {
             Action::Extract(..) => "добывать",
             Action::Hew(_) => "тесать",
             Action::Arm => "заткнуть",
-            Action::Twist => "скручивать",
+            Action::Twist | Action::Ply => "скручивать",
+            Action::Bend => "гнуть",
             Action::Bind => "вязать",
             Action::Whittle => "строгать",
             Action::Stretch => "натягивать",
@@ -911,7 +924,8 @@ impl Action {
             Action::Sow(fruit, _) => Item::Fruit(fruit).label(),
             Action::Bake(_) => "глину".into(),
             Action::Hew(_) => "доски теслом".into(),
-            Action::Twist => "верёвку".into(),
+            Action::Twist | Action::Ply => "верёвку".into(),
+            Action::Bend => "короб из коры".into(),
             Action::Bind => "топор".into(),
             Action::Whittle => "клин".into(),
             Action::Stretch => "кожу".into(),
@@ -1161,6 +1175,7 @@ impl World {
             Goal::Probe(_, Thing::Billet, _) => vec![Fact::Done(Action::Hew(1))],
             Goal::Probe(_, Thing::Cane, _) => vec![Fact::Done(Action::Lash)],
             Goal::Shift(hex) => vec![Fact::Done(Action::Shift(hex))],
+            Goal::Twist if self.fiber_ready() => vec![Fact::Done(Action::Ply)],
             Goal::Probe(_, Thing::Fiber, _) | Goal::Twist => vec![Fact::Done(Action::Twist)],
             Goal::Bind => vec![Fact::Done(Action::Bind)],
             Goal::Stretch => vec![Fact::Done(Action::Stretch)],
@@ -1214,6 +1229,7 @@ impl World {
             Goal::Quaff => vec![Fact::Done(Action::Quaff(self.cup()?))],
             Goal::TakeDown(slot) => vec![Fact::Done(Action::TakeDown(slot))],
             Goal::Soak(_) | Goal::Unsoak => self.soak_steps(s, goal)?,
+            Goal::Steep(..) | Goal::Bend => self.supple_steps(s, goal)?,
             Goal::Paint(canvas) => self.paint_steps(s, canvas)?,
             Goal::Hoard(_) | Goal::Unhoard(_) => vec![Fact::Done(self.hoard_step(s, goal)?)],
             Goal::Dump(hex) => {
@@ -1511,6 +1527,8 @@ impl World {
             Fact::Nugget => return None,
             Fact::Armed(Tool::Stick) if self.stock(Item::Wood(Cut::Stick)) > 0 => Action::Arm,
             Fact::Armed(_) => return None,
+            // Размокшее волокно уже ждёт у костра.
+            Fact::Roped if sketch.twister && self.fiber_ready() => Action::Ply,
             Fact::Roped if sketch.twister => Action::Twist,
             Fact::Roped => return None,
             Fact::HandsFree => {

@@ -88,6 +88,7 @@ impl World {
         }
         self.cure_sheaves();
         self.steep();
+        self.wear_baskets();
         self.watch_smoke();
         if !self.tick.is_multiple_of(CHECK) {
             return;

@@ -2,6 +2,7 @@
 //! одинаково, поэтому вид, размер и порода должны читаться с одного взгляда.
 
 use macroquad::prelude::*;
+use tlr_sim::Stuff;
 use tlr_sim::fruit::{Hue, Place, Prep, Shape, Size, State};
 use tlr_sim::ore::{Grain, Ore, Tone};
 use tlr_sim::wood::{Bark, Crown};
@@ -307,13 +308,70 @@ pub fn pail(pen: &Pen, at: Vec2, r: f32, look: Look) {
     pen.oval(high + vec2(-0.25, 0.05) * r, vec2(0.25, 0.07) * r, look.paint(Color::new(0.68, 0.84, 0.92, 1.0)));
 }
 
+/// Волокно и кора в воде: сухие торчат торчком, размокшие свешиваются через край.
+fn steeping(pen: &Pen, top: Vec2, r: f32, stuff: Stuff, k: f32, look: Look) {
+    let water = blend(Color::new(0.36, 0.60, 0.74, 1.0), Color::new(0.58, 0.50, 0.26, 1.0), 0.6 * k);
+    pen.oval(top, vec2(0.80, 0.28) * r, look.paint(water));
+    match stuff {
+        Stuff::Fiber => {
+            for i in 0..7 {
+                let x = 0.21 * (i as f32 - 3.0);
+                let dry =
+                    if i % 2 == 0 { Color::new(0.50, 0.70, 0.30, 1.0) } else { Color::new(0.38, 0.58, 0.24, 1.0) };
+                let c = look.paint(blend(dry, CORD, 0.55 * k));
+                let (root, tip) = (vec2(x * 0.75, -0.05) * r, vec2(x * 1.3, 1.05 - 0.55 * k) * r);
+                pen.limb(top + root, top + tip, 0.10 * r, c);
+                // Размокшие концы сгибаются и повисают.
+                let droop = tip + vec2(0.42 * (x + 0.05).signum(), -0.75) * r * k;
+                pen.limb(top + tip, top + droop, 0.09 * r, c);
+            }
+        }
+        Stuff::Bark => {
+            let skin = blend(Color::new(0.52, 0.40, 0.28, 1.0), Color::new(0.34, 0.24, 0.16, 1.0), k);
+            let ends = (top + vec2(-0.55, 0.05) * r, top + vec2(0.45, 1.05 - 0.35 * k) * r);
+            timber(pen, ends, 0.95 * r, Cut::Bark, skin, look);
+            let bent = ends.1 + vec2(0.62, -0.50) * r * k;
+            pen.limb(ends.1, bent, 0.34 * r, look.paint(skin));
+        }
+    }
+    pen.oval(top - vec2(0.0, 0.16 * r), vec2(0.70, 0.11) * r, look.paint(water).with_alpha(0.75));
+}
+
+/// Короб из коры: согнут кольцом, прошит лубом. `full` — сколько плодов видно над краем.
+pub fn basket(pen: &Pen, at: Vec2, r: f32, load: Option<(Fruit, u32)>, look: Look) {
+    let skin = look.paint(Color::new(0.58, 0.42, 0.27, 1.0));
+    let (low, high) = (at - vec2(0.0, 0.95 * r), at + vec2(0.0, 0.95 * r));
+    pen.oval(high, vec2(0.80, 0.26) * r, darker(skin, 0.45));
+    if let Some((f, n)) = load {
+        for i in 0..n.min(3) {
+            let x = 0.42 * (i as f32 - 0.5 * (n.min(3) - 1) as f32);
+            fruit(pen, high + vec2(x, 0.14) * r, 0.36 * r, f.kind, look);
+        }
+    }
+    pen.oval(low, vec2(0.68, 0.24) * r, darker(skin, 0.8));
+    let near = high - vec2(0.0, 0.10 * r);
+    pen.shape(
+        &[low - vec2(0.68 * r, 0.0), low + vec2(0.68 * r, 0.0), near + vec2(0.80 * r, 0.0), near - vec2(0.80 * r, 0.0)],
+        skin,
+    );
+    pen.limb(near - vec2(0.78 * r, 0.0), near + vec2(0.78 * r, 0.0), 0.16 * r, look.paint(PITH));
+    // Шов, где края коры сошлись.
+    for i in 0..4 {
+        let y = 0.55 - 0.40 * i as f32;
+        pen.limb(at + vec2(0.18, y) * r, at + vec2(0.40, y - 0.14) * r, 0.09 * r, look.paint(PITH));
+    }
+}
+
 /// Туесок с водой, где мокнут плоды. Видно, что в нём лежит, как плоды разбухают, а вода берёт их цвет.
 pub fn tub(pen: &Pen, at: Vec2, tub: &Tub, time: f32, look: Look) {
     let r = 0.20;
     pail(pen, at, r, look);
-    let Some((f, n)) = tub.load else { return };
     let k = tub.done.min(1.0);
     let top = at + vec2(0.0, 0.75 * r);
+    if let Some(stuff) = tub.load.and_then(|(item, _)| Stuff::of(item)) {
+        return steeping(pen, top, r, stuff, k, look);
+    }
+    let Some((f, n)) = tub.fruit() else { return };
     let water = blend(Color::new(0.36, 0.60, 0.74, 1.0), hue(f.kind.hue), 0.55 * k);
     let sour = f.state == State::Rotten;
     let water = if sour { blend(water, Color::new(0.46, 0.50, 0.24, 1.0), 0.7) } else { water };
@@ -1381,6 +1439,19 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             crock_of_water(pen, at + vec2(left, -0.02), 1.0, look);
             aged(pen, at + vec2(left - 0.012, 0.044), 0.026, PLUM, Age::default(), look);
             queasy(pen, at + vec2(right, 0.0), false, look);
+        }
+        // Трава в воде — и верёвка.
+        Note::Truth(Truth::SuppleFiber) => {
+            crock_of_water(pen, at + vec2(left, -0.02), 0.6, look);
+            tuft(&small(pen, at + vec2(left, 0.055), 0.10), Item::Fiber, 0.6, look);
+            rope(pen, at + vec2(right, 0.0), 0.065, look);
+        }
+        // Кора в воде — и короб.
+        Note::Truth(Truth::SuppleBark) => {
+            crock_of_water(pen, at + vec2(left, -0.02), 0.6, look);
+            let ends = (at + vec2(left - 0.04, 0.03), at + vec2(left + 0.04, 0.09));
+            timber(pen, ends, 0.07, Cut::Bark, Color::new(0.42, 0.30, 0.20, 1.0), look);
+            basket(pen, at + vec2(right, 0.0), 0.065, None, look);
         }
         // Вещь под бугорком — и что от неё осталось.
         Note::Truth(Truth::EarthEats) => {

@@ -305,6 +305,11 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
     // Ноги.
     let trousers = paint(Color::new(0.30, 0.26, 0.25, 1.0));
     let boots = cloth(s, Wear::Boots).map(paint);
+    // Короб висит за спиной, поверх плаща, и плоды видны над краем.
+    if s.basket.is_some() {
+        let load = s.carry.and_then(|(item, n)| if let Item::Fruit(f) = item { Some((f, n)) } else { None });
+        produce::basket(&pen.firm(vec2(-0.25, 0.78)), vec2(-0.25, 0.78), 0.17, load, look);
+    }
     let standing = [(-1.0, -step), (1.0, step)];
     for &(side, swing) in standing.iter().filter(|_| !grounded) {
         let hip = vec2(side * 0.08, 0.54);
@@ -379,6 +384,9 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.limb(vec2(-0.08, 1.0), tail, 0.075, darker(c, 0.85));
     }
 
+    if s.basket.is_some() {
+        pen.limb(vec2(-0.15, 0.97), vec2(0.14, 0.66), 0.035, paint(Color::new(0.42, 0.29, 0.18, 1.0)));
+    }
     if let Some(charm) = s.charm {
         // Подвеска висит ниже гнилушки знахаря, чтобы видно было обе.
         let eye = vec2(0.02, if s.revered { 0.70 } else { 0.84 } + 0.005 * (t * 1.7).sin());
@@ -827,9 +835,16 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let push = (t * 6.0).sin() * 0.08;
             (vec2(0.26, 0.42 + push), vec2(0.36, 0.42 - push))
         }
-        Some(Action::Sew(_) | Action::Twist | Action::Bind | Action::Whittle | Action::Stretch | Action::Haft)
-            if working =>
-        {
+        Some(
+            Action::Sew(_)
+            | Action::Twist
+            | Action::Ply
+            | Action::Bend
+            | Action::Bind
+            | Action::Whittle
+            | Action::Stretch
+            | Action::Haft,
+        ) if working => {
             let pull = (t * 5.0).sin().max(0.0);
             (vec2(0.08, 0.70), vec2(0.22 + pull * 0.16, 0.74 + pull * 0.18))
         }
@@ -1293,6 +1308,23 @@ fn held(pen: &Pen, s: &Settler, look: Look, hand: Vec2, motion: Motion, t: f32) 
             pen.shape(&board, look.paint(Color::new(0.66, 0.46, 0.27, 1.0)));
             pen.limb(hand, hand + vec2(-0.08, 0.10), 0.04, wood);
             pen.dot(hand + vec2(-0.08, 0.10), 0.055, wood);
+        }
+        // Мокрое волокно капает на колени.
+        Some(Action::Ply) => {
+            let cord = look.paint(Color::new(0.62, 0.55, 0.30, 1.0));
+            pen.limb(vec2(0.10, 0.70), hand, 0.035, cord);
+            pen.limb(vec2(0.10, 0.70), vec2(0.13, 0.54), 0.05, cord);
+            drips(pen, &[vec2(0.13, 0.52), vec2(0.20, 0.66)], 0.8, t, look);
+        }
+        // Кору сводят в кольцо: один край в левой руке, другой в правой.
+        Some(Action::Bend) => {
+            let bark = look.paint(Color::new(0.42, 0.30, 0.20, 1.0));
+            let ring = [vec2(0.08, 0.72), vec2(0.09, 0.60), vec2(0.19, 0.54), vec2(0.28, 0.61), hand];
+            for (width, c, up) in [(0.10, bark, 0.0), (0.04, look.paint(produce::PITH), 0.025)] {
+                for pair in ring.windows(2) {
+                    pen.limb(pair[0] + vec2(0.0, up), pair[1] + vec2(0.0, up), width, c);
+                }
+            }
         }
         Some(Action::Twist) => {
             pen.limb(vec2(0.10, 0.70), hand, 0.035, look.paint(Color::new(0.80, 0.70, 0.42, 1.0)));
