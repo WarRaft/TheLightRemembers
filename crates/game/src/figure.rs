@@ -184,7 +184,7 @@ fn seated(s: &Settler, motion: Motion) -> bool {
 }
 
 /// Сидит ли прямо на земле: лавки под ним нет.
-fn grounded(s: &Settler, motion: Motion) -> bool {
+pub fn grounded(s: &Settler, motion: Motion) -> bool {
     seated(s, motion) && motion.rest != Rest::Bench
 }
 

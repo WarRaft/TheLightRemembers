@@ -27,6 +27,21 @@ const BITE: u32 = 3;
 /// Насколько охотнее у общего огня рассказывают, слушают, говорят и поют.
 const COSY: f32 = 0.4;
 
+/// Можно ли это делать сидя: есть, пить, говорить или слушать без дела.
+fn at_ease(s: &Settler) -> bool {
+    match s.plan.front() {
+        Some(Action::Eat(_) | Action::Quaff(_)) => s.work > BITE,
+        Some(&Action::Talk(t, _)) => s.work > 0 && !TALKS[t as usize].slots.overlaps(Slots::LEGS),
+        _ => lends_an_ear(s),
+    }
+}
+
+/// Слушает без дела. Кто собрался уходить, тот из вежливости дослушает.
+fn lends_an_ear(s: &Settler) -> bool {
+    let leaves = |a: &Action| a.slots() == Slots::LEGS && s.goal.leisurely();
+    s.listening.is_some() && s.plan.front().is_none_or(leaves)
+}
+
 /// Вечер, который ещё не кончился.
 #[derive(Clone, Debug)]
 pub(crate) struct Evening {
@@ -112,22 +127,33 @@ impl World {
         [Fact::HandsFree].into_iter().chain(place).chain([Fact::Done(action)]).collect()
     }
 
-    /// Подсел ли к тем, кто уже сидит у этого огня: поесть, выпить, поговорить или послушать.
-    /// У пустого костра и на ходу едят и говорят стоя, а обнять и сплясать сидя нельзя.
+    /// Устроился ли на земле у огня: подсел к тем, кто уже сидит, или разговорился с тем, кто тоже не занят.
+    /// У пустого костра и на ходу едят стоя, а обнять и сплясать сидя нельзя.
     pub fn joins_the_seated(&self, s: &Settler) -> bool {
-        let settled = match s.plan.front() {
-            Some(Action::Eat(_) | Action::Quaff(_)) => s.work > BITE,
-            Some(&Action::Talk(t, _)) => s.work > 0 && !TALKS[t as usize].slots.overlaps(Slots::LEGS),
-            None => s.listening.is_some(),
-            _ => false,
+        let near = |o: &Settler| o.hearth == s.hearth && o.pos.distance(s.hearth) <= 2;
+        let ground = near(s) && (s.path.is_empty() || lends_an_ear(s)) && self.is_dry(s.pos) && !self.is_bench(s.pos);
+        let resting = |o: &Settler| {
+            let sits = matches!(o.plan.front(), Some(Action::Linger | Action::Recall(_) | Action::Tale(_)));
+            o.work > 0 && sits || o.drumming().is_some()
         };
-        let near = |at: Hex| at.distance(s.hearth) <= 2;
-        let ground = near(s.pos) && s.path.is_empty() && self.is_dry(s.pos) && !self.is_bench(s.pos);
-        let sits = |o: &Settler| {
-            let resting = matches!(o.plan.front(), Some(Action::Linger | Action::Recall(_) | Action::Tale(_)));
-            o.id != s.id && o.hearth == s.hearth && near(o.pos) && o.work > 0 && resting
+        let mate = match s.plan.front() {
+            Some(&Action::Talk(_, id)) => Some(id),
+            _ => s.listening.map(|l| l.0),
         };
-        settled && ground && self.settlers.iter().any(sits)
+        // Занятый слушает стоя, и говорят с ним стоя.
+        let company = |o: &Settler| resting(o) || Some(o.id) == mate && at_ease(o);
+        ground && at_ease(s) && self.settlers.iter().any(|o| o.id != s.id && near(o) && company(o))
+    }
+
+    /// Незачем ли вставать: между двумя словами и двумя кусками не вскакивают.
+    pub fn stays_seated(&self, s: &Settler) -> bool {
+        let still = match s.plan.front() {
+            Some(Action::Eat(_) | Action::Quaff(_) | Action::Linger | Action::Recall(_) | Action::Tale(_)) => true,
+            Some(&Action::Talk(t, _)) => !TALKS[t as usize].slots.overlaps(Slots::LEGS),
+            _ => s.plan.is_empty() || lends_an_ear(s),
+        };
+        let place = s.pos.distance(s.hearth) <= 2 && self.is_dry(s.pos) && !self.is_bench(s.pos);
+        still && place && !s.asleep()
     }
 
     /// Сидит ли у общего огня и занят тем, ради чего собрались.
@@ -290,6 +316,24 @@ mod tests {
         world.settlers[0].plan = [Action::Talk(0, mate)].into();
         world.settlers[0].pos = Hex::new(5, 0);
         assert!(!world.joins_the_seated(&world.settlers[0]), "далеко от огня");
+    }
+
+    #[test]
+    fn two_who_talk_by_the_fire_sit_down_together() {
+        let mut world = dusk();
+        let (a, b) = (world.settlers[0].id, world.settlers[1].id);
+        (world.settlers[0].plan, world.settlers[0].work) = ([Action::Talk(0, b)].into(), 1);
+        world.settlers[1].listening = Some((a, world.tick + 40));
+        let sit = |world: &World| [0, 1, 2].map(|i| world.joins_the_seated(&world.settlers[i]));
+        assert_eq!(sit(&world), [true, true, false]);
+        (world.settlers[1].plan, world.settlers[1].work) = ([Action::Cook].into(), 5);
+        assert_eq!(sit(&world), [false; 3], "с занятым говорят стоя");
+        world.settlers[1].goal = Goal::Gather(crate::Item::Wood(crate::Cut::Stick), Hex::new(4, 0));
+        world.settlers[1].plan = [Action::Go { to: Hex::new(4, 0), reach: 1 }].into();
+        assert_eq!(sit(&world), [true, true, false], "собрался уйти, но дослушает");
+        world.settlers[1].plan.clear();
+        world.settlers[1].pos = Hex::new(5, 0);
+        assert_eq!(sit(&world), [false; 3], "далеко от огня");
     }
 
     #[test]

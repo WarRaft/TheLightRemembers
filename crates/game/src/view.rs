@@ -157,6 +157,35 @@ struct Spark {
 struct Body {
     at: Vec2,
     motion: Motion,
+    seat: Seat,
+}
+
+/// Сидит ли на земле у огня. Садятся не вмиг и на короткую паузу не вскакивают.
+#[derive(Clone, Copy, Default)]
+struct Seat {
+    down: bool,
+    /// Сколько секунд мира уже хочет иначе.
+    waits: f32,
+}
+
+impl Seat {
+    const SIT: f32 = 0.5;
+    const RISE: f32 = 1.5;
+    /// Позвало дело: мелочь успевают сделать и сидя.
+    const CALLED: f32 = 0.5;
+
+    /// `stays` — вставать пока незачем.
+    fn settle(&mut self, wants: bool, stays: bool, dt: f32) {
+        self.waits = if wants == self.down { 0.0 } else { self.waits + dt };
+        let due = match self.down {
+            true if stays => Self::RISE,
+            true => Self::CALLED,
+            false => Self::SIT,
+        };
+        if self.waits >= due {
+            *self = Self { down: !self.down, waits: 0.0 };
+        }
+    }
 }
 
 pub struct View {
@@ -292,8 +321,6 @@ impl View {
                 Rest::Bed
             } else if world.sitting(s) {
                 Rest::Bench
-            } else if world.joins_the_seated(s) {
-                Rest::Ground
             } else {
                 Rest::Nowhere
             };
@@ -303,10 +330,20 @@ impl View {
                 _ => place(world, s.pos) + vec2(0.0, 0.02),
             };
             let still = Motion { facing: 1.0, stride: 0.0, pace: 0.0, run: 0.0, haul: 0.0, rest };
-            let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still });
+            let body = self.bodies.entry(s.id).or_insert(Body { at: spot, motion: still, seat: Seat::default() });
             let left = spot - body.at;
             // Садятся, только дойдя.
-            body.motion.rest = if left.length() < 0.1 { rest } else { Rest::Nowhere };
+            let arrived = left.length() < 0.1;
+            body.motion.rest = if arrived { rest } else { Rest::Nowhere };
+            // Допел или досидел вечер — тоже не вскакивает.
+            let sits = world.joins_the_seated(s) || figure::grounded(s, still);
+            match arrived {
+                true => body.seat.settle(sits, world.stays_seated(s), dt * pace),
+                false => body.seat = Seat::default(),
+            }
+            if body.seat.down && body.motion.rest == Rest::Nowhere {
+                body.motion.rest = Rest::Ground;
+            }
             // Ровный шаг; отстав, тело догоняет.
             let running = world.running(s);
             let run = if running { world.law(Law::RunPace) } else { 1.0 };
@@ -2377,6 +2414,26 @@ fn glow_texture() -> Texture2D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_jumps_up_between_two_words() {
+        let mut seat = Seat::default();
+        seat.settle(true, true, 0.3);
+        assert!(!seat.down, "присел на миг");
+        seat.settle(true, true, 0.3);
+        assert!(seat.down);
+        seat.settle(false, true, 1.0);
+        seat.settle(true, true, 0.1);
+        seat.settle(false, true, 1.0);
+        assert!(seat.down, "пауза коротка");
+        seat.settle(false, true, 1.0);
+        assert!(!seat.down, "разговор кончился");
+        seat = Seat { down: true, waits: 0.0 };
+        seat.settle(false, false, 0.3);
+        assert!(seat.down, "мелочь");
+        seat.settle(false, false, 0.3);
+        assert!(!seat.down, "позвало дело");
+    }
 
     #[test]
     fn the_stronger_the_shade_the_brighter_its_eyes() {
