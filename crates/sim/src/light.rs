@@ -8,6 +8,7 @@
 use crate::hex::HexSet;
 use crate::lore::Truth;
 use crate::odds::Law;
+use crate::plan::Fact;
 use crate::settler::{TORCH_TICKS, Trait};
 use crate::{Goal, Hex, Settler, Tile, World};
 
@@ -17,11 +18,23 @@ const DETOUR: u32 = 4;
 const STALE: f32 = 0.4;
 /// С какого расстояния видно, что тени рядом и огонь будут задувать.
 const SIGHT: u32 = 12;
+/// В скольких шагах от костра свой огонь уже ни к чему.
+const AT_HOME: u32 = 4;
+/// С каким запасом огня друга поворачивают домой: пока соберутся и дойдут.
+const TO_SPARE: u32 = 40;
 
 impl Tile {
     /// Светится ли здесь трухлявое бревно.
     pub fn glows(&self) -> bool {
         self.foxfire && self.logs > 0
+    }
+}
+
+impl Goal {
+    /// Надолго ли это у огня и нужен ли при этом свой свет.
+    fn settles_in(self) -> bool {
+        let company = matches!(self, Goal::Gathering | Goal::Tale(_) | Goal::Recall(_));
+        company || matches!(self, Goal::Drum | Goal::Join(_) | Goal::Pastime(_) | Goal::Warm | Goal::Sleep)
     }
 }
 
@@ -38,6 +51,32 @@ impl World {
         let shades = self.shades.iter().any(|x| x.held.is_none() && !x.hidden() && x.pos.distance(s.pos) <= SIGHT);
         let far = s.goal.destination().is_some_and(|h| 2 * self.way_back(h) > TORCH_TICKS);
         s.holds(Truth::LampFrail) && shades && !(far && s.holds(Truth::LampLasts))
+    }
+
+    /// Кто устраивается у своего костра надолго, тот гасит факел, чтобы не сгорел впустую. Садятся и гасят,
+    /// а если место поодаль, то гасят по дороге. Когда костёр слаб, огонь оставляют в руке.
+    pub(crate) fn spare_the_torch(&self, s: &Settler, goal: Goal, facts: &mut Vec<Fact>) {
+        let fire = self.yard.pos;
+        let home = s.torch > 0 && self.is_safe(s.pos) && s.pos.distance(fire) <= AT_HOME;
+        if !home || !goal.settles_in() || facts.contains(&Fact::TorchOut) || !self.hot() {
+            return;
+        }
+        let aside = facts.iter().any(|f| matches!(f, Fact::Near(h, _) if h.distance(fire) > 2));
+        let at = if aside { 0 } else { facts.len().saturating_sub(1) };
+        facts.insert(at, Fact::TorchOut);
+    }
+
+    /// Идёт ли человек при одном чужом факеле, которого уже еле хватит на дорогу назад. Светящий его не бросит,
+    /// и без этого все стояли бы рядом, пока не догорит последний огонь. Схваченного сперва отбивают.
+    pub(crate) fn friends_light_ends(&self, s: &Settler) -> bool {
+        if s.torch > 0 || s.heedless() || self.fire().fuel <= 0.0 {
+            return false;
+        }
+        let beside = |o: &&Settler| o.id != s.id && o.torch > 0 && o.pos.distance(s.pos) <= 3;
+        let Some(left) = self.settlers.iter().filter(beside).map(|o| o.torch).max() else { return false };
+        let lamp = || self.lamps.iter().any(|l| l.fuel > 0.0 && l.pos.distance(s.pos) <= 3);
+        let grip = || self.shades.iter().any(|x| x.grip.is_some() && x.pos.distance(s.pos) <= SIGHT);
+        left <= self.way_back(s.pos) + TO_SPARE && !self.around_fires().contains(&s.pos) && !lamp() && !grip()
     }
 
     /// Во сколько раз легче задуть этот огонь, чем факел.
@@ -120,6 +159,59 @@ mod tests {
             }
         }
         world
+    }
+
+    #[test]
+    fn whoever_settles_by_the_fire_puts_out_the_torch() {
+        let doused = |goal: Goal, setup: fn(&mut World)| {
+            let mut world = World::new(1);
+            world.settlers.truncate(2);
+            (world.settlers[0].pos, world.settlers[0].carry, world.settlers[0].torch) = (Hex::new(1, 0), None, 500);
+            world.relight();
+            setup(&mut world);
+            let plan = world.plan(&world.settlers[0], goal).unwrap();
+            let at = plan.iter().position(|a| *a == Action::DouseTorch);
+            assert!(at.is_none_or(|at| at + 1 < plan.len()), "{plan:?}");
+            at.is_some()
+        };
+        for goal in [Goal::Gathering, Goal::Tale(0), Goal::Drum, Goal::Warm, Goal::Sleep] {
+            assert!(doused(goal, |_| ()), "{goal:?}");
+            assert!(!doused(goal, |w| w.settlers[0].torch = 0), "гасить нечего");
+            let fade = |w: &mut World| {
+                let fire = w.fire_at();
+                w.lamps[fire].fuel = 0.5;
+            };
+            assert!(!doused(goal, fade), "костёр вот-вот погаснет: {goal:?}");
+        }
+        assert!(!doused(Goal::Idle, |_| ()));
+        // Палку берегут: ею зажгут огонь перед дорогой.
+        let mut world = World::new(1);
+        (world.settlers[0].pos, world.settlers[0].torch, world.settlers[0].has_stick) = (Hex::new(1, 0), 500, false);
+        world.perform(0, Action::DouseTorch, &mut 0);
+        assert_eq!((world.settlers[0].torch, world.settlers[0].has_stick), (0, true));
+    }
+
+    #[test]
+    fn a_hunter_turns_home_before_the_friends_torch_burns_out() {
+        let mut world = afield();
+        let at = Hex::new(12, 0);
+        world.settlers[0].pos = at;
+        let mut friend = world.settlers[0].clone();
+        friend.id += 1;
+        friend.pos = Hex::new(at.q, 1);
+        world.settlers.push(friend);
+        world.shades = vec![Shade { ilk: Ilk::Snatcher, might: 0.5, ..Shade::new(99, Hex::new(at.q + 3, 0)) }];
+        for (left, home) in [(TORCH_TICKS, false), (world.way_back(at) + 20, true)] {
+            world.settlers[1].torch = left;
+            world.settlers[0].goal = Goal::Catch(99);
+            world.relight();
+            let options = world.weigh(0);
+            let goal = if home { Goal::Return } else { Goal::Catch(99) };
+            assert_eq!(options, [(goal, 10.0)], "{left}");
+        }
+        // Друга в хватке не бросают.
+        world.shades[0].grip = Some(world.settlers[1].id);
+        assert!(!world.friends_light_ends(&world.settlers[0]));
     }
 
     #[test]

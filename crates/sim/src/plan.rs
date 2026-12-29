@@ -622,7 +622,9 @@ impl Action {
             Action::Sniff(fruit) => vec![Fact::Holding(Item::Fruit(fruit), 1)],
             Action::Sleep => vec![Fact::Near(home, 4)],
             Action::Cook => vec![Fact::PotFilled, Fact::FireStoked, Fact::HandsFree, by_fire],
-            Action::LightTorch | Action::DouseTorch => vec![by_fire],
+            Action::LightTorch => vec![by_fire],
+            // Затоптать палку можно и не вставая с места.
+            Action::DouseTorch => vec![Fact::Near(home, 2)],
             Action::Search(..) => vec![Fact::HandsFree, Fact::TorchLit],
             Action::Build(item, hex) => vec![Fact::Holding(item, 1), Fact::Near(hex, 1)],
             Action::Craft(piece, hex) => {
@@ -1067,7 +1069,9 @@ impl World {
             carver: s.holds(Truth::Wedge) && self.makes(s, Craft::Wedging),
             plan: VecDeque::new(),
         };
-        for fact in self.wanted(s, goal)? {
+        let mut facts = self.wanted(s, goal)?;
+        self.spare_the_torch(s, goal, &mut facts);
+        for fact in facts {
             self.satisfy(fact, &mut sketch)?;
         }
         // Незнакомое дело доверяют тому, кто умеет, а не зная такого, сперва спрашивают.

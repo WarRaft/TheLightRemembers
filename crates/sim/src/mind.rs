@@ -177,6 +177,10 @@ impl World {
                 return vec![(Goal::Haul(shade.id), 10.0)];
             }
         }
+        // Чужой огонь догорает: пора домой вместе, а не за новой тенью.
+        if self.friends_light_ends(s) {
+            return vec![(Goal::Return, 10.0)];
+        }
         let threat = self.threat_to(i);
         let can_call = s.called_at.is_none_or(|at| self.tick - at > CALL_TICKS);
         if threat.is_some() && can_call && self.settlers.len() > 1 {
