@@ -1176,13 +1176,8 @@ impl World {
                 vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Chant(id))]
             }
             Goal::Lull(id) => vec![Fact::Beside(Who::Person(id)), Fact::Done(Action::Lull(id))],
-            // Садятся в круг, а не там, где застала песня. Места у огня нет — хотя бы рядом.
-            Goal::Recall(id) => {
-                let seat = self.seat_for(s).filter(|h| h.distance(self.yard.pos) <= 2);
-                let place = seat.or_else(|| self.place_by_fire(s)).map(|h| Fact::Near(h, 0));
-                [Fact::HandsFree].into_iter().chain(place).chain([Fact::Done(Action::Recall(id))]).collect()
-            }
-            Goal::Tale(id) => vec![Fact::Done(Action::Tale(id))],
+            Goal::Recall(id) => self.in_the_ring(s, Action::Recall(id)),
+            Goal::Tale(id) => self.in_the_ring(s, Action::Tale(id)),
             Goal::Whittle => vec![Fact::Done(Action::Whittle)],
             Goal::Lay(hex) => {
                 let (matter, n) = self.cubes_for(s, hex)?;

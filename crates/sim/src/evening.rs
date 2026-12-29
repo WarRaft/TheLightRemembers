@@ -5,9 +5,10 @@
 //! Насидевшись, расходятся спать, и ложатся поэтому примерно в одно время.
 
 use crate::odds::Law;
+use crate::plan::Fact;
 use crate::sleep::SLEEPY;
 use crate::social::{PASTIMES, Place};
-use crate::{Goal, Hex, Settler, World};
+use crate::{Action, Goal, Hex, Settler, World};
 
 /// Как часто оглядывают круг и сколько надо просидеть, чтобы это был вечер.
 const GLANCE: u64 = 10;
@@ -99,6 +100,13 @@ impl World {
         let crowd = |h: &Hex| others().filter(|o| o.pos.distance(*h) <= 1).count() as u32;
         let spots = fire.neighbors().into_iter().filter(free);
         spots.min_by_key(|h| (3 * crowd(h) + h.distance(s.pos), h.q, h.r))
+    }
+
+    /// Петь и слушать садятся в круг, а не там, где застали. Места у огня нет — хотя бы рядом.
+    pub(crate) fn in_the_ring(&self, s: &Settler, action: Action) -> Vec<Fact> {
+        let bench = self.seat_for(s).filter(|h| h.distance(self.yard.pos) <= 2);
+        let place = bench.or_else(|| self.place_by_fire(s)).map(|h| Fact::Near(h, 0));
+        [Fact::HandsFree].into_iter().chain(place).chain([Fact::Done(action)]).collect()
     }
 
     /// Сидит ли у общего огня и занят тем, ради чего собрались.

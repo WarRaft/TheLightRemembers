@@ -235,6 +235,7 @@ impl World {
         let near = |o: &&Settler| {
             o.id != s.id
                 && !o.asleep()
+                && o.hearth == s.hearth
                 && self.is_safe(o.pos)
                 && o.pos.distance(s.pos) <= SIGHT
                 && !self.avoids(o, s.id)
@@ -287,7 +288,9 @@ impl World {
         if s.fatigue > 80.0 || self.on_watch(s.id) {
             return;
         }
-        let near = |o: &Settler| o.id != s.id && o.pos.distance(s.pos) <= SIGHT && !self.avoids(s, o.id);
+        // У другого костра свой рассказчик: через тьму не слушают.
+        let ours = |o: &Settler| o.id != s.id && o.hearth == s.hearth;
+        let near = |o: &Settler| ours(o) && o.pos.distance(s.pos) <= SIGHT && !self.avoids(s, o.id);
         let teller = self.settlers.iter().find(|o| near(o) && self.telling(o.id).is_some_and(|w| w < LATE));
         if let Some(o) = teller {
             let pull = 0.55 + 0.15 * s.loneliness / 100.0 + 0.20 * s.boredom / 100.0 + 0.10 * s.curiosity();
@@ -560,6 +563,33 @@ pub(crate) mod tests {
             world.live_through(0, Outcome::Torn);
             tell(&mut world, &[1, 2]);
             assert!(world.settlers.iter().all(|s| !s.holds(Truth::Dragged)));
+        }
+    }
+
+    #[test]
+    fn teller_and_listeners_sit_in_one_ring() {
+        let mut world = fireside(Outcome::Slain);
+        let id = world.settlers[0].id;
+        world.settlers[0].pos = Hex::new(2, 0);
+        world.settlers[1].pos = Hex::new(3, -1);
+        for i in [0, 1] {
+            let plan = world.plan(&world.settlers[i], Goal::Tale(id)).unwrap();
+            let Some(&Action::Go { to, reach: 0 }) = plan.front() else { panic!("{plan:?}") };
+            assert_eq!(to.distance(world.yard.pos), 1);
+            world.settlers[i].pos = to;
+        }
+        assert_ne!(world.settlers[0].pos, world.settlers[1].pos);
+    }
+
+    #[test]
+    fn each_fire_has_its_own_teller() {
+        for (hearth, comes) in [(Hex::new(0, 0), true), (Hex::new(13, 0), false)] {
+            let mut world = fireside(Outcome::Slain);
+            let id = world.settlers[0].id;
+            (world.settlers[0].goal, world.settlers[0].plan) = (Goal::Tale(id), [Action::Tale(id)].into());
+            world.settlers[0].work = 5;
+            world.settlers[1].hearth = hearth;
+            assert_eq!(offers(&world, 1) == Some(Goal::Tale(id)), comes);
         }
     }
 
