@@ -717,7 +717,9 @@ impl World {
             && self.can_arm(s, Tool::Flake, rock)
             && let Some((d, q, r)) = self.nearest_bark(i)
         {
-            options.push((Goal::Gather(bark, Hex::new(q, r)), 0.36 - 0.01 * d as f32));
+            // За корой под знак идут так же охотно, как и вырезают его.
+            let urge = if signs { self.urge_for_bark(s) } else { 0.0 };
+            options.push((Goal::Gather(bark, Hex::new(q, r)), urge.max(0.36) - 0.01 * d as f32));
         }
     }
 

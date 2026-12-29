@@ -8,7 +8,7 @@ use crate::house::HOME_RADIUS;
 use crate::lore::{Belief, Source, Thing, Truth};
 use crate::odds::{Chance, Glimpse};
 use crate::society::Value;
-use crate::{Aspect, Cut, Food, Goal, Hex, Item, Settler, World};
+use crate::{Aspect, Cut, Food, Goal, Hex, Item, Settler, Tool, World};
 
 /// Сколько знаков помещается на одном месте.
 pub const SIGNS: usize = 8;
@@ -134,6 +134,40 @@ impl World {
             .min_by_key(|&h| (near(h), h.distance(self.yard.pos), h.q, h.r))
     }
 
+    /// Насколько тянет записать это. Чем меньше своих это помнит, тем скорее оно забудется, а кто уже терял людей,
+    /// тот знает, как это бывает. Пока знаков мало, каждый дорог, потом к ним привыкают.
+    fn urge_to_write(&self, s: &Settler, note: &Note) -> f32 {
+        let remembers = |o: &&Settler| match note {
+            Note::Truth(t) => o.holds(*t),
+            Note::Food(food, _) => o.belief(*food).is_some(),
+            Note::Way(a) => o.knows_how(*a),
+        };
+        let kept = self.kin().filter(remembers).count() as f32 / self.folk().max(1) as f32;
+        let loss = if self.fallen.is_empty() { 0.0 } else { 0.1 };
+        let signs: usize = self.tablets.iter().map(|t| t.signs.len()).sum();
+        let news = 0.16 * (1.0 - signs as f32 / SIGNS as f32).max(0.0);
+        0.26 + 0.1 * s.cares(Value::Duty) + loss + 0.1 * (1.0 - kept).max(0.0) + news
+    }
+
+    /// То же, пока знак ещё не на чем вырезать.
+    pub(crate) fn urge_for_bark(&self, s: &Settler) -> f32 {
+        let note = self.note_from(s).filter(|_| s.holds(Truth::Writing));
+        note.map_or(0.0, |note| self.urge_to_write(s, &note))
+    }
+
+    /// Писать есть что, а не на чем: снимать кору ещё не умеют. Тогда пробуют скол на стволе.
+    fn seek_bark(&self, i: usize) -> Option<(Goal, f32)> {
+        let s = &self.settlers[i];
+        let known = s.holds(Truth::Yields(Tool::Flake, Thing::Trunk));
+        let busy = self.others_after(i, |g| matches!(g, Goal::Probe(Tool::Flake, Thing::Trunk, _))) > 0.0;
+        if known || busy || s.carry.is_some() || !self.can_arm(s, Tool::Flake, self.nearest_rock(s.pos).is_some()) {
+            return None;
+        }
+        let urge = self.urge_to_write(s, &self.note_from(s)?);
+        let (d, q, r) = self.nearest_bark(i)?;
+        Some((Goal::Probe(Tool::Flake, Thing::Trunk, Hex::new(q, r)), urge - 0.01 * d as f32))
+    }
+
     pub(crate) fn weigh_records(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         if let Goal::Inscribe(_) | Goal::Read(_) = s.goal {
@@ -148,13 +182,16 @@ impl World {
         }
         let busy = self.settlers.iter().any(|o| matches!(o.goal, Goal::Inscribe(_)));
         // Кто не додумался, что знак хранит знание, коры не режет.
-        if busy || !s.holds(Truth::Writing) || self.is_high() || self.stock(Item::Wood(Cut::Bark)) == 0 {
+        if busy || !s.holds(Truth::Writing) || self.is_high() {
             return;
         }
-        if let Some(hex) = self.note_from(s).and_then(|note| self.place_for(&note)) {
-            // Потеряв кого-то, понимают, как легко всё забывается.
-            let loss = if self.fallen.is_empty() { 0.0 } else { 0.1 };
-            options.push((Goal::Inscribe(hex), 0.26 + 0.1 * s.cares(Value::Duty) + loss));
+        if self.stock(Item::Wood(Cut::Bark)) == 0 {
+            return options.extend(self.seek_bark(i));
+        }
+        if let Some((hex, urge)) =
+            self.note_from(s).and_then(|note| Some((self.place_for(&note)?, self.urge_to_write(s, &note))))
+        {
+            options.push((Goal::Inscribe(hex), urge));
         }
     }
 

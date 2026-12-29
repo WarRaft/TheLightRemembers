@@ -2380,6 +2380,39 @@ mod tests {
     }
 
     #[test]
+    fn who_has_something_to_write_looks_for_bark_and_rare_knowledge_presses_harder() {
+        let mut world = wise(1);
+        let cuts = Truth::Yields(Tool::Flake, Thing::Trunk);
+        let trunk = Hex::new(2, 0);
+        let tile = world.tiles.get_mut(&trunk).unwrap();
+        (tile.terrain, tile.bare, tile.sticks, tile.logs, tile.crop) = (Terrain::Tree, false, 0, 0, None);
+        assert_eq!(Thing::at(&world.tiles[&trunk]), Some(Thing::Trunk));
+        world.yard.woodpile[Cut::Bark as usize] = Default::default();
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.torch, s.has_flake, s.goal) = (Hex::new(1, 0), None, 0, true, Goal::Idle);
+            s.truths.retain(|t| t.0 != cuts && t.0 != Truth::Writing);
+        }
+        let options = |w: &World| {
+            let mut options = Vec::new();
+            w.weigh_records(0, &mut options);
+            options
+        };
+        assert!(options(&world).is_empty(), "до письма не додумались");
+        // Писать есть что, а не на чем: пробуют скол на стволе.
+        world.settlers[0].realize(Truth::Writing, Source::Seen);
+        assert!(options(&world).iter().any(|o| matches!(o.0, Goal::Probe(Tool::Flake, Thing::Trunk, _))));
+        world.yard.woodpile[Cut::Bark as usize][0] = 5;
+        let common = options(&world).iter().find(|o| matches!(o.0, Goal::Inscribe(_))).unwrap().1;
+        // Это помнит он один — тянет записать сильнее.
+        let Some(Note::Truth(main)) = world.note_from(&world.settlers[0]) else { panic!("писать нечего") };
+        for s in world.settlers.iter_mut().skip(1) {
+            s.truths.retain(|t| t.0 != main);
+        }
+        let rare = options(&world).iter().find(|o| matches!(o.0, Goal::Inscribe(_))).unwrap().1;
+        assert!(rare > common, "{rare} {common}");
+    }
+
+    #[test]
     fn shades_keep_what_the_dark_took() {
         let mut world = wise(1);
         world.settlers[0].pos = Hex::new(25, 0);
