@@ -2410,6 +2410,62 @@ mod tests {
         }
         let rare = options(&world).iter().find(|o| matches!(o.0, Goal::Inscribe(_))).unwrap().1;
         assert!(rare > common, "{rare} {common}");
+        // Чем дольше откладывают, тем сильнее тянет, а вырежут — и отпустит. Но сперва стелют постель.
+        world.brood(0);
+        world.tick += 2_400;
+        world.brood(0);
+        let pull = |w: &World| {
+            let carve = |o: (Goal, f32)| if let Goal::Inscribe(hex) = o.0 { Some((hex, o.1)) } else { None };
+            options(w).into_iter().find_map(carve).unwrap()
+        };
+        assert_eq!(pull(&world).1, rare, "спать не на чем, не до знаков");
+        let owner = world.settlers[0].id;
+        furnish(&mut world, Piece::Bed, Hex::new(-2, 0), Some(owner));
+        let (hex, late) = pull(&world);
+        assert!(late > rare + 0.05, "{late} {rare}");
+        assert!(world.inscribe(0, hex) && world.settlers[0].unsaid.is_none());
+    }
+
+    #[test]
+    fn who_has_nothing_to_carve_with_scratches_the_rock() {
+        let mut world = wise(1);
+        let rock = Hex::new(2, 0);
+        let tile = world.tiles.get_mut(&rock).unwrap();
+        (tile.terrain, tile.sticks, tile.logs, tile.crop) = (Terrain::Rock, 0, 0, None);
+        assert_eq!(Thing::at(&world.tiles[&rock]), Some(Thing::Rock));
+        world.yard.woodpile[Cut::Bark as usize][0] = 5;
+        let chips = Truth::Yields(Tool::Stone, Thing::Rock);
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.torch, s.has_flake, s.has_stone) = (Hex::new(1, 0), None, 0, false, true);
+            s.goal = Goal::Idle;
+            s.truths.retain(|t| t.0 != chips);
+        }
+        world.settlers[0].realize(Truth::Writing, Source::Seen);
+        let wants = |w: &World| {
+            let mut options = Vec::new();
+            w.weigh_records(0, &mut options);
+            options
+        };
+        // Кора есть, а скола никто не видел: вырезать нечем, и камнем царапают скалу.
+        let found = wants(&world);
+        assert!(matches!(found[..], [(Goal::Probe(Tool::Stone, Thing::Rock, _), _)]), "{found:?}");
+        // Кто знает про скол, тот отобьёт его по дороге.
+        world.settlers[0].realize(chips, Source::Seen);
+        assert!(matches!(wants(&world)[..], [(Goal::Inscribe(_), _)]));
+    }
+
+    #[test]
+    fn a_quiet_carver_finishes_the_sign() {
+        let mut world = wise(1);
+        let hex = Hex::new(2, 1);
+        let s = &mut world.settlers[0];
+        (s.pos, s.torch, s.has_flake) = (Hex::new(1, 1), 0, true);
+        s.carry = Some((Item::Wood(Cut::Bark), 1));
+        (s.goal, s.plan) = (Goal::Inscribe(hex), [Action::Inscribe(hex)].into());
+        let options = world.weigh(0);
+        let score = |goal| options.iter().find(|o| o.0 == goal).unwrap().1;
+        // Рядом спят, и режут вполсилы. Кору всё равно не уносят обратно.
+        assert!(0.7 * score(Goal::Inscribe(hex)) > score(Goal::Return));
     }
 
     #[test]

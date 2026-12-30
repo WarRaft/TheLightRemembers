@@ -2182,6 +2182,7 @@ impl World {
                 self.notice_hoard(i);
                 self.notice_marks(i);
                 self.glance_at_signs(i);
+                self.brood(i);
             } else {
                 path.clear();
             }

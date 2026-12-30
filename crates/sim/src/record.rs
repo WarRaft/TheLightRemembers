@@ -17,6 +17,9 @@ const NOTEWORTHY: f32 = 0.35;
 const FEELING_TICKS: u64 = 1_500;
 /// С какого расстояния узнают вырезанное, если и так это знают.
 const GLANCE: u32 = 2;
+/// За сколько незаписанное начинает донимать в полную силу и насколько сильно.
+const BROOD_TICKS: u64 = 4_800;
+const BROOD: f32 = 0.15;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Note {
@@ -146,7 +149,8 @@ impl World {
     }
 
     /// Насколько тянет записать это. Чем меньше своих это помнит, тем скорее оно забудется, а кто уже терял людей,
-    /// тот знает, как это бывает. Пока знаков мало, каждый дорог, потом к ним привыкают.
+    /// тот знает, как это бывает. Пока знаков мало, каждый дорог, потом к ним привыкают. А то, что так и не записали,
+    /// не даёт покоя: чем дольше откладывают, тем сильнее.
     fn urge_to_write(&self, s: &Settler, note: &Note) -> f32 {
         let remembers = |o: &&Settler| match note {
             Note::Truth(t) => o.holds(*t),
@@ -157,7 +161,12 @@ impl World {
         let loss = if self.fallen.is_empty() { 0.0 } else { 0.1 };
         let signs: usize = self.tablets.iter().map(|t| t.signs.len()).sum();
         let news = 0.16 * (1.0 - signs as f32 / SIGNS as f32).max(0.0);
-        0.26 + 0.1 * s.cares(Value::Duty) + loss + 0.1 * (1.0 - kept).max(0.0) + news
+        // Кому спать не на чем, тому сперва постель, а потом уж знаки.
+        let settled = self.lacks_at_home(s.id) != Some(crate::house::Piece::Bed);
+        let brooding =
+            s.unsaid.filter(|_| settled).map_or(0, |since| self.tick.saturating_sub(since)).min(BROOD_TICKS) as f32;
+        let brooding = BROOD * brooding / BROOD_TICKS as f32;
+        0.26 + 0.1 * s.cares(Value::Duty) + loss + 0.1 * (1.0 - kept).max(0.0) + news + brooding
     }
 
     /// То же, пока знак ещё не на чем вырезать.
@@ -166,23 +175,35 @@ impl World {
         note.map_or(0.0, |note| self.urge_to_write(s, &note))
     }
 
-    /// Писать есть что, а не на чем: снимать кору ещё не умеют. Тогда пробуют скол на стволе.
-    fn seek_bark(&self, i: usize) -> Option<(Goal, f32)> {
+    /// Писать есть что, а нечем или не на чем. Знак царапают камнем прямо по скале, и от неё отлетает скол,
+    /// а потом пробуют скол на стволе. Что из этого выйдет, заранее не знают.
+    fn seek_means(&self, i: usize) -> Option<(Goal, f32)> {
         let s = &self.settlers[i];
-        let known = s.holds(Truth::Yields(Tool::Flake, Thing::Trunk));
-        let busy = self.others_after(i, |g| matches!(g, Goal::Probe(Tool::Flake, Thing::Trunk, _))) > 0.0;
-        if known || busy || s.carry.is_some() || !self.can_arm(s, Tool::Flake, self.nearest_rock(s.pos).is_some()) {
+        if s.carry.is_some() {
             return None;
         }
+        let rock = self.nearest_rock(s.pos);
+        let tries = [(Tool::Hand, Thing::Rock), (Tool::Stone, Thing::Rock), (Tool::Flake, Thing::Trunk)];
+        let (tool, thing) = tries.into_iter().find(|&(tool, thing)| !s.holds(Truth::Yields(tool, thing)))?;
+        let busy = self.others_after(i, |g| matches!(g, Goal::Probe(a, b, _) if (a, b) == (tool, thing))) > 0.0;
+        if busy || !self.can_arm(s, tool, rock.is_some()) {
+            return None;
+        }
+        let hex = match thing {
+            Thing::Rock => rock?,
+            _ => self.nearest_bark(i).map(|(_, q, r)| Hex::new(q, r))?,
+        };
         let urge = self.urge_to_write(s, &self.note_from(s)?);
-        let (d, q, r) = self.nearest_bark(i)?;
-        Some((Goal::Probe(Tool::Flake, Thing::Trunk, Hex::new(q, r)), urge - 0.01 * d as f32))
+        Some((Goal::Probe(tool, thing, hex), urge - 0.01 * s.pos.distance(hex) as f32))
     }
 
     pub(crate) fn weigh_records(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
-        if let Goal::Inscribe(_) | Goal::Read(_) = s.goal {
-            return options.push((s.goal, 0.6));
+        match s.goal {
+            // Кто режет вполсилы, чтобы не будить других, всё равно доводит до конца, а не уносит кору обратно.
+            Goal::Inscribe(_) => return options.push((s.goal, 0.8)),
+            Goal::Read(_) => return options.push((s.goal, 0.6)),
+            _ => {}
         }
         let unread = self.tablets.iter().filter(|t| self.is_safe(t.pos)).map(|t| (s.unread(t), t.pos));
         if let Some((n, pos)) = unread.filter(|u| u.0 > 0).max_by_key(|&(n, h)| (n, h.q, h.r)) {
@@ -200,8 +221,9 @@ impl World {
         if busy || !s.holds(Truth::Writing) || self.is_high() {
             return;
         }
-        if self.stock(Item::Wood(Cut::Bark)) == 0 {
-            return options.extend(self.seek_bark(i));
+        let blunt = !s.has_flake && !s.holds(Truth::Yields(Tool::Stone, Thing::Rock));
+        if blunt || self.stock(Item::Wood(Cut::Bark)) == 0 {
+            return options.extend(self.seek_means(i));
         }
         if let Some((hex, urge)) =
             self.note_from(s).and_then(|note| Some((self.place_for(&note)?, self.urge_to_write(s, &note))))
@@ -220,6 +242,7 @@ impl World {
         self.last_sign += 1;
         let sign = Sign { id: self.last_sign, note, by: me };
         self.settlers[i].read.push(sign.id);
+        self.settlers[i].unsaid = None;
         let k = self.tablets.iter().position(|t| t.pos == hex).unwrap_or_else(|| {
             self.tablets.push(Tablet { pos: hex, signs: Vec::new() });
             self.tablets.len() - 1
@@ -259,6 +282,16 @@ impl World {
             self.discover(i, Truth::Writing, "догадка");
             self.settlers[i].speech = Some((line, self.tick + 60));
         }
+    }
+
+    /// Есть что записать — мысль об этом сидит в голове, пока её не вырежут. Записывать нечего — не о чем и думать.
+    pub(crate) fn brood(&mut self, i: usize) {
+        let s = &self.settlers[i];
+        let since = s.unsaid.unwrap_or(self.tick);
+        let has = s.holds(Truth::Writing) && self.note_from(s).is_some();
+        // Пока на доске есть непрочитанное, своё не забывают, а откладывают.
+        let waits = s.unsaid.is_some() && self.tablets.iter().any(|t| s.unread(t) > 0);
+        self.settlers[i].unsaid = (has || waits).then_some(since);
     }
 
     /// Проходя мимо доски, знакомое узнают сразу. Садиться и читать приходится только новое.

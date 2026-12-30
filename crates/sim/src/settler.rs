@@ -922,6 +922,8 @@ pub struct Settler {
     pub assays: Vec<Assay>,
     /// Какие знаки на резных досках уже прочитаны.
     pub(crate) read: Vec<u32>,
+    /// С каких пор носит в голове то, что хотел бы вырезать на доске.
+    pub(crate) unsaid: Option<u64>,
     /// Каких пород дрова в руках.
     pub(crate) logs: Logs,
     /// Каких сортов почва в руках.
@@ -1144,6 +1146,7 @@ impl Settler {
             embers: Vec::new(),
             assays: Vec::new(),
             read: Vec::new(),
+            unsaid: None,
             logs: Logs::default(),
             cubes: Pile::default(),
             has_stick: false,
