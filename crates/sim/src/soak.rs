@@ -19,6 +19,8 @@ use crate::{Action, Food, Fruit, Goal, Hex, Item, Kind, Settler, Terrain, World}
 /// Насколько лучше должен стать вкус, чтобы это заметить.
 const BETTER: f32 = 0.15;
 
+/// Больше коры впрок не носят.
+const BARK_KEPT: u32 = 4;
 /// Сколько туесков стоит у костра: один под плоды, другой под волокно и кору. Второй ставят, только когда первый занят.
 const TUBS: usize = 2;
 
@@ -155,6 +157,15 @@ impl World {
     pub(crate) fn spare_bark(&self) -> u32 {
         let writes = |o: &Settler| o.holds(Truth::Writing) && self.note_from(o).is_some();
         self.stock(BARK).saturating_sub(self.kin().any(writes) as u32)
+    }
+
+    /// Сколько коры человек держал бы у костра. Чем больше ей знают применений, тем больше запас.
+    pub(crate) fn bark_to_keep(&self, s: &Settler) -> u32 {
+        let any = |truths: &[Truth]| truths.iter().any(|&t| s.holds(t)) as u32;
+        let signs = 2 * any(&[Truth::Writing]);
+        let water = any(&[Truth::Softens, Truth::Leaches, Truth::SuppleFiber]);
+        let wraps = any(&[Truth::LidKeeps]) + any(&[Truth::SuppleBark]) + any(&[Truth::BarkLasts]);
+        (signs + water + wraps).min(BARK_KEPT)
     }
 
     /// Во что налить воду, чтобы замочить: туесок так у костра и останется.

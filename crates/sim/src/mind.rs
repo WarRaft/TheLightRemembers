@@ -24,6 +24,8 @@ use crate::{Action, Cut, Goal, Hex, Item, Make, Piece, Quest, Settler, Slots, Te
 
 /// Во сколько раз новое дело должно быть важнее, чтобы бросить текущее.
 const STUBBORNNESS: f32 = 1.25;
+/// За корой впрок дальше этого не ходят.
+const BARK_NEAR: u32 = 8;
 const EXPLORE_DISTANCE: f32 = 38.0;
 /// Слабее этого желание не стоит того, чтобы отвлекаться на ходу.
 const WORTH_ASIDE: f32 = 0.12;
@@ -720,6 +722,18 @@ impl World {
             // За корой под знак идут так же охотно, как и вырезают его.
             let urge = if signs { self.urge_for_bark(s) } else { 0.0 };
             options.push((Goal::Gather(bark, Hex::new(q, r)), urge.max(0.36) - 0.01 * d as f32));
+        } else if !wanted
+            && !others
+            && able
+            && !self.is_high()
+            && self.stock(bark) < self.bark_to_keep(s)
+            && s.has_flake
+            && let Some((d, q, r)) = self.nearest_bark(i)
+            && d <= BARK_NEAR
+        {
+            // Впрок ходят недалеко и со своим сколом, а оказавшись у самого ствола, снимают кору заодно.
+            let passing = if d <= 2 { 0.12 } else { 0.0 };
+            options.push((Goal::Gather(bark, Hex::new(q, r)), 0.42 + passing - 0.01 * d as f32));
         }
     }
 

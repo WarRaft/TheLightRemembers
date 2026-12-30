@@ -2462,6 +2462,41 @@ mod tests {
     }
 
     #[test]
+    fn bark_is_kept_in_store_by_those_who_know_its_uses() {
+        let mut world = wise(1);
+        let tile = world.tiles.get_mut(&Hex::new(2, 0)).unwrap();
+        (tile.terrain, tile.bare, tile.sticks, tile.logs, tile.crop) = (Terrain::Tree, false, 0, 0, None);
+        let uses = [
+            Truth::Writing,
+            Truth::LidKeeps,
+            Truth::SuppleBark,
+            Truth::SuppleFiber,
+            Truth::Softens,
+            Truth::Leaches,
+            Truth::BarkLasts,
+        ];
+        for s in &mut world.settlers {
+            (s.pos, s.carry, s.torch, s.has_flake, s.goal) = (Hex::new(1, 0), None, 0, true, Goal::Idle);
+            s.truths.retain(|t| !uses.contains(&t.0));
+        }
+        world.settlers[0].realize(Truth::Yields(Tool::Flake, Thing::Trunk), Source::Seen);
+        world.yard.woodpile[Cut::Bark as usize] = Default::default();
+        world.yard.woodpile[Cut::Bark as usize][0] = 1;
+        let goes = |w: &World| w.weigh(0).iter().any(|o| matches!(o.0, Goal::Gather(Item::Wood(Cut::Bark), _)));
+        assert!(!goes(&world), "не знает, зачем она");
+        world.settlers[0].realize(Truth::Writing, Source::Seen);
+        assert!(goes(&world));
+        world.yard.woodpile[Cut::Bark as usize][0] = 2;
+        assert!(!goes(&world), "на знаки хватит");
+        for t in uses {
+            world.settlers[0].realize(t, Source::Seen);
+        }
+        assert_eq!(world.bark_to_keep(&world.settlers[0]), 4);
+        world.yard.woodpile[Cut::Bark as usize][0] = 4;
+        assert!(!goes(&world), "лишнего не носят");
+    }
+
+    #[test]
     fn a_quiet_carver_finishes_the_sign() {
         let mut world = wise(1);
         let hex = Hex::new(2, 1);
