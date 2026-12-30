@@ -3,6 +3,7 @@
 
 mod act;
 pub mod bauble;
+pub mod beast;
 pub mod body;
 pub mod brew;
 pub mod bridge;
@@ -85,6 +86,7 @@ pub mod wound;
 pub mod yard;
 
 pub use bauble::{Bell, Casting, Charm};
+pub use beast::{Beast, Mood};
 pub use body::Slots;
 pub use brew::Vat;
 pub use care::{Aid, Sap};

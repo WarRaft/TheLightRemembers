@@ -16,10 +16,11 @@ use tlr_sim::sound::Wave;
 use tlr_sim::summons::Offering;
 use tlr_sim::wood::Cut;
 use tlr_sim::{
-    Action, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mound, Piece, Settler,
-    Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
+    Action, Beast, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mood, Mound,
+    Piece, Settler, Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
 };
 
+use crate::beast::{self, Trot};
 use crate::figure::{self, Motion, Rest, darker};
 use crate::furrow::Furrows;
 use crate::melt::{Melt, Tear};
@@ -193,6 +194,7 @@ pub struct View {
     looks: HexMap<Look>,
     bodies: HashMap<u32, Body>,
     shades: HashMap<u32, Vec2>,
+    beasts: HashMap<u32, Trot>,
     sparks: Vec<Spark>,
     /// Где дух только что дал о себе знать и сколько секунд назад.
     ripples: Vec<(Hex, f32)>,
@@ -216,6 +218,7 @@ impl View {
             looks: HexMap::default(),
             shades: HashMap::new(),
             bodies: HashMap::new(),
+            beasts: HashMap::new(),
             sparks: Vec::new(),
             ripples: Vec::new(),
             furrows: Furrows::default(),
@@ -295,6 +298,11 @@ impl View {
 
     pub fn shade(&self, s: &Shade) -> Vec2 {
         self.shades.get(&s.id).copied().unwrap_or(s.pos.to_plane().into())
+    }
+
+    /// Где сейчас видно зверька.
+    pub fn beast(&self, b: &Beast) -> Vec2 {
+        self.beasts.get(&b.id).map_or_else(|| perch(b), |t| t.at)
     }
 
     /// `pace` — во сколько раз время мира быстрее обычного.
@@ -388,6 +396,22 @@ impl View {
             let spot = Vec2::from(s.pos.to_plane());
             let at = self.shades.entry(s.id).or_insert(spot);
             *at = at.lerp(spot, glide);
+        }
+
+        self.beasts.retain(|id, _| world.beasts().iter().any(|b| b.id == *id));
+        for b in world.beasts() {
+            let spot = perch(b);
+            let trot = self.beasts.entry(b.id).or_insert(Trot { at: spot, facing: 1.0, stride: 0.0, moving: false });
+            // Шаг ровный: спешит — вдвое с лишним быстрее. Отстав, догоняет.
+            let left = spot - trot.at;
+            let gait = 1.732 * if b.mood == Mood::Flees { 5.0 } else { 2.0 };
+            let step = left.clamp_length_max(gait * (1.0 + (left.length() - 2.0).max(0.0)) * dt * pace);
+            trot.at += step;
+            trot.stride += step.length();
+            trot.moving = left.length() > 0.02;
+            if step.x.abs() > 0.002 {
+                trot.facing = step.x.signum();
+            }
         }
 
         for spark in &mut self.sparks {
@@ -817,6 +841,10 @@ impl View {
             Bell(&'a tlr_sim::Bell),
             Hoard(&'a tlr_sim::Hoard),
             Lining(Hex),
+            Den(Hex),
+            Cache(&'a tlr_sim::beast::Cache),
+            Scrap(&'a tlr_sim::beast::Scrap),
+            Beast(&'a Beast),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -894,6 +922,19 @@ impl View {
         }
         for b in world.bells() {
             things.push((b.pos.to_plane().into(), Thing::Bell(b)));
+        }
+        for d in world.dens() {
+            // Устье перед кустом, а сам зверёк перед устьем.
+            things.push((Vec2::from(d.pos.to_plane()) + vec2(0.0, 0.05), Thing::Den(d.pos)));
+        }
+        for c in world.caches().iter().filter(|c| world.loose_cache(c) > 0.0) {
+            things.push((strewn(c.pos, 3) + vec2(0.0, -0.1), Thing::Cache(c)));
+        }
+        for s in world.scraps() {
+            things.push((strewn(s.pos, 5 + s.since as i64), Thing::Scrap(s)));
+        }
+        for b in world.beasts().iter().filter(|b| !b.hidden()) {
+            things.push((self.beast(b), Thing::Beast(b)));
         }
         // Притаившуюся не видно: её выдаёт только тень дерева, которая лежит не так.
         for s in world.shades().iter().filter(|s| !s.hidden()) {
@@ -992,6 +1033,25 @@ impl View {
                     }
                     pen.trace(look.ink(), |pen| produce::hoard(pen, top, loose, h.remembered(), look));
                     produce::ground_glow(&pen, h.glowing());
+                }
+                Thing::Den(hex) => {
+                    let (look, pen) = (self.look(hex), Pen::new(camera.to_screen(hex.to_plane()), camera.zoom));
+                    beast::den(&pen, look);
+                }
+                Thing::Cache(c) => {
+                    let pen = Pen::new(camera.to_screen(strewn(c.pos, 3)), camera.zoom);
+                    beast::cache(&pen, world.loose_cache(c), self.look(c.pos));
+                }
+                Thing::Scrap(s) => beast::scrap(&Pen::new(p, camera.zoom), s.kind, self.look(s.pos)),
+                Thing::Beast(b) => {
+                    let Some(&trot) = self.beasts.get(&b.id) else { continue };
+                    let look = self.look(Hex::from_plane(at.x, at.y));
+                    let pen = Pen { flip: trot.facing, ..Pen::new(p, camera.zoom) };
+                    if !matches!(b.mood, Mood::Hides) {
+                        shadow(p, 0.15 * camera.zoom);
+                    }
+                    let coat = world.beast_coat();
+                    pen.trace(look.ink(), |pen| beast::draw(pen, b, coat, trot, self.time, look));
                 }
                 Thing::Bell(b) => {
                     let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
@@ -2283,6 +2343,23 @@ fn eye_fire(might: f32) -> f32 {
 fn stand(id: u32, pos: Hex) -> Vec2 {
     let aside = [-0.38, 0.38, 0.0, -0.55, 0.55][id as usize % 5];
     Vec2::from(pos.to_plane()) + vec2(aside, 0.30)
+}
+
+/// Где на гексе зверёк: в норе — у самого устья, а снаружи каждый чуть в своей стороне.
+fn perch(b: &Beast) -> Vec2 {
+    let mouth = vec2(beast::MOUTH.x, -beast::MOUTH.y);
+    let aside = match b.mood {
+        Mood::Hides | Mood::Sleeps => mouth,
+        _ if b.pos == b.home => mouth + vec2(0.0, 0.12),
+        _ => vec2([0.0, -0.22, 0.24][b.id as usize % 3], 0.34),
+    };
+    Vec2::from(b.pos.to_plane()) + aside
+}
+
+/// Мелочь лежит на гексе не посередине, а где упала.
+fn strewn(hex: Hex, salt: i64) -> Vec2 {
+    let k = |n: i64| noise::hash01(823, hex.q as i64, hex.r as i64, 2 * salt + n) - 0.5;
+    Vec2::from(hex.to_plane()) + vec2(0.9 * k(0), 0.8 * k(1))
 }
 
 /// Где на плоскости стоит мебель: лавки придвинуты к столу.

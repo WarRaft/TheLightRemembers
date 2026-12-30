@@ -359,6 +359,17 @@ pub struct Stats {
     /// Сколько гнилушек вырастили в земле и сколько ямок выстлали корой.
     pub grown_glows: u32,
     pub lined: u32,
+    /// Щекан: сколько подобрал огрызков, сорвал и стащил плодов, спрятал в землю, сколько раз поел.
+    pub beast_scraps: u32,
+    pub beast_picked: u32,
+    pub beast_stolen: u32,
+    pub beast_hid: u32,
+    pub beast_meals: u32,
+    /// Сколько раз пугался, из них теней, сколько забытых запасов проросло и сколько зверьков прибавилось.
+    pub beast_scares: u32,
+    pub beast_warned: u32,
+    pub beast_sown: u32,
+    pub beast_young: u32,
     /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
     pub spotted: u32,
     pub treasures: u32,
@@ -453,6 +464,7 @@ pub struct World {
     pub(crate) sites: Vec<Hex>,
     /// Закопанное.
     pub(crate) hoards: Vec<crate::Hoard>,
+    pub(crate) fauna: crate::beast::Fauna,
     /// Пустые ямки, выстланные корой.
     pub(crate) linings: Vec<(Hex, crate::wood::Logs)>,
     /// Откуда игрок лампу убрал: сами люди туда её больше не поставят.
@@ -593,6 +605,7 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false, fire: true }],
             sites: Vec::new(),
             hoards: Vec::new(),
+            fauna: Default::default(),
             linings: Vec::new(),
             spurned: Vec::new(),
             forsaken: Vec::new(),
@@ -733,6 +746,7 @@ impl World {
         }
         self.at_every_fire(World::air_out);
         self.moulder();
+        self.tend_beasts();
         self.fade_paint();
         self.soak_up_cold();
         self.listen();
@@ -857,7 +871,7 @@ impl World {
 
     pub(crate) fn remember(&mut self, hex: Hex) -> Terrain {
         let (seed, dark, tick) = (self.seed, self.abyss, self.tick);
-        let (laws, ores) = (&self.laws, &self.ores);
+        let (laws, ores, burrows) = (&self.laws, &self.ores, &mut self.fauna.found);
         self.tiles
             .entry(hex)
             .or_insert_with(|| {
@@ -892,6 +906,9 @@ impl World {
                 let (sticks, logs) = (branches(roll), fallen as u32);
                 let glowing = noise::hash01(roll, 3, 0, 0) < crate::odds::Law::Foxfire.of(seed, 0);
                 let foxfire = fallen && glowing;
+                if crate::beast::burrow(seed, terrain, roll) {
+                    burrows.push(hex);
+                }
                 let vein = ores.sprout(roll).filter(|_| terrain == Terrain::Rock);
                 let mut soils = if terrain.passable() { soil::strata(dark, hex, drift) } else { Vec::new() };
                 // Где что-то выросло, там есть и земля.

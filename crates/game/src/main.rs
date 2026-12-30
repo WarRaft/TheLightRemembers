@@ -1,6 +1,7 @@
 // На Windows игра открывается без окна консоли; в отладочной сборке оно нужно.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod beast;
 mod figure;
 mod furrow;
 mod hint;

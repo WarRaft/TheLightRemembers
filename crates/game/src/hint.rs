@@ -12,8 +12,8 @@ use tlr_sim::soil::{HEARTH, filling};
 use tlr_sim::summons::Debt;
 use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
-    Ail, Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Herb, Hex, Ilk, Item, Make, Matter, Ore, Piece, Remedy, Settler,
-    Shade, Smoke, Terrain, Tile, Truth, World,
+    Ail, Beast, Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Herb, Hex, Ilk, Item, Make, Matter, Mood, Ore, Piece,
+    Remedy, Settler, Shade, Smoke, Terrain, Tile, Truth, World,
 };
 
 use crate::view::View;
@@ -29,6 +29,10 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
     }
     if let Some(s) = world.shades().iter().find(|s| !s.hidden() && near(view.shade(s)) < 0.7) {
         return shade(world, s);
+    }
+    let shown = |b: &&Beast| !b.hidden() && (view.beast(b) - vec2(0.0, 0.12)).distance(at) < 0.25;
+    if let Some(b) = world.beasts().iter().find(shown) {
+        return beast(world, b);
     }
     let hex = Hex::from_plane(at.x, at.y);
     let Some(tile) = world.tile(hex) else { return Lines::new() };
@@ -124,6 +128,26 @@ fn shade(world: &World, s: &Shade) -> Lines {
 }
 
 /// То, что стоит на гексе.
+/// Зверёк: что он делает, видно, а кто он такой, знают, только если его уже видели.
+fn beast(world: &World, b: &Beast) -> Lines {
+    let name = match () {
+        _ if world.beast_named() => "Щекан",
+        _ if world.beast_met() => "Зверёк",
+        _ => "Кто-то маленький",
+    };
+    let deed = match b.mood {
+        Mood::Alert => "Замер и слушает",
+        Mood::Flees => "Удирает в нору",
+        Mood::Hides => "Выглядывает из норы",
+        Mood::Eats => "Ест",
+        Mood::Digs => "Роет землю",
+        _ if b.cheeks.is_some() => "Щёки набиты",
+        _ => "Бегает по своим делам",
+    };
+    let new = (!world.beast_met()).then_some("Люди его ещё не видели");
+    [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect()
+}
+
 fn standing(world: &World, hex: Hex) -> Option<Lines> {
     if world.is_fire(hex) {
         return Some(fire(world, hex));
@@ -447,6 +471,15 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     if world.lined_at(hex) {
         lines.push("Пустая ямка, выстланная корой".into());
         lines.extend(facts(world, &[Truth::BarkLasts]));
+    }
+    if world.dens().iter().any(|d| d.pos == hex) {
+        lines.push(if world.beast_named() { "Нора щекана" } else { "Чья-то нора" }.into());
+    }
+    if world.caches().iter().any(|c| c.pos == hex && world.loose_cache(c) > 0.0) {
+        lines.push("Бугорок свежей земли: рыли маленькими лапами".into());
+    }
+    if world.scraps().iter().any(|s| s.pos == hex) {
+        lines.push("Валяется огрызок".into());
     }
     if world.still(hex) {
         lines.push("Вода стоячая, в ряске".into());

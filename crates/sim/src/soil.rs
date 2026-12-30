@@ -287,6 +287,7 @@ impl World {
             || self.bridge(hex).is_some()
             || self.yards().any(|y| y.pit.as_ref().is_some_and(|p| p.pos == hex))
             || self.bells().any(|b| b.pos == hex)
+            || self.den_at(hex)
     }
 
     /// Копают ли здесь без просьбы: двор берегут.

@@ -265,6 +265,7 @@ impl World {
             && self.bells().all(|b| b.pos != hex)
             && self.hoards.iter().all(|h| h.pos != hex)
             && !self.lined_at(hex)
+            && !self.den_at(hex)
             && self.settlers.iter().all(|s| s.goal.target() != Some(hex))
     }
 

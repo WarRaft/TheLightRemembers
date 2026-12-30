@@ -32,8 +32,12 @@ impl World {
     /// Огрызок бросают под ноги, и изредка он прорастает. Кто знает про семена, тот их не бросает.
     pub(crate) fn drop_core(&mut self, i: usize, kind: Kind) {
         let s = &self.settlers[i];
-        if s.holds(Truth::Sprouts) || self.tiles.values().any(|t| t.young) {
+        if s.holds(Truth::Sprouts) {
             return;
+        }
+        let pos = s.pos;
+        if self.tiles.values().any(|t| t.young) {
+            return self.litter(pos, kind);
         }
         // Насколько семена живучи, у каждого мира своё.
         let odds = self.odds(crate::odds::Chance::SeedTakes);
@@ -41,6 +45,8 @@ impl World {
         let hex = s.pos.neighbors()[(roll % 6) as usize];
         if noise::hash01(roll, 1, 0, 0) < odds && self.arable(hex) {
             self.plant(hex, kind);
+        } else {
+            self.litter(pos, kind);
         }
     }
 
