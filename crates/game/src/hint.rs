@@ -146,6 +146,11 @@ fn beast(world: &World, b: &Beast) -> Lines {
     };
     let new = (!world.beast_met()).then_some("Люди его ещё не видели");
     let mut lines: Lines = [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect();
+    let names = |fits: &dyn Fn(u32) -> bool| {
+        world.settlers().iter().filter(|s| fits(s.id)).map(|s| s.name).collect::<Vec<_>>().join(", ")
+    };
+    let ties = [("Ест с руки", names(&|id| b.tame_to(id))), ("Обходит стороной", names(&|id| b.shuns(id)))];
+    lines.extend(ties.into_iter().filter(|t| !t.1.is_empty()).map(|(what, who)| format!("{what}: {who}")));
     let learnt = [Truth::BeastSenses, Truth::BeastHoards, Truth::BeastTastes, Truth::BeastOwnGut, Truth::BeastSteals];
     lines.extend(facts(world, &learnt));
     lines

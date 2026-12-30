@@ -106,6 +106,20 @@ pub(crate) const CRACK: Script = script(
 pub(crate) const CUT: Script =
     script("Дело к концу, рука уже ноет…", "Ещё разок, думаю, и всё…", "И прямо по пальцу!", "Устала рука — отдохни");
 
+pub(crate) const TAMED: Script = script(
+    "Сижу, плод на ладони…",
+    "Зверёк подошёл, нюхает…",
+    "Лапки на пальцы — и взял!",
+    "Не гоняйте его, он привыкает",
+);
+
+pub(crate) const MISSED: Script = script(
+    "Жил у нас зверёк под боком…",
+    "Щёки набьёт и сидит рядом…",
+    "Забрала его нору тьма…",
+    "Где живут, там и свет нужен",
+);
+
 /// Как не вышло: за что взялся и чем кончилось.
 pub(crate) fn flop_script(aspect: Aspect, choice: u8) -> Script {
     let (start, common, rare) = match aspect {

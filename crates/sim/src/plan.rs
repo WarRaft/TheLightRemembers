@@ -268,6 +268,9 @@ pub enum Action {
     Nurse(u32, Aid),
     /// Отдать еду из рук в руки.
     Give(u32),
+    /// Приманить зверька плодом. Плод уже в руках.
+    Coax(u32),
+    Shoo(u32),
     Break(Outburst),
     /// Идти под чарами.
     Stray(Spell, Hex),
@@ -506,6 +509,8 @@ impl Action {
             | Action::Bear(_)
             | Action::Struggle
             | Action::Fan
+            | Action::Coax(_)
+            | Action::Shoo(_)
             | Action::Stray(..) => {
                 vec![]
             }
@@ -744,7 +749,7 @@ impl Action {
             Action::Comfort(_) | Action::Nurse(..) | Action::Cure(..) | Action::Give(_) | Action::Break(_) => {
                 Slots::ALL
             }
-            Action::Remember(_) | Action::Brood => Slots::ALL,
+            Action::Remember(_) | Action::Brood | Action::Coax(_) | Action::Shoo(_) => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) | Action::Tale(_) => Slots::HEAD.and(Slots::LEGS),
             Action::Haul(_)
@@ -882,6 +887,8 @@ impl Action {
             Action::Nurse(_, Aid::Wash(_)) => "промывать",
             Action::Nurse(_, Aid::Sit) => "сидеть с",
             Action::Give(_) => "предложить",
+            Action::Coax(_) => "приманивать",
+            Action::Shoo(_) => "гнать",
             Action::Break(Outburst::Cry) => "плакать",
             Action::Break(Outburst::Rage) => "кричать",
             Action::Break(_) => "молчать",
@@ -1030,6 +1037,7 @@ impl Action {
             Action::Ladle => "кипячёной воды".into(),
             Action::Nurse(id, Aid::Wash(_)) => format!("рану: {}", name(id)),
             Action::Nurse(id, _) => name(id),
+            Action::Coax(_) | Action::Shoo(_) => "зверька".into(),
             Action::Give(id) => format!("еду: {}", name(id)),
             Action::Break(Outburst::Cry) => "навзрыд".into(),
             Action::Break(Outburst::Rage) => "на всех".into(),
@@ -1413,6 +1421,11 @@ impl World {
             Goal::Feed(id) | Goal::Treat(id) => {
                 vec![Fact::Holding(self.treat_of(s, id, goal)?, 1), Fact::Done(Action::Give(id))]
             }
+            Goal::Coax(id) => {
+                let (at, reach) = self.coax_reach(s, id)?;
+                vec![Fact::Holding(self.lure_for(s)?, 1), Fact::Near(at, reach), Fact::Done(Action::Coax(id))]
+            }
+            Goal::Shoo(id) => vec![Fact::Done(Action::Shoo(id))],
             Goal::Break(kind) => {
                 let alone = (kind == Outburst::Leave).then(|| self.lonely_spot(s)).flatten();
                 alone.map(|h| Fact::Near(h, 0)).into_iter().chain([Fact::Done(Action::Break(kind))]).collect()

@@ -568,6 +568,16 @@ impl World {
                 }
                 if self.ask_encore(i, id) { Done } else { Failed }
             }
+            Action::Coax(id) => match self.coax(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
+            Action::Shoo(id) => match self.shoo(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
             Action::Lull(id) => match self.lull(i, id, work) {
                 None => Going,
                 Some(true) => Done,

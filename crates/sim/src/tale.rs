@@ -71,6 +71,9 @@ pub enum Outcome {
     Flop(Aspect, u8),
     /// Нашёл то, чего ещё никто не знал.
     Find(Truth),
+    /// Зверёк взял еду с руки, и зверька не стало вместе с норой.
+    Tamed,
+    Missed,
 }
 
 impl Outcome {
@@ -86,7 +89,7 @@ impl Outcome {
             Outcome::Crack => Truth::WetCracks,
             Outcome::Cut => Truth::TiredCuts,
             Outcome::Find(truth) => truth,
-            Outcome::Bite(..) | Outcome::Flop(..) => return None,
+            Outcome::Bite(..) | Outcome::Flop(..) | Outcome::Tamed | Outcome::Missed => return None,
         })
     }
 
@@ -110,7 +113,7 @@ impl Outcome {
 
     /// Удача ли это, если о будничном.
     fn is_lucky(self) -> bool {
-        matches!(self, Outcome::Find(_) | Outcome::Bite(_, true))
+        matches!(self, Outcome::Find(_) | Outcome::Bite(_, true) | Outcome::Tamed)
     }
 
     /// О том же ли это: из всех хваток рассказывают последнюю, чем бы она ни кончилась. Так же и с неудачами
@@ -139,6 +142,8 @@ impl Outcome {
             Outcome::Cut => "как сорвалась усталая рука",
             Outcome::Flop(..) => "как не вышло",
             Outcome::Find(_) => "о находке",
+            Outcome::Tamed => "как зверёк взял еду с руки",
+            Outcome::Missed => "о зверьке, которого больше нет",
         }
     }
 }
@@ -160,6 +165,8 @@ impl World {
             Outcome::Gripe(rotten) => return story::gripe_script(rotten),
             Outcome::Crack => return story::CRACK,
             Outcome::Cut => return story::CUT,
+            Outcome::Tamed => return story::TAMED,
+            Outcome::Missed => return story::MISSED,
             Outcome::Flop(aspect, choice) => return story::flop_script(aspect, choice),
             Outcome::Find(truth) => {
                 return story::find_script(truth).expect("рассказывают только то, о чём есть история");

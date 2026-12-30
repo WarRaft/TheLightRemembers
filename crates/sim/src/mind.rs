@@ -409,6 +409,7 @@ impl World {
             self.weigh_plea(i, &mut options);
             self.weigh_days(i, &mut options);
             self.weigh_treat(i, &mut options);
+            self.weigh_beast(i, &mut options);
             let seat = self.seat_for(s).is_some();
             let ideas: Vec<usize> = (0..PASTIMES.len())
                 .filter(|&p| seat || PASTIMES[p].place != Place::Seat)

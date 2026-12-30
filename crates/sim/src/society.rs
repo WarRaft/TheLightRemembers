@@ -70,6 +70,9 @@ pub enum Deed {
     Adorn,
     /// Спрятать еду и молчать, пока другие голодают.
     Stash,
+    /// Кормить зверька и гонять его.
+    Pamper,
+    Shoo,
 }
 
 /// Как судят поступок. Новый поступок — вариант в `Deed` и запись здесь.
@@ -158,6 +161,18 @@ impl Deed {
                 &[(Fairness, -8.0), (Safety, 2.0)],
                 (0.8, 1.4, 0.8),
             ),
+            Deed::Pamper => j(
+                "еда зверьку, а не людям",
+                "Самим пригодится, а ты зверька кормишь!",
+                &[(Fairness, -4.0), (Duty, -3.0), (Joy, 4.0)],
+                (0.9, 0.3, 0.6),
+            ),
+            Deed::Shoo => j(
+                "гоняет зверька",
+                "Он же маленький! Чем он тебе мешает?",
+                &[(Joy, -5.0), (Fairness, -2.0), (Duty, 3.0)],
+                (1.0, 0.3, 0.5),
+            ),
             Deed::Name => j("имя на столбике", "", &[(Duty, 4.0), (Fairness, 4.0)], (0.6, 0.6, 1.0)),
         }
     }
@@ -232,7 +247,13 @@ impl Settler {
 
     /// Хорош ли поступок в глазах этого человека.
     pub(crate) fn verdict(&self, deed: Deed) -> f32 {
-        deed.judgement().marks.iter().map(|&(v, mark)| mark * self.cares(v)).sum()
+        let lived = match deed {
+            // О зверьке судят и по тому, что с ним пережито: ел с руки или таскал запас, пока люди голодали.
+            Deed::Pamper => 6.0 * self.beast_bias - if self.lean_at.is_some() { 3.0 } else { 0.0 },
+            Deed::Shoo => -6.0 * self.beast_bias,
+            _ => 0.0,
+        };
+        lived + deed.judgement().marks.iter().map(|&(v, mark)| mark * self.cares(v)).sum::<f32>()
     }
 
     /// Сколько обид на этого человека ещё болит.

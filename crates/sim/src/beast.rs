@@ -28,6 +28,8 @@ const PEEK: u64 = 100;
 const ALERT_TICKS: u32 = 14;
 const EAT_TICKS: u32 = 90;
 const DIG_TICKS: u32 = 40;
+/// Сколько сидит рядом со своим человеком.
+const SITS_TICKS: u32 = 300;
 /// Дальше от норы за едой не ходит, а прячет совсем рядом.
 const RANGE: u32 = 12;
 const BURY_RANGE: u32 = 3;
@@ -41,7 +43,7 @@ const LOUD: f32 = 0.3;
 /// На сколько шагов дикая еда кажется ближе запаса у костра, где люди.
 const SHY: u32 = 6;
 /// С какого расстояния люди его замечают.
-const SIGHT: u32 = 3;
+pub(crate) const SIGHT: u32 = 3;
 /// А знающий, чего он пугается, поглядывает на него издали.
 const WATCHED: u32 = 6;
 /// С какого расстояния видна тень, которой он испугался.
@@ -74,6 +76,10 @@ enum Aim {
     /// К запасу у этого костра.
     Store(Hex),
     Bury(Hex),
+    /// К угощению.
+    Treat(Hex),
+    /// Посидеть рядом со своим человеком.
+    Friend,
     Rest,
 }
 
@@ -86,7 +92,7 @@ pub struct Beast {
     /// Что несёт за щеками.
     pub cheeks: Option<Fruit>,
     /// 0 — сыт, 1 — пора есть.
-    hunger: f32,
+    pub(crate) hunger: f32,
     /// Сколько тиков ещё занят тем же.
     work: u32,
     aim: Option<Aim>,
@@ -94,6 +100,10 @@ pub struct Beast {
     path: Vec<Hex>,
     /// До какого тика не высунется.
     wary_until: u64,
+    /// Кто ему свой, а кого он обходит.
+    pub(crate) ties: Vec<(u32, f32)>,
+    /// Когда снова захочет посидеть с людьми.
+    visit_at: u64,
 }
 
 /// Нора и сколько раз у неё поели досыта с тех пор, как прибавился последний зверёк.
@@ -126,12 +136,20 @@ pub(crate) struct Fauna {
     pub(crate) dens: Vec<Den>,
     pub(crate) scraps: Vec<Scrap>,
     pub(crate) caches: Vec<Cache>,
+    pub(crate) treats: Vec<crate::tame::Treat>,
     /// Норы на земле, которую свет открыл только что.
     pub(crate) found: Vec<Hex>,
     /// Кто из людей его видел и кто заметил, как он набивает щёки.
     met: Vec<u32>,
     namers: Vec<u32>,
     last: u32,
+}
+
+#[cfg(test)]
+impl Fauna {
+    pub(crate) fn meet(&mut self, id: u32) {
+        self.met.push(id);
+    }
 }
 
 impl Beast {
@@ -143,6 +161,18 @@ impl Beast {
     fn settle(&mut self, mood: Mood, work: u32) {
         (self.mood, self.work, self.aim) = (mood, work, None);
         self.path.clear();
+    }
+
+    /// Бросает, что задумал, и решает заново.
+    pub(crate) fn rethink(&mut self) {
+        self.settle(Mood::Calm, 0);
+    }
+
+    /// На него крикнули: миг — и бежит.
+    pub(crate) fn startle(&mut self) {
+        if !matches!(self.mood, Mood::Hides | Mood::Sleeps) {
+            self.settle(Mood::Alert, 4);
+        }
     }
 }
 
@@ -183,6 +213,11 @@ impl World {
         self.fauna.met.iter().any(|&id| self.person(id).is_some())
     }
 
+    /// Видел ли его этот человек.
+    pub(crate) fn beast_known(&self, id: u32) -> bool {
+        self.fauna.met.contains(&id)
+    }
+
     /// Есть ли у него имя: его дают за щёки.
     pub fn beast_named(&self) -> bool {
         self.fauna.namers.iter().any(|&id| self.person(id).is_some())
@@ -208,6 +243,7 @@ impl World {
         }
         self.meet_beasts();
         self.link_alarms();
+        self.tend_ties();
     }
 
     /// В новой норе кто-то живёт, а сытые прибавляются. Нет земли — нет и норы.
@@ -232,7 +268,10 @@ impl World {
             }
         }
         let (dens, tiles) = (&self.fauna.dens, &self.tiles);
-        self.fauna.beasts.retain(|b| tiles.contains_key(&b.pos) && dens.iter().any(|d| d.pos == b.home));
+        let housed = |b: &Beast| tiles.contains_key(&b.pos) && dens.iter().any(|d| d.pos == b.home);
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fauna.beasts).into_iter().partition(housed);
+        self.fauna.beasts = kept;
+        self.miss_beasts(&gone);
         let brood = self.law(Law::BeastBrood) as u32;
         for d in 0..self.fauna.dens.len() {
             let Den { pos, fed } = self.fauna.dens[d];
@@ -260,6 +299,8 @@ impl World {
             aim: None,
             path: Vec::new(),
             wary_until: self.tick,
+            ties: Vec::new(),
+            visit_at: self.tick,
         });
     }
 
@@ -298,13 +339,13 @@ impl World {
     // --- страх ---
 
     /// Что его здесь пугает: `Some(true)` — тень, `Some(false)` — люди.
-    fn scare(&self, pos: Hex) -> Option<bool> {
+    fn scare(&self, b: &Beast) -> Option<bool> {
+        let pos = b.pos;
         let nose = self.law(Law::BeastNose) as u32;
         if self.shades.iter().any(|s| s.pos.distance(pos) <= nose) {
             return Some(true);
         }
-        let treads = |s: &crate::Settler| !s.asleep() && !s.path.is_empty() && s.pos.distance(pos) <= TREAD;
-        (self.settlers.iter().any(treads) || self.din_at(pos).0 >= LOUD).then_some(false)
+        (self.settlers.iter().any(|s| b.dreads(s)) || self.din_at(pos).0 >= LOUD).then_some(false)
     }
 
     // --- жизнь ---
@@ -321,7 +362,7 @@ impl World {
         let lit = self.is_safe(pos);
         if turn(PERK)
             && !matches!(mood, Mood::Sleeps | Mood::Flees)
-            && let Some(shade) = self.scare(pos)
+            && let Some(shade) = self.scare(&self.fauna.beasts[k])
         {
             let b = &mut self.fauna.beasts[k];
             b.wary_until = now + hides;
@@ -329,7 +370,12 @@ impl World {
                 b.settle(Mood::Alert, ALERT_TICKS);
                 self.stats.beast_scares += 1;
                 self.stats.beast_warned += shade as u32;
-                return self.alarm_seen(pos);
+                // Прячется от того, кто его гонял, хоть тот и сидит: это никому не примета.
+                let b = &self.fauna.beasts[k];
+                if !self.settlers.iter().any(|s| b.shuns(s.id) && b.dreads(s)) {
+                    self.alarm_seen(pos);
+                }
+                return;
             }
         }
         match mood {
@@ -350,7 +396,7 @@ impl World {
                 }
             }
             Mood::Sleeps => {
-                if turn(PEEK) && lit && self.scare(pos).is_none() && self.beast_aim(k).is_some() {
+                if turn(PEEK) && lit && self.scare(&self.fauna.beasts[k]).is_none() && self.beast_aim(k).is_some() {
                     self.fauna.beasts[k].settle(Mood::Calm, 0);
                 }
             }
@@ -395,7 +441,7 @@ impl World {
         }
     }
 
-    fn treadable(&self, hex: Hex) -> bool {
+    pub(crate) fn treadable(&self, hex: Hex) -> bool {
         self.tiles.get(&hex).is_some_and(|t| t.terrain.passable() || t.bridge.is_some())
             && self.is_dry(hex)
             && !self.is_fire(hex)
@@ -445,6 +491,19 @@ impl World {
         let hungry = b.hunger >= PECKISH;
         let came = self.scurry(b.pos, 2 * RANGE, true);
         let near = |h: Hex, range: u32| came.get(&h).filter(|_| h.distance(b.home) <= range).map(|c| c.1);
+        // Угощение ближе и вернее всего.
+        if b.cheeks.is_none() {
+            let calls = self.fauna.treats.iter().filter(|t| near(t.pos, RANGE).is_some() && self.tempts(b, t));
+            if let Some(t) = calls.min_by_key(|t| (came[&t.pos].1, t.pos.q, t.pos.r)) {
+                return Some((Aim::Treat(t.pos), trace(&came, b.pos, t.pos)));
+            }
+            if !hungry && self.tick >= b.visit_at {
+                let seats = self.beast_company(b, RANGE).filter_map(|h| near(h, RANGE).map(|d| (d, h.q, h.r)));
+                if let Some((_, q, r)) = seats.min() {
+                    return Some((Aim::Friend, trace(&came, b.pos, Hex::new(q, r))));
+                }
+            }
+        }
         let stored = self.fauna.caches.iter().filter(|c| c.pos.distance(b.home) <= BURY_RANGE).count();
         let room = stored < self.law(Law::BeastStores) as usize;
         if b.cheeks.is_some() {
@@ -519,6 +578,15 @@ impl World {
                 self.nibble(pos, f);
                 self.stats.beast_picked += 1;
             }),
+            Some(Aim::Treat(hex)) if hex == pos => self.take_treat(k),
+            Some(Aim::Friend) => {
+                let rest = self.law(Law::BeastVisits) as u64;
+                let b = &mut self.fauna.beasts[k];
+                b.settle(Mood::Calm, SITS_TICKS);
+                b.visit_at = self.tick + rest;
+                self.stats.beast_visits += 1;
+                return;
+            }
             Some(Aim::Store(fire)) if fire.distance(pos) <= 1 => self.pilfer(fire),
             _ => None,
         };
@@ -562,6 +630,11 @@ impl World {
             if let Some(s) = self.settlers.iter_mut().find(sees) {
                 s.speech = Some((line, until));
             }
+            let now = self.tick;
+            for i in self.beast_watchers(fire, |_| SIGHT) {
+                let s = &mut self.settlers[i];
+                (s.robbed_at, s.beast_bias) = (Some(now), (s.beast_bias - 0.2).max(-1.0));
+            }
             self.guess_from_beast(fire, Truth::BeastSteals, Chance::BeastTheft, "Открытое таскают. Убрать бы!");
         }
         self.visit(before);
@@ -603,7 +676,7 @@ impl World {
     }
 
     /// Кто из людей сейчас видит то, что происходит на этом гексе.
-    fn beast_watchers(&self, at: Hex, range: impl Fn(&Settler) -> u32) -> Vec<usize> {
+    pub(crate) fn beast_watchers(&self, at: Hex, range: impl Fn(&Settler) -> u32) -> Vec<usize> {
         let sees = |s: &Settler| !s.asleep() && self.is_safe(s.pos) && s.pos.distance(at) <= range(s);
         (0..self.settlers.len()).filter(|&i| sees(&self.settlers[i])).collect()
     }
@@ -763,11 +836,11 @@ fn trace(came: &HexMap<(Hex, u32)>, from: Hex, to: Hex) -> Vec<Hex> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Shade;
 
-    const HOME: Hex = Hex::new(3, 0);
+    pub(crate) const HOME: Hex = Hex::new(3, 0);
 
     /// Ровный двор без людей, один зверёк у своей норы.
     fn yard() -> World {
@@ -789,7 +862,7 @@ mod tests {
         world
     }
 
-    fn pass(world: &mut World, ticks: u32) {
+    pub(crate) fn pass(world: &mut World, ticks: u32) {
         for _ in 0..ticks {
             world.tick += 1;
             world.tend_beasts();
@@ -906,7 +979,7 @@ mod tests {
     }
 
     /// Двор, где рядом со зверьком стоит один человек, который ещё ничего о нём не понял.
-    fn watched() -> World {
+    pub(crate) fn watched() -> World {
         let mut world = yard();
         world.spawn(Hex::new(1, 0));
         let s = &mut world.settlers[0];

@@ -844,6 +844,7 @@ impl View {
             Den(Hex),
             Cache(&'a tlr_sim::beast::Cache),
             Scrap(&'a tlr_sim::beast::Scrap),
+            Treat(&'a tlr_sim::Treat),
             Beast(&'a Beast),
             Person(&'a Settler),
             Shade(&'a Shade),
@@ -932,6 +933,9 @@ impl View {
         }
         for s in world.scraps() {
             things.push((strewn(s.pos, 5 + s.since as i64), Thing::Scrap(s)));
+        }
+        for t in world.treats() {
+            things.push((Vec2::from(t.pos.to_plane()) + vec2(0.18, 0.04), Thing::Treat(t)));
         }
         for b in world.beasts().iter().filter(|b| !b.hidden()) {
             things.push((self.beast(b), Thing::Beast(b)));
@@ -1043,6 +1047,10 @@ impl View {
                     beast::cache(&pen, world.loose_cache(c), self.look(c.pos));
                 }
                 Thing::Scrap(s) => beast::scrap(&Pen::new(p, camera.zoom), s.kind, self.look(s.pos)),
+                Thing::Treat(t) => {
+                    let pen = Pen::new(p, camera.zoom);
+                    produce::fruit(&pen, vec2(0.0, 0.05), 0.07, t.fruit.kind, self.look(t.pos));
+                }
                 Thing::Beast(b) => {
                     let Some(&trot) = self.beasts.get(&b.id) else { continue };
                     let look = self.look(Hex::from_plane(at.x, at.y));
@@ -2106,6 +2114,11 @@ impl View {
             _ => s.listening.map(|l| l.0),
         };
         let camera = &self.camera;
+        if let Some(Action::Coax(id) | Action::Shoo(id)) = s.plan.front()
+            && let Some(b) = world.beasts().iter().find(|b| b.id == *id && !b.hidden())
+        {
+            return Some(camera.to_screen(self.beast(b)).x);
+        }
         if let Some(o) = other.and_then(|id| world.person(id)) {
             return Some(camera.to_screen(self.body(o)).x);
         }

@@ -65,6 +65,7 @@ impl Action {
             Action::Extract(Tool::Stick, ..) | Action::Knock | Action::Persuade(..) | Action::Break(Outburst::Cry) => 4,
             Action::Talk(..)
             | Action::Tale(_)
+            | Action::Shoo(_)
             | Action::Bind
             | Action::Whittle
             | Action::Stretch

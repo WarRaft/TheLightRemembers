@@ -492,6 +492,9 @@ pub enum Goal {
     Cure(u32, Ail, Remedy),
     /// Угостить просто так.
     Treat(u32),
+    /// Подкормить зверька и прогнать его.
+    Coax(u32),
+    Shoo(u32),
     Break(Outburst),
     /// Факела нет, вокруг тьма.
     Flee,
@@ -557,6 +560,7 @@ impl Goal {
             }
             (Goal::Lull(_), Goal::Lull(_)) | (Goal::Recall(_), Goal::Recall(_)) => true,
             (Goal::Tale(_), Goal::Tale(_)) => true,
+            (Goal::Coax(_), Goal::Coax(_)) | (Goal::Shoo(_), Goal::Shoo(_)) => true,
             (Goal::Read(_), Goal::Read(_)) | (Goal::Inscribe(_), Goal::Inscribe(_)) => true,
             (Goal::Fight(_), Goal::Fight(_)) | (Goal::Catch(_), Goal::Catch(_)) => true,
             (Goal::Rally(_), Goal::Rally(_)) => true,
@@ -793,6 +797,8 @@ impl Goal {
             Goal::Nurse(_, Aid::Wash(_)) => "промыть чужую рану",
             Goal::Nurse(_, Aid::Sit) => "посидеть с больным",
             Goal::Treat(_) => "угостить",
+            Goal::Coax(_) => "подкормить зверька",
+            Goal::Shoo(_) => "прогнать зверька",
             Goal::Break(kind) => kind.label(),
             Goal::Flee => "бежать к свету",
         }
@@ -944,6 +950,13 @@ pub struct Settler {
     /// Когда на глазах испугался зверёк и что он при этом человеке ел.
     pub(crate) beast_alarm: Option<u64>,
     pub(crate) beast_fare: Vec<crate::Kind>,
+    /// Чего он из этих рук не взял, когда его последний раз кормили и когда он на глазах стащил еду.
+    pub(crate) beast_shuns: Vec<crate::Kind>,
+    pub(crate) coaxed_at: Option<u64>,
+    pub(crate) robbed_at: Option<u64>,
+    /// Ел ли он с этой руки и что к нему нажито: от -1, вор, до 1, друг.
+    pub(crate) beast_friend: bool,
+    pub(crate) beast_bias: f32,
     /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
     pub ore: Option<Ore>,
     pub blade: Option<Ore>,
@@ -1163,6 +1176,11 @@ impl Settler {
             has_wedge: false,
             beast_alarm: None,
             beast_fare: Vec::new(),
+            beast_shuns: Vec::new(),
+            coaxed_at: None,
+            robbed_at: None,
+            beast_friend: false,
+            beast_bias: 0.0,
             ore: None,
             blade: None,
             charm: None,

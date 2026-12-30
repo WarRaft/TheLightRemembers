@@ -175,6 +175,7 @@ fn seated(s: &Settler, motion: Motion) -> bool {
                     | Action::Lull(_)
                     | Action::Recall(_)
                     | Action::Tale(_)
+                    | Action::Coax(_)
                     | Action::Nurse(_, Aid::Sit)
             )
         ))
@@ -950,6 +951,13 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         }
         // Сидит, протянув руку к больному.
         Some(Action::Nurse(_, Aid::Sit)) if working => (vec2(0.10, 0.56), vec2(0.46, 0.66 + 0.02 * (t * 1.2).sin())),
+        // Ладонь у самой земли: зверёк мал.
+        Some(Action::Coax(_)) if working => (vec2(0.12, 0.54), vec2(0.50, 0.52 + 0.01 * (t * 1.5).sin())),
+        // Машет обеими руками.
+        Some(Action::Shoo(_)) if working => {
+            let wave = 0.13 * (t * 12.0).sin();
+            (vec2(0.36, 0.92 + wave), vec2(0.44, 0.96 - wave))
+        }
         Some(Action::Give(_) | Action::Bestow(_) | Action::Rig(_)) if working => (vec2(0.34, 0.80), vec2(0.46, 0.84)),
         // Рассказчик показывает руками: то обеими вширь, то одной вперёд.
         Some(Action::Tale(id)) if working && id == s.id => {
@@ -1046,6 +1054,10 @@ fn held_behind(pen: &Pen, s: &Settler, look: Look) {
         // Что нюхают и мнут, видно в пальцах, см. `held`.
         Some((Item::Fruit(_) | Item::Herb(_) | Item::Char, 1))
             if s.work > 0 && matches!(s.plan.front(), Some(Action::Sniff(_) | Action::Rub(_))) => {}
+        // Зверьку плод протягивают на ладони, а остальное держат при себе.
+        Some((Item::Fruit(f), _)) if s.work > 0 && matches!(s.plan.front(), Some(Action::Coax(_))) => {
+            produce::fruit(pen, vec2(0.51, 0.59), 0.055, f.kind, look)
+        }
         Some((Item::Fruit(f), n)) => {
             // Сунутый в огонь плод меняется на глазах.
             let trying = s.work > 0

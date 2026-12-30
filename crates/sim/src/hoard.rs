@@ -219,9 +219,12 @@ impl World {
 
     /// Есть ли с чего прятать еду: помнит пустой запас, видел, как её таскают, или осторожен от природы.
     fn wary(&self, s: &Settler) -> bool {
-        s.traits.contains(&Trait::Careful)
-            || s.holds(Truth::BeastSteals)
-            || s.lean_at.is_some_and(|at| self.tick - at < LEAN_TICKS)
+        s.traits.contains(&Trait::Careful) || s.holds(Truth::BeastSteals) || self.recalls_hunger(s)
+    }
+
+    /// Помнит ли, как было нечего есть.
+    pub(crate) fn recalls_hunger(&self, s: &Settler) -> bool {
+        s.lean_at.is_some_and(|at| self.tick - at < LEAN_TICKS)
     }
 
     /// Что закопать и сколько. Второе — ради опыта или про запас.

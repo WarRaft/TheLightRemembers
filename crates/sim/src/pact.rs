@@ -56,8 +56,19 @@ impl Deed {
             Deed::Carefree => "сперва костёр, потом веселье",
             Deed::Tease => "обидно не шутят",
             Deed::OwnTaste => "варят то, что едят все",
+            Deed::Pamper => "зверька не кормят",
+            Deed::Shoo => "зверька не гоняют",
             _ => return None,
         })
+    }
+
+    /// Уговор, с которым этот не ужился бы.
+    fn contrary(self) -> Option<Deed> {
+        match self {
+            Deed::Pamper => Some(Deed::Shoo),
+            Deed::Shoo => Some(Deed::Pamper),
+            _ => None,
+        }
     }
 }
 
@@ -96,7 +107,8 @@ impl World {
 
     /// Опять поссорились из-за этого. Когда надоест, обиженный зовёт договориться.
     pub(crate) fn recur(&mut self, i: usize, deed: Deed) {
-        if deed.rule().is_none() || self.rules.contains(&deed) {
+        let settled = |d: Deed| self.rules.contains(&d);
+        if deed.rule().is_none() || settled(deed) || deed.contrary().is_some_and(settled) {
             return;
         }
         let heat = match self.sores.iter_mut().find(|s| s.0 == deed) {
