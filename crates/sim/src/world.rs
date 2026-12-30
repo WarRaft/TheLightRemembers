@@ -382,6 +382,24 @@ pub struct Stats {
     pub beast_visits: u32,
     pub beast_shooed: u32,
     pub beast_missed: u32,
+    /// Сколько раз выносили гниль в кучу.
+    pub heaps: u32,
+    /// Роюн: сколько раз поел, из них из кучи, из запасов щекана, из кладов, на грядках и в яме.
+    pub rooter_meals: u32,
+    pub rooter_heaps: u32,
+    pub rooter_caches: u32,
+    pub rooter_hoards: u32,
+    pub rooter_beds: u32,
+    pub rooter_pits: u32,
+    /// Сколько раз его спугнул факел, сколько раз поднимал щетину, сколько раз бросился и скольких поранил.
+    pub rooter_driven: u32,
+    pub rooter_bristles: u32,
+    pub rooter_charges: u32,
+    pub rooter_gored: u32,
+    /// Сколько раз от него отступили.
+    pub rooter_yields: u32,
+    /// Сколько раз он сменил лёжку.
+    pub rooter_moves: u32,
     /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
     pub spotted: u32,
     pub treasures: u32,
@@ -759,6 +777,7 @@ impl World {
         self.at_every_fire(World::air_out);
         self.moulder();
         self.tend_beasts();
+        self.tend_rooters();
         self.fade_paint();
         self.soak_up_cold();
         self.listen();
@@ -883,7 +902,8 @@ impl World {
 
     pub(crate) fn remember(&mut self, hex: Hex) -> Terrain {
         let (seed, dark, tick) = (self.seed, self.abyss, self.tick);
-        let (laws, ores, burrows) = (&self.laws, &self.ores, &mut self.fauna.found);
+        let (laws, ores) = (&self.laws, &self.ores);
+        let (burrows, lairs) = (&mut self.fauna.found, &mut self.fauna.rooters.found);
         self.tiles
             .entry(hex)
             .or_insert_with(|| {
@@ -920,6 +940,8 @@ impl World {
                 let foxfire = fallen && glowing;
                 if crate::beast::burrow(seed, terrain, roll) {
                     burrows.push(hex);
+                } else if crate::rooter::lair(seed, terrain, roll) {
+                    lairs.push(hex);
                 }
                 let vein = ores.sprout(roll).filter(|_| terrain == Terrain::Rock);
                 let mut soils = if terrain.passable() { soil::strata(dark, hex, drift) } else { Vec::new() };
@@ -1103,6 +1125,7 @@ impl World {
             },
         );
         s.torch = s.torch.saturating_sub(1);
+        s.floored = s.floored.saturating_sub(1);
         let suffering = (s.hunger >= 100.0) as u32 + (s.chill >= 100.0) as u32;
         s.health += if suffering > 0 { -0.12 * suffering as f32 } else { 0.05 };
         s.health = (s.health - sapping.map_or(0.0, |x| x.1)).min(100.0);
@@ -5077,7 +5100,14 @@ mod tests {
             matches!(plan.back(), Some(Action::Put(item, _, crate::plan::Into::Soil(h))) if *item == rot && *h == hex)
         );
         let grade = world.tiles[&hex].top().unwrap().grade;
-        assert!(world.compost(0, hex));
+        assert!(world.heap_up(0, hex, rot, 2));
+        assert_eq!((world.heaps()[0].n, world.tiles[&hex].top().unwrap().grade), (2, grade), "сперва лежит кучей");
+        world.settlers[0].pos = hex;
+        for _ in 0..8_000 {
+            world.tick += 1;
+            world.tend_rooters();
+        }
+        assert!(world.heaps().is_empty());
         assert_eq!(world.tiles[&hex].top().unwrap().grade, grade + 1);
         assert!(world.settlers[0].holds(Truth::Compost));
     }

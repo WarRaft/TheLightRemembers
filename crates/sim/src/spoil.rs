@@ -256,20 +256,6 @@ impl World {
         rotten.max_by_key(|&i| self.stock(i)).map(|i| (i, self.stock(i).min(i.fits(2))))
     }
 
-    /// Гниль перепревает в земле, и земля темнеет.
-    pub(crate) fn compost(&mut self, i: usize, hex: Hex) -> bool {
-        let Some(tile) = self.tiles.get_mut(&hex) else { return false };
-        let top = tile.soils.last_mut().filter(|c| c.matter == Matter::Turf && c.grade < 2);
-        let Some(top) = top else { return true };
-        top.grade += 1;
-        self.stats.composted += 1;
-        if !self.settlers[i].holds(Truth::Compost) {
-            self.witness(i, Truth::Compost);
-            self.settlers[i].speech = Some(("От гнили земля потемнела!", self.tick + 50));
-        }
-        true
-    }
-
     /// Насколько охотнее съедят это сейчас: вялое доедают, сушёное берегут.
     pub(crate) fn thrift(item: Item) -> f32 {
         match item.state() {

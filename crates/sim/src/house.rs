@@ -256,6 +256,7 @@ impl World {
             && self.is_safe(hex)
             && self.tiles.get(&hex).is_some_and(open)
             && self.furniture_at(hex).is_none()
+            && !self.heaped(hex)
             && !self.hallowed(hex)
             && !self.sites.contains(&hex)
             && self.chores.iter().all(|c| c.0 != hex)

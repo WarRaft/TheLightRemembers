@@ -139,6 +139,7 @@ pub(crate) struct Fauna {
     pub(crate) treats: Vec<crate::tame::Treat>,
     /// Норы на земле, которую свет открыл только что.
     pub(crate) found: Vec<Hex>,
+    pub(crate) rooters: crate::rooter::Rooters,
     /// Кто из людей его видел и кто заметил, как он набивает щёки.
     met: Vec<u32>,
     namers: Vec<u32>,
@@ -325,7 +326,7 @@ impl World {
     }
 
     /// Мягкая открытая земля, где ничего не стоит и не растёт.
-    fn diggable(&self, hex: Hex) -> bool {
+    pub(crate) fn diggable(&self, hex: Hex) -> bool {
         let soft = |t: &crate::Tile| {
             t.plain() && t.heap.is_empty() && t.top().is_some_and(|c| matches!(c.matter, Matter::Turf | Matter::Clay))
         };
@@ -345,7 +346,8 @@ impl World {
         if self.shades.iter().any(|s| s.pos.distance(pos) <= nose) {
             return Some(true);
         }
-        (self.settlers.iter().any(|s| b.dreads(s)) || self.din_at(pos).0 >= LOUD).then_some(false)
+        (self.rooter_near(pos) || self.settlers.iter().any(|s| b.dreads(s)) || self.din_at(pos).0 >= LOUD)
+            .then_some(false)
     }
 
     // --- жизнь ---
@@ -372,7 +374,8 @@ impl World {
                 self.stats.beast_warned += shade as u32;
                 // Прячется от того, кто его гонял, хоть тот и сидит: это никому не примета.
                 let b = &self.fauna.beasts[k];
-                if !self.settlers.iter().any(|s| b.shuns(s.id) && b.dreads(s)) {
+                // И от роюна тоже: тот на виду.
+                if !self.rooter_near(pos) && !self.settlers.iter().any(|s| b.shuns(s.id) && b.dreads(s)) {
                     self.alarm_seen(pos);
                 }
                 return;
@@ -600,7 +603,7 @@ impl World {
     }
 
     /// Один плод с куста или с земли.
-    fn nibble(&mut self, hex: Hex, fruit: Fruit) {
+    pub(crate) fn nibble(&mut self, hex: Hex, fruit: Fruit) {
         let Some(tile) = self.tiles.get_mut(&hex) else { return };
         let Some(crop) = &mut tile.crop else { return };
         let left = &mut crop.left[fruit.size as usize];
@@ -824,7 +827,7 @@ impl World {
 }
 
 /// Дорога от `from` до `to` в обратном порядке, без первого гекса.
-fn trace(came: &HexMap<(Hex, u32)>, from: Hex, to: Hex) -> Vec<Hex> {
+pub(crate) fn trace(came: &HexMap<(Hex, u32)>, from: Hex, to: Hex) -> Vec<Hex> {
     let mut path = Vec::new();
     let mut at = to;
     while at != from {

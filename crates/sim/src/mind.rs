@@ -138,6 +138,9 @@ impl World {
     }
 
     fn start(&mut self, i: usize, goal: Goal, plan: VecDeque<Action>) {
+        if matches!(goal, Goal::Yield(_)) {
+            self.gives_way(i);
+        }
         let s = &mut self.settlers[i];
         s.goal = goal;
         s.plan = plan;
@@ -302,6 +305,7 @@ impl World {
             // Прилив застал в пути: искать дальше — безумие.
             options.push((Goal::Return, 1.0));
         }
+        self.weigh_yield(i, &mut options);
         self.weigh_summons(i, &mut options);
         self.weigh_riddle(i, &mut options);
         self.weigh_help(i, &mut options);

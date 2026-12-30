@@ -1426,6 +1426,7 @@ impl World {
                 vec![Fact::Holding(self.lure_for(s)?, 1), Fact::Near(at, reach), Fact::Done(Action::Coax(id))]
             }
             Goal::Shoo(id) => vec![Fact::Done(Action::Shoo(id))],
+            Goal::Yield(id) => vec![Fact::Near(self.way_off(s, id)?, 0)],
             Goal::Break(kind) => {
                 let alone = (kind == Outburst::Leave).then(|| self.lonely_spot(s)).flatten();
                 alone.map(|h| Fact::Near(h, 0)).into_iter().chain([Fact::Done(Action::Break(kind))]).collect()

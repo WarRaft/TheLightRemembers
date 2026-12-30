@@ -106,6 +106,10 @@ impl World {
         if weak && self.tick.is_multiple_of(3) && self.is_safe(s.pos) {
             return;
         }
+        // Сбитый с ног сперва приходит в себя.
+        if self.settlers[i].floored > 0 {
+            return;
+        }
         self.act_aside(i);
         if self.wade_out(i) {
             return;
@@ -1943,7 +1947,7 @@ impl World {
                 }
             }
             Into::Soil(hex) => {
-                if !self.compost(i, hex) {
+                if !self.heap_up(i, hex, item, n) {
                     return Failed;
                 }
             }

@@ -34,7 +34,7 @@ const TURF: Item = Item::Cube(Matter::Turf);
 pub struct Pit {
     pub pos: Hex,
     /// Что в ней лежит. Это часть общего запаса, а не добавка к нему.
-    kept: Vec<(Item, u32)>,
+    pub(crate) kept: Vec<(Item, u32)>,
 }
 
 impl World {

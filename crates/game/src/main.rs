@@ -9,6 +9,7 @@ mod hud;
 mod melt;
 mod pen;
 mod produce;
+mod rooter;
 mod side;
 mod soil;
 mod sound;

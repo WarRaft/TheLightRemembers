@@ -181,7 +181,10 @@ fn seated(s: &Settler, motion: Motion) -> bool {
         ))
         || s.watching()
         || s.pleading() == Some(Way::Circle);
-    matches!(motion.rest, Rest::Bench | Rest::Ground) || s.drumming().is_some() || (brooding && motion.pace < 0.5)
+    s.floored > 0
+        || matches!(motion.rest, Rest::Bench | Rest::Ground)
+        || s.drumming().is_some()
+        || (brooding && motion.pace < 0.5)
 }
 
 /// Сидит ли прямо на земле: лавки под ним нет.

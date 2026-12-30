@@ -12,8 +12,8 @@ use tlr_sim::soil::{HEARTH, filling};
 use tlr_sim::summons::Debt;
 use tlr_sim::terrain::{DEEPEST, FORD};
 use tlr_sim::{
-    Ail, Beast, Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Herb, Hex, Ilk, Item, Make, Matter, Mood, Ore, Piece,
-    Remedy, Settler, Shade, Smoke, Terrain, Tile, Truth, World,
+    Ail, Beast, Blaze, Breed, Chore, Cube, Cut, Food, Fuel, Herb, Hex, Ilk, Item, Loss, Make, Matter, Mood, Ore, Piece,
+    Remedy, Rooter, Settler, Shade, Smoke, Temper, Terrain, Tile, Truth, World,
 };
 
 use crate::view::View;
@@ -33,6 +33,10 @@ pub fn under(world: &World, view: &View, at: Vec2) -> Lines {
     let shown = |b: &&Beast| !b.hidden() && (view.beast(b) - vec2(0.0, 0.12)).distance(at) < 0.25;
     if let Some(b) = world.beasts().iter().find(shown) {
         return beast(world, b);
+    }
+    let big = |r: &&Rooter| (view.rooter(r) - vec2(0.0, 0.22)).distance(at) < 0.40;
+    if let Some(r) = world.rooters().iter().find(big) {
+        return rooter(world, r);
     }
     let hex = Hex::from_plane(at.x, at.y);
     let Some(tile) = world.tile(hex) else { return Lines::new() };
@@ -154,6 +158,25 @@ fn beast(world: &World, b: &Beast) -> Lines {
     let learnt = [Truth::BeastSenses, Truth::BeastHoards, Truth::BeastTastes, Truth::BeastOwnGut, Truth::BeastSteals];
     lines.extend(facts(world, &learnt));
     lines
+}
+
+/// Роюн: что он делает, видно по позе, а кто он такой, знают, только если его уже видели.
+fn rooter(world: &World, r: &Rooter) -> Lines {
+    let name = match () {
+        _ if world.rooter_named() => "Роюн",
+        _ if world.rooter_met() => "Зверь с рылом",
+        _ => "Кто-то щетинистый",
+    };
+    let deed = match r.temper {
+        Temper::Roots => "Роет землю",
+        Temper::Bristles => "Щетина дыбом, рыло к земле",
+        Temper::Charges => "Бросается",
+        Temper::Flees => "Удирает к лёжке",
+        Temper::Sleeps => "Спит в лёжке",
+        Temper::Calm => "Принюхивается",
+    };
+    let new = (!world.rooter_met()).then_some("Люди его ещё не видели");
+    [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect()
 }
 
 fn standing(world: &World, hex: Hex) -> Option<Lines> {
@@ -485,6 +508,37 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     }
     if world.caches().iter().any(|c| c.pos == hex && world.loose_cache(c) > 0.0) {
         lines.push("Бугорок свежей земли: рыли маленькими лапами".into());
+    }
+    if world.rooters().iter().any(|r| r.home == hex) {
+        lines.push(
+            if world.rooter_named() {
+                "Лёжка роюна"
+            } else {
+                "Трава примята: чья-то лёжка"
+            }
+            .into(),
+        );
+    }
+    if let Some(h) = world.heaps().iter().find(|h| h.pos == hex) {
+        lines.push(
+            if world.mouldy(h) < 0.4 {
+                "Куча гнилого"
+            } else {
+                "Куча гнилого заросла плесенью"
+            }
+            .into(),
+        );
+        lines.extend(facts(world, &[Truth::Compost]));
+    }
+    if let Some(r) = world.ruts().iter().find(|r| r.pos == hex) {
+        lines.push(
+            if r.loss == Some(Loss::Bed) {
+                "Грядка вывернута"
+            } else {
+                "Земля изрыта, лежат комья"
+            }
+            .into(),
+        );
     }
     if world.scraps().iter().any(|s| s.pos == hex) {
         lines.push("Валяется огрызок".into());

@@ -37,6 +37,20 @@ pub struct Trot {
     pub moving: bool,
 }
 
+impl Trot {
+    /// Шаг ровный, а отстав, догоняет.
+    pub fn follow(&mut self, spot: Vec2, gait: f32, dt: f32) {
+        let left = spot - self.at;
+        let step = left.clamp_length_max(gait * (1.0 + (left.length() - 2.0).max(0.0)) * dt);
+        self.at += step;
+        self.stride += step.length();
+        self.moving = left.length() > 0.02;
+        if step.x.abs() > 0.002 {
+            self.facing = step.x.signum();
+        }
+    }
+}
+
 /// Нора: темный лаз и выброшенная земля вокруг.
 pub fn den(pen: &Pen, look: Look) {
     let earth = look.paint(EARTH);

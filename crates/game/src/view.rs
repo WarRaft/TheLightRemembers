@@ -17,7 +17,7 @@ use tlr_sim::summons::Offering;
 use tlr_sim::wood::Cut;
 use tlr_sim::{
     Action, Beast, Blaze, Breed, Chore, Fallen, Furniture, Hex, HexMap, Ilk, Kiln, Lamp, Make, Matter, Mood, Mound,
-    Piece, Settler, Shade, Smoke, Tablet, Terrain, Tile, World, noise, record, sleep, world,
+    Piece, Rooter, Settler, Shade, Smoke, Tablet, Temper, Terrain, Tile, World, noise, record, sleep, world,
 };
 
 use crate::beast::{self, Trot};
@@ -26,6 +26,7 @@ use crate::furrow::Furrows;
 use crate::melt::{Melt, Tear};
 use crate::pen::{FINE, Pen, blot};
 use crate::produce;
+use crate::rooter;
 use crate::side::Side;
 use crate::soil;
 use crate::tree::{self, Stand};
@@ -195,6 +196,7 @@ pub struct View {
     bodies: HashMap<u32, Body>,
     shades: HashMap<u32, Vec2>,
     beasts: HashMap<u32, Trot>,
+    rooters: HashMap<u32, Trot>,
     sparks: Vec<Spark>,
     /// Где дух только что дал о себе знать и сколько секунд назад.
     ripples: Vec<(Hex, f32)>,
@@ -219,6 +221,7 @@ impl View {
             shades: HashMap::new(),
             bodies: HashMap::new(),
             beasts: HashMap::new(),
+            rooters: HashMap::new(),
             sparks: Vec::new(),
             ripples: Vec::new(),
             furrows: Furrows::default(),
@@ -303,6 +306,11 @@ impl View {
     /// Где сейчас видно зверька.
     pub fn beast(&self, b: &Beast) -> Vec2 {
         self.beasts.get(&b.id).map_or_else(|| perch(b), |t| t.at)
+    }
+
+    /// Где сейчас видно роюна.
+    pub fn rooter(&self, r: &Rooter) -> Vec2 {
+        self.rooters.get(&r.id).map_or_else(|| den(r), |t| t.at)
     }
 
     /// `pace` — во сколько раз время мира быстрее обычного.
@@ -402,15 +410,22 @@ impl View {
         for b in world.beasts() {
             let spot = perch(b);
             let trot = self.beasts.entry(b.id).or_insert(Trot { at: spot, facing: 1.0, stride: 0.0, moving: false });
-            // Шаг ровный: спешит — вдвое с лишним быстрее. Отстав, догоняет.
-            let left = spot - trot.at;
-            let gait = 1.732 * if b.mood == Mood::Flees { 5.0 } else { 2.0 };
-            let step = left.clamp_length_max(gait * (1.0 + (left.length() - 2.0).max(0.0)) * dt * pace);
-            trot.at += step;
-            trot.stride += step.length();
-            trot.moving = left.length() > 0.02;
-            if step.x.abs() > 0.002 {
-                trot.facing = step.x.signum();
+            // Спешит — вдвое с лишним быстрее.
+            trot.follow(spot, 1.732 * if b.mood == Mood::Flees { 5.0 } else { 2.0 }, dt * pace);
+        }
+
+        self.rooters.retain(|id, _| world.rooters().iter().any(|r| r.id == *id));
+        for r in world.rooters() {
+            let spot = den(r);
+            let trot = self.rooters.entry(r.id).or_insert(Trot { at: spot, facing: 1.0, stride: 0.0, moving: false });
+            let gait = if matches!(r.temper, Temper::Flees | Temper::Charges) { 3.4 } else { 1.45 };
+            trot.follow(spot, 1.732 * gait, dt * pace);
+            // Грозит и бросается, глядя на того, кто подошёл.
+            if r.temper == Temper::Bristles
+                && let Some(s) = world.settlers().iter().min_by_key(|s| (s.pos.distance(r.pos), s.id))
+            {
+                let left = self.bodies.get(&s.id).map_or(0.0, |b| b.at.x - trot.at.x);
+                trot.facing = if left < 0.0 { -1.0 } else { 1.0 };
             }
         }
 
@@ -846,6 +861,10 @@ impl View {
             Scrap(&'a tlr_sim::beast::Scrap),
             Treat(&'a tlr_sim::Treat),
             Beast(&'a Beast),
+            Heap(&'a tlr_sim::rooter::Heap),
+            Rut(&'a tlr_sim::rooter::Rut),
+            Lair(Hex),
+            Rooter(&'a Rooter),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -936,6 +955,17 @@ impl View {
         }
         for t in world.treats() {
             things.push((Vec2::from(t.pos.to_plane()) + vec2(0.18, 0.04), Thing::Treat(t)));
+        }
+        for h in world.heaps() {
+            things.push((Vec2::from(h.pos.to_plane()) + vec2(0.0, 0.02), Thing::Heap(h)));
+        }
+        for r in world.ruts() {
+            // Комья лежат на земле: кто стоит на том же месте, тот перед ними.
+            things.push((Vec2::from(r.pos.to_plane()) + vec2(0.0, -0.45), Thing::Rut(r)));
+        }
+        for r in world.rooters() {
+            things.push((Vec2::from(r.home.to_plane()) + vec2(0.0, 0.06), Thing::Lair(r.home)));
+            things.push((self.rooter(r), Thing::Rooter(r)));
         }
         for b in world.beasts().iter().filter(|b| !b.hidden()) {
             things.push((self.beast(b), Thing::Beast(b)));
@@ -1060,6 +1090,26 @@ impl View {
                     }
                     let coat = world.beast_coat();
                     pen.trace(look.ink(), |pen| beast::draw(pen, b, coat, trot, self.time, look));
+                }
+                Thing::Heap(h) => {
+                    let (look, pen) = (self.look(h.pos), Pen::new(p, camera.zoom));
+                    pen.trace(look.ink(), |pen| rooter::heap(pen, h, world.mouldy(h), look));
+                }
+                Thing::Rut(r) => {
+                    let pen = Pen::new(camera.to_screen(r.pos.to_plane()), camera.zoom);
+                    rooter::rut(&pen, r, world.loose_rut(r), self.look(r.pos));
+                }
+                Thing::Lair(hex) => {
+                    let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
+                    rooter::lair(&pen, self.look(hex));
+                }
+                Thing::Rooter(r) => {
+                    let Some(&trot) = self.rooters.get(&r.id) else { continue };
+                    let look = self.look(Hex::from_plane(at.x, at.y));
+                    let pen = Pen { flip: trot.facing, ..Pen::new(p, camera.zoom) };
+                    shadow(p, 0.32 * camera.zoom);
+                    let coat = world.rooter_coat();
+                    pen.trace(look.ink(), |pen| rooter::draw(pen, r, coat, trot, self.time, look));
                 }
                 Thing::Bell(b) => {
                     let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
@@ -2367,6 +2417,12 @@ fn perch(b: &Beast) -> Vec2 {
         _ => vec2([0.0, -0.22, 0.24][b.id as usize % 3], 0.34),
     };
     Vec2::from(b.pos.to_plane()) + aside
+}
+
+/// Где на гексе роюн: в лёжке перед кустом, а роет чуть позади вывернутой земли.
+fn den(r: &Rooter) -> Vec2 {
+    let aside = if r.pos == r.home { vec2(0.0, 0.34) } else { vec2(-0.16, 0.10) };
+    Vec2::from(r.pos.to_plane()) + aside
 }
 
 /// Мелочь лежит на гексе не посередине, а где упала.

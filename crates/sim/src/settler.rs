@@ -495,6 +495,8 @@ pub enum Goal {
     /// Подкормить зверька и прогнать его.
     Coax(u32),
     Shoo(u32),
+    /// Отступить от зверя, который сейчас бросится.
+    Yield(u32),
     Break(Outburst),
     /// Факела нет, вокруг тьма.
     Flee,
@@ -799,6 +801,7 @@ impl Goal {
             Goal::Treat(_) => "угостить",
             Goal::Coax(_) => "подкормить зверька",
             Goal::Shoo(_) => "прогнать зверька",
+            Goal::Yield(_) => "отойти от зверя",
             Goal::Break(kind) => kind.label(),
             Goal::Flee => "бежать к свету",
         }
@@ -947,6 +950,8 @@ pub struct Settler {
     pub basket: Option<crate::Basket>,
     pub has_axe: bool,
     pub has_wedge: bool,
+    /// Сколько тиков ещё сидит на земле: сбили с ног.
+    pub floored: u32,
     /// Когда на глазах испугался зверёк и что он при этом человеке ел.
     pub(crate) beast_alarm: Option<u64>,
     pub(crate) beast_fare: Vec<crate::Kind>,
@@ -1174,6 +1179,7 @@ impl Settler {
             basket: None,
             has_axe: false,
             has_wedge: false,
+            floored: 0,
             beast_alarm: None,
             beast_fare: Vec::new(),
             beast_shuns: Vec::new(),
