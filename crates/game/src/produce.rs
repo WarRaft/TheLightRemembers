@@ -1598,6 +1598,41 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
                 pen.dot(e + vec2(x, 0.01), 0.009, paint(0.95, 0.85, 0.40));
             }
         }
+        // Зверёк — и глаза в темноте.
+        Note::Truth(Truth::BeastSenses) => {
+            crate::beast::badge(pen, at + vec2(left, 0.0), look);
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.06, paint(0.10, 0.08, 0.14));
+            for x in [-0.02, 0.02] {
+                pen.dot(e + vec2(x, 0.01), 0.009, paint(0.95, 0.85, 0.40));
+            }
+        }
+        // Зверёк — и плод под землёй.
+        Note::Truth(Truth::BeastHoards) => {
+            crate::beast::badge(pen, at + vec2(left, 0.0), look);
+            buried(pen, at + vec2(right, 0.0), look);
+            fruit(pen, at + vec2(right, -0.05), 0.032, PLUM, look);
+        }
+        // Плод достаётся зверьку — и человеку, а человеку он иногда не впрок.
+        Note::Truth(t @ (Truth::BeastTastes | Truth::BeastOwnGut)) => {
+            crate::beast::badge(pen, at + vec2(left, 0.0), look);
+            fruit(pen, at + vec2(0.01, 0.0), 0.034, PLUM, look);
+            let e = at + vec2(right, 0.0);
+            pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
+            if *t == Truth::BeastOwnGut {
+                let red = paint(0.72, 0.12, 0.10);
+                pen.limb(e + vec2(-0.05, -0.05), e + vec2(0.05, 0.05), 0.024, red);
+                pen.limb(e + vec2(-0.05, 0.05), e + vec2(0.05, -0.05), 0.024, red);
+            }
+        }
+        // Горка плодов — и зверёк с одним из них.
+        Note::Truth(Truth::BeastSteals) => {
+            for (x, y) in [(-0.035, -0.025), (0.035, -0.025), (0.0, 0.03)] {
+                fruit(pen, at + vec2(left + x, y), 0.034, PLUM, look);
+            }
+            crate::beast::badge(pen, at + vec2(right, 0.0), look);
+            fruit(pen, at + vec2(right, -0.05), 0.026, PLUM, look);
+        }
         // Лампа, а над ней — глаза тени.
         Note::Truth(Truth::LampFrail) => {
             lamp(pen, at + vec2(left - 0.02, -0.03), 0.05, look);

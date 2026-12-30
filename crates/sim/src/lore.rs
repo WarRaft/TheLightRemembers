@@ -439,13 +439,23 @@ pub enum Truth {
     Foxfire,
     /// Огонь можно развести и вдали от дома.
     Camp,
+    /// Зверёк замер и юркнул в нору: рядом тень.
+    BeastSenses,
+    /// Зверёк зарывает плоды: так можно и с людской едой.
+    BeastHoards,
+    /// Что ест зверёк, то и людям годится. Верно не всегда.
+    BeastTastes,
+    /// Живот у зверька свой: предыдущее опровергнуто.
+    BeastOwnGut,
+    /// Еду, что лежит на виду, таскают.
+    BeastSteals,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 90] = [
+    pub const VITAL: [Truth; 95] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -536,6 +546,11 @@ impl Truth {
         Truth::LampLasts,
         Truth::Foxfire,
         Truth::Camp,
+        Truth::BeastSenses,
+        Truth::BeastOwnGut,
+        Truth::BeastHoards,
+        Truth::BeastSteals,
+        Truth::BeastTastes,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -683,6 +698,11 @@ impl Truth {
             Truth::LampLasts => ("лампа в дороге", "горит дольше палки"),
             Truth::Foxfire => ("гнилушка", "светит без огня, руки свободны"),
             Truth::Camp => ("факел и охапка дров", "второй костёр в лесу"),
+            Truth::BeastSenses => ("зверёк замер и юркнул в нору", "рядом тень"),
+            Truth::BeastHoards => ("зверёк зарывает плоды", "и нам можно прятать в землю"),
+            Truth::BeastTastes => ("что ест зверёк", "то и нам годится"),
+            Truth::BeastOwnGut => ("живот у зверька свой", "ему можно, а нам не всё"),
+            Truth::BeastSteals => ("еда на виду", "её таскают"),
         };
         (what.into(), how)
     }
@@ -743,9 +763,17 @@ impl Settler {
     }
 
     pub(crate) fn realize(&mut self, truth: Truth, source: Source) {
-        if !self.holds(truth) {
+        if self.lacks(truth) {
             self.truths.push((truth, source));
         }
+        if truth == Truth::BeastOwnGut {
+            self.truths.retain(|t| t.0 != Truth::BeastTastes);
+        }
+    }
+
+    /// Было бы это для него новостью. Того, что сам опроверг, уже не примет.
+    pub(crate) fn lacks(&self, truth: Truth) -> bool {
+        !self.holds(truth) && !(truth == Truth::BeastTastes && self.holds(Truth::BeastOwnGut))
     }
 
     pub fn belief(&self, food: Food) -> Option<&Belief> {
@@ -866,12 +894,12 @@ impl World {
 
     /// Простая истина, которую первый знает, а второй нет. Сперва жизненно важное.
     pub(crate) fn truth_for(&self, from: &Settler, to: &Settler) -> Option<Truth> {
-        Truth::VITAL.into_iter().find(|&t| from.holds(t) && !to.holds(t))
+        Truth::VITAL.into_iter().find(|&t| from.holds(t) && to.lacks(t))
     }
 
     /// Не так важно, но тоже знание: чего трогать незачем.
     pub(crate) fn trifle_for(&self, from: &Settler, to: &Settler) -> Option<Truth> {
-        from.truths.iter().map(|t| t.0).find(|&t| !to.holds(t))
+        from.truths.iter().map(|t| t.0).find(|&t| to.lacks(t))
     }
 
     pub(crate) fn teach_truth(&mut self, from: usize, to: usize, truth: Truth) {

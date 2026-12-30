@@ -131,6 +131,22 @@ pub fn draw(pen: &Pen, b: &Beast, k: f32, trot: Trot, time: f32, look: Look) {
     }
 }
 
+/// Мордочка для знака на доске: без окраса, он у каждого мира свой.
+pub fn badge(pen: &Pen, at: Vec2, look: Look) {
+    let fur = look.paint(coat(0.0));
+    for x in [-0.038, 0.038] {
+        pen.dot(at + vec2(x, 0.045), 0.022, look.paint(darker(coat(0.0), 0.75)));
+    }
+    pen.oval(at, vec2(0.058, 0.052), fur);
+    for x in [-0.034, 0.034] {
+        pen.dot(at + vec2(x, -0.020), 0.027, look.paint(CREAM));
+    }
+    pen.dot(at + vec2(0.0, -0.008), 0.009, look.paint(PINK));
+    for x in [-0.022, 0.022] {
+        pen.dot(at + vec2(x, 0.014), 0.009, look.paint(HOLE));
+    }
+}
+
 /// Голова: круглые уши, блестящий глаз и щёки. Полные щёки шире самой головы, и в зубах виден цвет плода.
 fn head(pen: &Pen, at: Vec2, (fur, dark, cream): (Color, Color, Color), load: Option<Fruit>, look: Look) {
     for x in [-0.055, 0.035] {

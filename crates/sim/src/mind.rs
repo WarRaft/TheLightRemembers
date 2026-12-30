@@ -914,6 +914,10 @@ impl World {
         let patience = if nearby { 0.45 } else { 0.9 };
         let goal = self.explore_goal(i);
         let mut score = need * patience * s.courage();
+        // Зверёк спрятался: с дорогой подождут, если дело терпит.
+        if safe && !desperate && self.forewarned(s) {
+            score *= 0.35;
+        }
         if s.goal.same_kind(Goal::Explore(quest, goal)) && (s.torch > 0 || s.heedless()) {
             // С зажжённым факелом на полпути не передумывают.
             score = score.max(0.6);

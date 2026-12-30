@@ -941,6 +941,9 @@ pub struct Settler {
     pub basket: Option<crate::Basket>,
     pub has_axe: bool,
     pub has_wedge: bool,
+    /// Когда на глазах испугался зверёк и что он при этом человеке ел.
+    pub(crate) beast_alarm: Option<u64>,
+    pub(crate) beast_fare: Vec<crate::Kind>,
     /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
     pub ore: Option<Ore>,
     pub blade: Option<Ore>,
@@ -1158,6 +1161,8 @@ impl Settler {
             basket: None,
             has_axe: false,
             has_wedge: false,
+            beast_alarm: None,
+            beast_fare: Vec::new(),
             ore: None,
             blade: None,
             charm: None,

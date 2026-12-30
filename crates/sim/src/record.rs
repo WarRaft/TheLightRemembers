@@ -335,7 +335,7 @@ impl World {
             lie |= s.disproves(&sign.note);
             let news = match sign.note {
                 Note::Truth(truth) => {
-                    let news = !s.holds(truth);
+                    let news = s.lacks(truth);
                     s.realize(truth, Source::Carved(sign.by));
                     news
                 }

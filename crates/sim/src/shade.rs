@@ -541,7 +541,9 @@ impl World {
         let id = self.shades[k].id;
         for i in 0..self.settlers.len() {
             let s = &self.settlers[i];
-            if s.asleep() || s.pos.distance(tree) > SPOT_RANGE {
+            // Кого насторожил зверёк, тот вглядывается дальше и пристальнее.
+            let (range, odds) = if self.forewarned(s) { (SPOT_RANGE + 2, 3.0 * odds) } else { (SPOT_RANGE, odds) };
+            if s.asleep() || s.pos.distance(tree) > range {
                 continue;
             }
             let seen = if s.holds(Truth::Lurker) {

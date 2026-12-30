@@ -691,7 +691,10 @@ impl World {
             self.log(format!("{name}, новый вкус: {} = {}", food.label(), savour.label()));
         }
         match food.prep {
-            Prep::Raw => self.heed_nose(i, food.kind),
+            Prep::Raw => {
+                self.heed_nose(i, food.kind);
+                self.rue_beast(i, food.kind);
+            }
             Prep::Soaked => self.heed_soak(i, food.kind),
             Prep::Stewed => {}
         }

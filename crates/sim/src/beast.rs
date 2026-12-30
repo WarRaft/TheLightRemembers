@@ -5,14 +5,18 @@
 //! с земли и низких кустов, а из запаса у костра берёт, только если там много. Лишнее уносит в щеках и закапывает.
 //!
 //! Боится он теней, шума и тех, кто проходит вплотную: замирает столбиком, а потом бежит в нору. Тень он чует
-//! раньше людей, даже притаившуюся. Самим теням он не нужен. Люди его пока просто видят.
+//! раньше людей, даже притаившуюся. Самим теням он не нужен.
+//!
+//! Люди смотрят на него и понемногу делают выводы: спрятался — рядом тень, зарывает плоды — значит, и нам можно,
+//! ест — значит, съедобно. Последнее верно не всегда: живот у него свой.
 
 use std::collections::VecDeque;
 
-use crate::fruit::{Place, Size, State};
-use crate::odds::{Chance, Law};
+use crate::fruit::{Crop, Place, Size, State};
+use crate::lore::Truth;
+use crate::odds::{Chance, Glimpse, Law};
 use crate::soil::Matter;
-use crate::{Fruit, Hex, HexMap, Item, Kind, Terrain, World, noise};
+use crate::{Food, Fruit, Hex, HexMap, Item, Kind, Settler, Terrain, World, noise};
 
 /// Сколько тиков на шаг: не спеша и со всех лап.
 const STEP: u64 = 5;
@@ -38,6 +42,10 @@ const LOUD: f32 = 0.3;
 const SHY: u32 = 6;
 /// С какого расстояния люди его замечают.
 const SIGHT: u32 = 3;
+/// А знающий, чего он пугается, поглядывает на него издали.
+const WATCHED: u32 = 6;
+/// С какого расстояния видна тень, которой он испугался.
+const SHADE_SIGHT: u32 = 7;
 const FEELING_TICKS: u64 = 1_500;
 
 /// Чем зверёк занят. Каждое видно по позе.
@@ -199,6 +207,7 @@ impl World {
             self.beast_lives(k);
         }
         self.meet_beasts();
+        self.link_alarms();
     }
 
     /// В новой норе кто-то живёт, а сытые прибавляются. Нет земли — нет и норы.
@@ -320,7 +329,7 @@ impl World {
                 b.settle(Mood::Alert, ALERT_TICKS);
                 self.stats.beast_scares += 1;
                 self.stats.beast_warned += shade as u32;
-                return;
+                return self.alarm_seen(pos);
             }
         }
         match mood {
@@ -462,7 +471,7 @@ impl World {
                 best = Some(((d + extra, h.q, h.r), aim));
             }
         };
-        self.fauna.scraps.iter().for_each(|s| offer(s.pos, 0, Aim::Scrap(s.pos)));
+        self.fauna.scraps.iter().filter(|s| self.beast_eats(s.kind)).for_each(|s| offer(s.pos, 0, Aim::Scrap(s.pos)));
         for (&h, c) in &came {
             if c.1 <= 2 * RANGE && self.low_fruit(h).is_some() {
                 offer(h, 0, Aim::Crop(h));
@@ -482,7 +491,8 @@ impl World {
 
     /// Плод, до которого он дотянется: на земле или на кусте, и чтобы влез в щёки.
     fn low_fruit(&self, hex: Hex) -> Option<Fruit> {
-        let crop = self.tiles.get(&hex)?.harvest().filter(|c| matches!(c.place, Place::Bush | Place::Ground))?;
+        let low = |c: &Crop| matches!(c.place, Place::Bush | Place::Ground) && self.beast_eats(c.kind);
+        let crop = self.tiles.get(&hex)?.harvest().filter(low)?;
         crop.fruits().map(|f| f.0).find(|f| f.size != Size::Big)
     }
 
@@ -516,6 +526,9 @@ impl World {
         // Набил щёки или осмотрелся: посидит и решит дальше.
         b.settle(Mood::Calm, 20);
         b.cheeks = found.or(b.cheeks);
+        if let Some(f) = found {
+            self.fare_seen(pos, f.kind);
+        }
     }
 
     /// Один плод с куста или с земли.
@@ -536,7 +549,7 @@ impl World {
     fn pilfer(&mut self, fire: Hex) -> Option<Fruit> {
         let before = self.visit(fire);
         let plenty = self.meals() > self.folk() as f32 * self.law(Law::BeastDares);
-        let small = |i: &Item| matches!(i, Item::Fruit(f) if f.size != Size::Big && f.state != State::Rotten);
+        let small = |i: &Item| matches!(i, Item::Fruit(f) if f.size != Size::Big && f.state != State::Rotten && self.beast_eats(f.kind));
         let item = Item::foods().filter(small).filter(|&i| plenty && self.loose(i) > 0);
         let item = item.max_by_key(|&i| (self.loose(i), i.index()));
         if let Some(item) = item {
@@ -549,6 +562,7 @@ impl World {
             if let Some(s) = self.settlers.iter_mut().find(sees) {
                 s.speech = Some((line, until));
             }
+            self.guess_from_beast(fire, Truth::BeastSteals, Chance::BeastTheft, "Открытое таскают. Убрать бы!");
         }
         self.visit(before);
         item.and_then(|i| if let Item::Fruit(f) = i { Some(f) } else { None })
@@ -556,10 +570,14 @@ impl World {
 
     fn swallow(&mut self, k: usize) {
         let b = &mut self.fauna.beasts[k];
-        let worth = b.cheeks.take().map_or(0.0, |f| if f.size == Size::Small { 0.6 } else { 1.0 });
+        let eaten = b.cheeks.take();
+        let worth = eaten.map_or(0.0, |f| if f.size == Size::Small { 0.6 } else { 1.0 });
         b.hunger = (b.hunger - worth).max(0.0);
         b.settle(Mood::Calm, 60);
-        let home = b.home;
+        let (home, pos) = (b.home, b.pos);
+        if let Some(f) = eaten {
+            self.fare_seen(pos, f.kind);
+        }
         self.fauna.dens.iter_mut().filter(|d| d.pos == home).for_each(|d| d.fed += 1);
         self.stats.beast_meals += 1;
     }
@@ -572,6 +590,117 @@ impl World {
         {
             self.fauna.caches.push(Cache { pos, fruit, since });
             self.stats.beast_hid += 1;
+            self.guess_from_beast(pos, Truth::BeastHoards, Chance::BeastDigs, "Еду в землю прячет! А мы чем хуже?");
+        }
+    }
+
+    // --- чему он учит ---
+
+    /// По вкусу ли ему такое. Вредного человеку он обычно не трогает, но живот у него свой.
+    pub(crate) fn beast_eats(&self, kind: Kind) -> bool {
+        !crate::sense::nasty(self.savour(Food::raw(kind))) && self.savour(Food::raw(kind)).edible
+            || noise::hash01(self.seed ^ 823, kind.index() as i64, 0, 0) < self.law(Law::BeastGut)
+    }
+
+    /// Кто из людей сейчас видит то, что происходит на этом гексе.
+    fn beast_watchers(&self, at: Hex, range: impl Fn(&Settler) -> u32) -> Vec<usize> {
+        let sees = |s: &Settler| !s.asleep() && self.is_safe(s.pos) && s.pos.distance(at) <= range(s);
+        (0..self.settlers.len()).filter(|&i| sees(&self.settlers[i])).collect()
+    }
+
+    /// Зверёк что-то сделал на глазах у людей: кто-то один может сделать из этого вывод.
+    fn guess_from_beast(&mut self, at: Hex, truth: Truth, chance: Chance, line: &'static str) {
+        let odds = self.odds(chance);
+        for i in self.beast_watchers(at, |_| SIGHT) {
+            if self.settlers[i].lacks(truth) && self.dawns(i, Glimpse::Truth(truth), odds) {
+                self.discover(i, truth, "глядя на зверька");
+                self.settlers[i].speech = Some((line, self.tick + 50));
+                return;
+            }
+        }
+    }
+
+    /// Он это ест. Если то же ест и сам человек, приходит мысль, что вкусы у них одни.
+    fn fare_seen(&mut self, at: Hex, kind: Kind) {
+        let good = !crate::sense::nasty(self.savour(Food::raw(kind)));
+        for i in self.beast_watchers(at, |_| SIGHT) {
+            let s = &mut self.settlers[i];
+            if !s.beast_fare.contains(&kind) {
+                s.beast_fare.push(kind);
+            }
+            let (alike, new) = (good && s.tasted(Food::raw(kind)), s.lacks(Truth::BeastTastes));
+            if alike && new && self.dawns(i, Glimpse::Truth(Truth::BeastTastes), self.odds(Chance::BeastEats)) {
+                self.discover(i, Truth::BeastTastes, "глядя на зверька");
+                self.settlers[i].speech = Some(("Ест то же, что и мы!", self.tick + 50));
+            }
+        }
+    }
+
+    /// Съел то, что ел зверёк, а оно не пошло впрок: живот у того свой.
+    pub(crate) fn rue_beast(&mut self, i: usize, kind: Kind) {
+        if !self.settlers[i].follows_beast(kind) || !crate::sense::harmful(self.savour(Food::raw(kind))) {
+            return;
+        }
+        self.stats.beast_misled += 1;
+        self.discover(i, Truth::BeastOwnGut, "на себе");
+        self.settlers[i].speech = Some(("Зверьку можно, а мне — нет!", self.tick + 50));
+    }
+
+    /// Зверёк замер. Если его никто не спугнул, это запомнят, а знающий, к чему это, скажет вслух.
+    fn alarm_seen(&mut self, at: Hex) {
+        let treads = |s: &Settler| !s.asleep() && !s.path.is_empty() && s.pos.distance(at) <= TREAD;
+        if self.settlers.iter().any(treads) {
+            return;
+        }
+        let line = if self.beast_named() {
+            "Щекан замер — тень рядом!"
+        } else {
+            "Зверёк замер — тень рядом!"
+        };
+        let knows = |s: &Settler| s.holds(Truth::BeastSenses);
+        let mut said = false;
+        for i in self.beast_watchers(at, |s| if knows(s) { WATCHED } else { SIGHT }) {
+            let now = self.tick;
+            let s = &mut self.settlers[i];
+            s.beast_alarm = Some(now);
+            if knows(s) {
+                self.stats.beast_heeded += 1;
+                if !said && s.speech.is_none() {
+                    s.speech = Some((line, now + 40));
+                    said = true;
+                }
+            }
+        }
+    }
+
+    /// Помнит ли, что зверёк только что прятался, и знает ли, к чему это.
+    pub(crate) fn forewarned(&self, s: &Settler) -> bool {
+        s.holds(Truth::BeastSenses) && self.alarmed(s)
+    }
+
+    fn alarmed(&self, s: &Settler) -> bool {
+        s.beast_alarm.is_some_and(|at| ((self.tick - at) as f32) < self.law(Law::BeastHeed))
+    }
+
+    /// После испуга зверька показалась тень. Из многих таких раз и складывается примета.
+    fn link_alarms(&mut self) {
+        if !self.tick.is_multiple_of(10) {
+            return;
+        }
+        for i in 0..self.settlers.len() {
+            let s = &self.settlers[i];
+            if s.asleep() || !self.alarmed(s) || s.holds(Truth::BeastSenses) {
+                continue;
+            }
+            let shown = |x: &crate::Shade| x.held.is_none() && !x.hidden() && x.pos.distance(s.pos) <= SHADE_SIGHT;
+            if !self.shades.iter().any(shown) {
+                continue;
+            }
+            self.settlers[i].beast_alarm = None;
+            if self.dawns(i, Glimpse::Truth(Truth::BeastSenses), self.odds(Chance::BeastSign)) {
+                self.discover(i, Truth::BeastSenses, "примета");
+                self.settlers[i].speech = Some(("Так вот от кого зверёк прятался!", self.tick + 50));
+            }
         }
     }
 
@@ -689,7 +818,7 @@ mod tests {
     #[test]
     fn it_gathers_scraps_hides_some_and_eats_when_hungry() {
         let mut world = yard();
-        let kind = Kind::all().next().unwrap();
+        let kind = Kind::all().find(|&k| world.beast_eats(k)).unwrap();
         let litter = |w: &mut World| (0..8).for_each(|k| w.litter(Hex::new(2, k % 3), kind));
         litter(&mut world);
         pass(&mut world, 1_200);
@@ -713,6 +842,7 @@ mod tests {
         let kind = Kind::all().find(|&k| {
             let s = &world.settlers[0];
             world.meals_for(s) == 0.0
+                && world.beast_eats(k)
                 && world.would_eat(s, Item::Fruit(Fruit { kind: k, size: Size::Plain, state: State::Fresh }))
         });
         let item = Item::Fruit(Fruit { kind: kind.unwrap(), size: Size::Plain, state: State::Fresh });
@@ -729,7 +859,7 @@ mod tests {
     #[test]
     fn it_lives_only_by_the_light_and_goes_with_the_land() {
         let mut world = yard();
-        let kind = Kind::all().next().unwrap();
+        let kind = Kind::all().find(|&k| world.beast_eats(k)).unwrap();
         for k in 0..6 {
             world.litter(Hex::new(k, 0), kind);
         }
@@ -773,5 +903,132 @@ mod tests {
         assert!(world.beast_named());
         world.settlers.clear();
         assert!(!world.beast_met() && !world.beast_named(), "забыли все — забыто и имя");
+    }
+
+    /// Двор, где рядом со зверьком стоит один человек, который ещё ничего о нём не понял.
+    fn watched() -> World {
+        let mut world = yard();
+        world.spawn(Hex::new(1, 0));
+        let s = &mut world.settlers[0];
+        (s.pos, s.speech) = (Hex::new(1, 0), None);
+        s.lore.clear();
+        s.path.clear();
+        let b = &mut world.fauna.beasts[0];
+        (b.pos, b.mood) = (Hex::new(2, 0), Mood::Calm);
+        world
+    }
+
+    fn holds(world: &World, truth: Truth) -> bool {
+        world.settlers[0].holds(truth)
+    }
+
+    #[test]
+    fn a_fright_followed_by_a_shade_becomes_a_sign_and_the_sign_is_heeded() {
+        let mut world = watched();
+        // Испугался, а тени так и не показалось: связывать не с чем.
+        for _ in 0..40 {
+            world.alarm_seen(Hex::new(2, 0));
+            pass(&mut world, 10);
+        }
+        assert!(!holds(&world, Truth::BeastSenses));
+        world.shades.push(Shade::new(1, Hex::new(6, 0)));
+        let mut times = 0;
+        while !holds(&world, Truth::BeastSenses) {
+            world.alarm_seen(Hex::new(2, 0));
+            pass(&mut world, 10);
+            times += 1;
+            assert!(times < 60, "так и не связал");
+        }
+        world.settlers[0].beast_alarm = None;
+        assert!(!world.forewarned(&world.settlers[0]));
+        world.alarm_seen(Hex::new(2, 0));
+        assert!(world.forewarned(&world.settlers[0]) && world.stats.beast_heeded == 1);
+        world.tick += world.law(Law::BeastHeed) as u64 + 1;
+        assert!(!world.forewarned(&world.settlers[0]), "страх проходит");
+        // Сам же и спугнул: тень тут ни при чём.
+        world.settlers[0].path = vec![Hex::new(2, 1)];
+        world.alarm_seen(Hex::new(2, 0));
+        assert!(!world.forewarned(&world.settlers[0]));
+    }
+
+    #[test]
+    fn who_sees_it_bury_a_fruit_may_do_the_same() {
+        let mut world = watched();
+        let kind = Kind::all().next().unwrap();
+        let mut times = 0;
+        while !holds(&world, Truth::BeastHoards) {
+            let b = &mut world.fauna.beasts[0];
+            b.cheeks = Some(Fruit { kind, size: Size::Small, state: State::Fresh });
+            world.fauna.caches.clear();
+            world.bury_cache(0);
+            world.tick += 1;
+            times += 1;
+            assert!(times < 60, "так и не понял");
+        }
+        assert_eq!(world.stats.beast_hid, times);
+    }
+
+    #[test]
+    fn its_taste_is_trusted_until_it_misleads() {
+        let mut world = (1..80)
+            .map(|seed| {
+                let mut world = watched();
+                world.seed = seed;
+                world
+            })
+            .find(|w| Kind::all().any(|k| w.beast_eats(k) && crate::sense::harmful(w.savour(Food::raw(k)))))
+            .unwrap();
+        let bad = |w: &World| {
+            Kind::all().find(|&k| w.beast_eats(k) && crate::sense::harmful(w.savour(Food::raw(k)))).unwrap()
+        };
+        let bad = bad(&world);
+        let good = Kind::all().find(|&k| !crate::sense::nasty(world.savour(Food::raw(k)))).unwrap();
+        let at = Hex::new(2, 0);
+        for _ in 0..60 {
+            world.tick += 1;
+            world.fare_seen(at, good);
+        }
+        assert!(!holds(&world, Truth::BeastTastes), "сам такого не ел: сравнить не с чем");
+        let fruit = |kind| Item::Fruit(Fruit { kind, size: Size::Plain, state: State::Fresh });
+        world.ingest(0, fruit(good));
+        for _ in 0..80 {
+            world.tick += 1;
+            world.fare_seen(at, good);
+        }
+        assert!(holds(&world, Truth::BeastTastes));
+        let before = world.esteem(&world.settlers[0], Food::raw(bad));
+        world.fare_seen(at, bad);
+        assert!(world.esteem(&world.settlers[0], Food::raw(bad)) > before, "он ест — и мне хочется");
+        world.ingest(0, fruit(bad));
+        assert!(holds(&world, Truth::BeastOwnGut) && !holds(&world, Truth::BeastTastes));
+        world.settlers[0].realize(Truth::BeastTastes, crate::lore::Source::Seen);
+        assert!(!holds(&world, Truth::BeastTastes), "на себе проверено: чужим словам уже не верит");
+    }
+
+    #[test]
+    fn a_theft_seen_makes_people_put_food_away() {
+        let mut world = watched();
+        let kind = Kind::all().find(|&k| world.beast_eats(k) && !crate::sense::nasty(world.savour(Food::raw(k))));
+        let item = Item::Fruit(Fruit { kind: kind.unwrap(), size: Size::Plain, state: State::Fresh });
+        let mut times = 0;
+        while !holds(&world, Truth::BeastSteals) {
+            *world.stock_mut(item) = 40;
+            assert!(world.pilfer(Hex::ORIGIN).is_some());
+            world.tick += 1;
+            times += 1;
+            assert!(times < 40, "так и не понял");
+        }
+        let s = &mut world.settlers[0];
+        (s.carry, s.torch) = (None, 0);
+        s.truths.retain(|t| t.0 != Truth::Rots);
+        s.realize(Truth::ClayCool, crate::lore::Source::Seen);
+        let digs = |w: &World| {
+            let mut options = vec![];
+            w.weigh_larder(0, &mut options);
+            options.iter().any(|o| matches!(o.0, crate::Goal::Sink(_)))
+        };
+        assert!(digs(&world));
+        world.settlers[0].truths.retain(|t| t.0 != Truth::BeastSteals);
+        assert!(!digs(&world));
     }
 }

@@ -25,6 +25,8 @@ const REPELS: f32 = 0.25;
 const LURES: f32 = 0.10;
 const WARNED: f32 = 1.2;
 const INVITED: f32 = 0.30;
+/// Насколько манит то, что ел зверёк, если ему верят.
+const FOLLOWED: f32 = 0.35;
 
 /// Чем пахнет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +105,11 @@ fn raw(kind: Kind) -> Food {
     Food::raw(kind)
 }
 
+/// Вредит или не жуётся: просто горечь не в счёт.
+pub(crate) fn harmful(s: &Savour) -> bool {
+    !s.edible || s.force < -HARM
+}
+
 pub(crate) fn nasty(s: &Savour) -> bool {
     s.edible && (s.force < -HARM || s.taste < -STRONG)
 }
@@ -146,12 +153,18 @@ impl Settler {
         (wary && strange && edible_raw(f) && self.hunger < STARVING).then_some(f)
     }
 
-    /// Насколько запах меняет ожидания от сырого плода, которого сам не ел.
+    /// Видел ли, что это ест зверёк, и верит ли его вкусу.
+    pub(crate) fn follows_beast(&self, kind: Kind) -> bool {
+        self.holds(Truth::BeastTastes) && self.beast_fare.contains(&kind)
+    }
+
+    /// Насколько запах и пример зверька меняют ожидания от сырого плода, которого сам не ел.
     pub(crate) fn whiff(&self, food: Food) -> f32 {
         if food.prep != Prep::Raw || self.tasted(food) {
             return 0.0;
         }
-        match self.scent(food.kind) {
+        let fare = if self.follows_beast(food.kind) { FOLLOWED } else { 0.0 };
+        fare + match self.scent(food.kind) {
             Some(Scent::Acrid) if self.holds(Truth::NoseWarns) => -WARNED,
             Some(Scent::Acrid) => -REPELS,
             Some(Scent::Sweet) if self.holds(Truth::NoseInvites) => INVITED,

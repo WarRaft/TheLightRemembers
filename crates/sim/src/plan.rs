@@ -1138,10 +1138,10 @@ impl World {
             Goal::Cook if self.crock().is_none() => return None,
             Goal::Cook => vec![Fact::Done(Action::Cook)],
             Goal::Return => vec![Fact::HandsFree, Fact::Near(self.yard.pos, 1), Fact::TorchOut],
-            // Кто знает примету, к дереву на тёмной кромке без огня не подходит: там может ждать тень.
+            // Кто знает примету или видел, как спрятался зверёк, к дереву на тёмной кромке без огня не подходит: там может ждать тень.
             // Но когда гаснет костёр, за палками идут и так: зажечь факел больше не от чего.
             Goal::Gather(Item::Wood(Cut::Stick), hex)
-                if s.holds(Truth::Lurker) && self.lurkable(hex) && !self.fire_is_dying() =>
+                if (s.holds(Truth::Lurker) || self.forewarned(s)) && self.lurkable(hex) && !self.fire_is_dying() =>
             {
                 vec![Fact::TorchLit, Fact::Done(Action::Extract(self.stick_tool(s), Thing::Tree, hex))]
             }

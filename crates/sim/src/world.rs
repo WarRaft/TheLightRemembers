@@ -370,6 +370,9 @@ pub struct Stats {
     pub beast_warned: u32,
     pub beast_sown: u32,
     pub beast_young: u32,
+    /// Сколько раз человек поверил испугу зверька и сколько раз обманулся, глядя, что тот ест.
+    pub beast_heeded: u32,
+    pub beast_misled: u32,
     /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
     pub spotted: u32,
     pub treasures: u32,

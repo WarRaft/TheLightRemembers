@@ -425,7 +425,7 @@ impl World {
             self.settlers[i].speech = Some((insight, now + 60));
         }
         for &j in heard {
-            if !self.settlers[j].holds(moral) && (known || clue && self.dawns(j, Glimpse::Truth(moral), odds)) {
+            if self.settlers[j].lacks(moral) && (known || clue && self.dawns(j, Glimpse::Truth(moral), odds)) {
                 self.teach_truth(i, j, moral);
                 self.stats.morals += 1;
                 if !spoke {

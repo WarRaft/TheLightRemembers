@@ -145,7 +145,10 @@ fn beast(world: &World, b: &Beast) -> Lines {
         _ => "Бегает по своим делам",
     };
     let new = (!world.beast_met()).then_some("Люди его ещё не видели");
-    [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect()
+    let mut lines: Lines = [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect();
+    let learnt = [Truth::BeastSenses, Truth::BeastHoards, Truth::BeastTastes, Truth::BeastOwnGut, Truth::BeastSteals];
+    lines.extend(facts(world, &learnt));
+    lines
 }
 
 fn standing(world: &World, hex: Hex) -> Option<Lines> {

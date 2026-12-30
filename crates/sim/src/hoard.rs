@@ -217,9 +217,11 @@ impl World {
         }
     }
 
-    /// Есть ли с чего прятать еду: помнит пустой запас или осторожен от природы.
+    /// Есть ли с чего прятать еду: помнит пустой запас, видел, как её таскают, или осторожен от природы.
     fn wary(&self, s: &Settler) -> bool {
-        s.traits.contains(&Trait::Careful) || s.lean_at.is_some_and(|at| self.tick - at < LEAN_TICKS)
+        s.traits.contains(&Trait::Careful)
+            || s.holds(Truth::BeastSteals)
+            || s.lean_at.is_some_and(|at| self.tick - at < LEAN_TICKS)
     }
 
     /// Что закопать и сколько. Второе — ради опыта или про запас.
@@ -249,15 +251,16 @@ impl World {
             [(Item::Pelt, 1, 3), (Item::Fiber, 2, 8), (CLAY, 1, 2), (Item::Char, 1, 2), (wood, 1, least), (BARK, 1, 1)];
         let left = |item| if item == BARK { self.spare_bark() } else { self.stock(item) };
         let spare = spare.into_iter().filter(|x| left(x.0) >= x.2).map(|x| (x.0, x.1));
-        // Плод закопает тот, кто видел, как он гниёт наверху.
-        let fruit = most.filter(|_| s.holds(Truth::Rots)).map(|i| (i, 1));
+        // Плод закопает тот, кто видел, как он гниёт наверху или как его зарывает зверёк.
+        let shown = s.holds(Truth::BeastHoards);
+        let fruit = most.filter(|_| s.holds(Truth::Rots) || shown).map(|i| (i, 1));
         // Такой опыт уже лежит в земле на глазах: второй ни к чему.
         let tried = |t: Truth| self.hoards.iter().any(|h| h.known_to(s.id) == Some(true) && lesson(h.item) == t);
         let news = spare.chain(fruit).filter(|x| !s.holds(lesson(x.0)) && !tried(lesson(x.0)));
         let news: Vec<_> = news.collect();
         // Кто видел, как плоды гниют, тому чаще думается о них.
         if let Some(&(item, n)) = news.iter().find(|x| matches!(x.0, Item::Fruit(_)))
-            && self.whim(s, 89, 2) == 0
+            && (shown || self.whim(s, 89, 2) == 0)
         {
             return Some((item, n, false));
         }
@@ -335,8 +338,9 @@ impl World {
                 options.extend(self.wish_to_dig(s, h).map(|score| (Goal::Unhoard(h.pos), score)));
             }
         }
-        // Одного тайника на человека хватит, а копать землю уже надо уметь.
-        let dug = s.holds(Truth::Yields(Tool::Hand, Thing::Turf)) || s.holds(Truth::Sprouts);
+        // Одного тайника на человека хватит, а копать землю уже надо уметь или хоть видеть, как копают.
+        let digs = [Truth::Yields(Tool::Hand, Thing::Turf), Truth::Sprouts, Truth::BeastHoards];
+        let dug = digs.into_iter().any(|t| s.holds(t));
         if !dug || self.others_after(i, |g| matches!(g, Goal::Hoard(_))) > 0.0 {
             return;
         }

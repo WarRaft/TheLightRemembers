@@ -261,13 +261,17 @@ impl World {
         if self.meals() <= 1.3 * people as f32 {
             return;
         }
+        let thieves = s.holds(Truth::BeastSteals);
         match &self.yard.pit {
-            None if s.holds(Truth::ClayCool) && s.holds(Truth::Rots) && free(|g| matches!(g, Goal::Sink(_))) => {
+            None if s.holds(Truth::ClayCool)
+                && (s.holds(Truth::Rots) || thieves)
+                && free(|g| matches!(g, Goal::Sink(_))) =>
+            {
                 options.extend(self.pit_site().map(|hex| (Goal::Sink(hex), 0.36)));
             }
-            // На сегодня еду держат под рукой.
+            // На сегодня еду держат под рукой, а если её таскают, то совсем немного.
             Some(pit)
-                if self.loose_fruit() > 2 * people
+                if self.loose_fruit() > if thieves { people } else { 2 * people }
                     && self.is_safe(pit.pos)
                     && self.fruit_to_stow(s).is_some()
                     && free(|g| matches!(g, Goal::Stow(_))) =>
