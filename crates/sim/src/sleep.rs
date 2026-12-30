@@ -70,6 +70,7 @@ impl Action {
             | Action::Stretch
             | Action::Unearth(_)
             | Action::Hoard(..)
+            | Action::Line(_)
             | Action::Unhoard(_)
             | Action::Carve(..)
             | Action::Inscribe(_)

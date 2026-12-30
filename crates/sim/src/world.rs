@@ -356,6 +356,9 @@ pub struct Stats {
     pub reserves: u32,
     pub mouldered: u32,
     pub dug_up: u32,
+    /// Сколько гнилушек вырастили в земле и сколько ямок выстлали корой.
+    pub grown_glows: u32,
+    pub lined: u32,
     /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
     pub spotted: u32,
     pub treasures: u32,
@@ -450,6 +453,8 @@ pub struct World {
     pub(crate) sites: Vec<Hex>,
     /// Закопанное.
     pub(crate) hoards: Vec<crate::Hoard>,
+    /// Пустые ямки, выстланные корой.
+    pub(crate) linings: Vec<(Hex, crate::wood::Logs)>,
     /// Откуда игрок лампу убрал: сами люди туда её больше не поставят.
     pub(crate) spurned: Vec<Lamp>,
     /// Лампы, которые решили больше не заправлять: масла на все не хватит.
@@ -588,6 +593,7 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false, fire: true }],
             sites: Vec::new(),
             hoards: Vec::new(),
+            linings: Vec::new(),
             spurned: Vec::new(),
             forsaken: Vec::new(),
             lessons: Vec::new(),
@@ -957,6 +963,7 @@ impl World {
         self.lamps.retain(|l| l.pos == Hex::ORIGIN || tiles.contains_key(&l.pos));
         self.sites.retain(|h| tiles.contains_key(h));
         self.hoards.retain(|h| tiles.contains_key(&h.pos));
+        self.linings.retain(|l| tiles.contains_key(&l.0));
         self.spurned.retain(|l| tiles.contains_key(&l.pos));
         self.forsaken.retain(|h| tiles.contains_key(h));
         // Съеденного места больше нет, и на его месте вырастет другое.

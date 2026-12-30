@@ -115,6 +115,8 @@ pub enum Action {
     /// Закопать вещь и раскопать закопанное.
     Hoard(Item, u32, Hex),
     Unhoard(Hex),
+    /// Выстелить ямку корой.
+    Line(Hex),
     /// Снять лампу и забрать с собой.
     Unmount(Hex),
     /// Отломить светящийся кусок трухлявого бревна.
@@ -458,7 +460,7 @@ impl Sketch<'_> {
             Action::Rig(_) => self.rope = false,
             Action::Cast(_) => self.soft = false,
             Action::Lay(_, n, _) | Action::Hoard(_, n, _) => self.spend(n),
-            Action::Sow(..) | Action::Grease => self.spend(1),
+            Action::Sow(..) | Action::Grease | Action::Line(_) => self.spend(1),
             Action::Bake(_) => self.carry = self.carry.map(|c| (Item::Cube(Matter::Brick), c.1)),
             Action::Whittle => (self.wedge, self.stick) = (true, false),
             Action::Stretch => {
@@ -565,6 +567,7 @@ impl Action {
             }
             Action::Grease => vec![Fact::Holding(Item::Oil, 1), by_fire],
             Action::Hoard(item, n, hex) => vec![Fact::Holding(item, n), Fact::Near(hex, 1)],
+            Action::Line(hex) => vec![Fact::Holding(crate::larder::BARK, 1), Fact::Near(hex, 1)],
             Action::Unearth(hex) | Action::Unmount(hex) | Action::Unhoard(hex) => {
                 vec![Fact::HandsFree, Fact::Near(hex, 1)]
             }
@@ -680,6 +683,7 @@ impl Action {
             | Action::TakeDown(_)
             | Action::Unsoak(..)
             | Action::Hoard(..)
+            | Action::Line(_)
             | Action::Paint(_)
             | Action::Grease
             | Action::Unhoard(_)
@@ -786,6 +790,7 @@ impl Action {
             Action::Tale(_) => "сидеть за рассказом",
             Action::Unearth(_) | Action::Unhoard(_) => "раскапывать",
             Action::Hoard(..) => "закапывать",
+            Action::Line(_) => "выстилать корой",
             Action::Paint(_) => "расписывать",
             Action::Grease => "замешивать",
             Action::TakeDown(_) => "снимать",
@@ -940,6 +945,7 @@ impl Action {
             Action::Paint(canvas) => canvas.label().into(),
             Action::Grease => "краску на масле".into(),
             Action::Unhoard(_) => "закопанное".into(),
+            Action::Line(_) => "ямку".into(),
             Action::TakeDown(_) => "сушёные плоды".into(),
             Action::Unsoak(..) => "плоды из воды".into(),
             Action::Broach(_) | Action::Quaff(_) => "пенное".into(),
@@ -1231,7 +1237,7 @@ impl World {
             Goal::Soak(_) | Goal::Unsoak => self.soak_steps(s, goal)?,
             Goal::Steep(..) | Goal::Bend => self.supple_steps(s, goal)?,
             Goal::Paint(canvas) => self.paint_steps(s, canvas)?,
-            Goal::Hoard(_) | Goal::Unhoard(_) => vec![Fact::Done(self.hoard_step(s, goal)?)],
+            Goal::Hoard(_) | Goal::Unhoard(_) => self.hoard_steps(s, goal)?,
             Goal::Dump(hex) => {
                 let (item, n) = self.rot_to_dump(s)?;
                 vec![Fact::Done(Action::Put(item, n, Into::Soil(hex)))]
@@ -1415,7 +1421,11 @@ impl World {
                 let (spell, to) = s.spell?;
                 vec![Fact::Done(Action::Stray(spell, to))]
             }
-            Goal::Explore(item, hex) => vec![Fact::Done(Action::Search(item, hex))],
+            Goal::Explore(item, hex) => {
+                // Перед дорогой выкапывают гнилушку, которую вырастили сами.
+                let glow = self.glow_to_take(s).map(|h| Fact::Done(Action::Unhoard(h)));
+                glow.into_iter().chain([Fact::Done(Action::Search(item, hex))]).collect()
+            }
             Goal::Beckon(hex) => vec![Fact::Near(hex, 0), Fact::Done(Action::Beckon)],
             Goal::Rally(_) => vec![Fact::Done(Action::Rally)],
             Goal::Back(id) => vec![Fact::TorchLit, Fact::Done(Action::Cover(id))],

@@ -698,6 +698,12 @@ impl World {
                 }
                 if self.bury_hoard(i, item, n, hex) { Done } else { Failed }
             }
+            Action::Line(hex) => {
+                if !labour(work, crate::hoard::HOARD_TICKS) {
+                    return Going;
+                }
+                if self.line_pit(i, hex) { Done } else { Failed }
+            }
             Action::Unhoard(hex) => {
                 if !labour(work, crate::hoard::HOARD_TICKS) {
                     return Going;
@@ -1849,9 +1855,7 @@ impl World {
                 let trash = item.food().is_some_and(|f| self.worth_carrying(&self.settlers[i], f.kind) <= 0.0);
                 if let Item::Wood(cut) = item {
                     let logs = self.spend_logs(i, n, false);
-                    for (pile, n) in self.yard.woodpile[cut as usize].iter_mut().zip(logs) {
-                        *pile += n;
-                    }
+                    self.pile_up(cut, logs);
                 } else if !trash {
                     *self.stock_mut(item) += n;
                 }

@@ -799,6 +799,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::Sow(..)
             | Action::Sink(_)
             | Action::Hoard(..)
+            | Action::Line(_)
             | Action::Paint(_)
             | Action::Grease
             | Action::Unhoard(_)

@@ -405,6 +405,10 @@ pub enum Truth {
     EarthEats,
     /// Глина и уголь лежат в земле, какими были.
     EarthSpares,
+    /// Дерево в земле трухлявеет и светится.
+    EarthGlows,
+    /// Кора в земле не гниёт.
+    BarkLasts,
     /// Плод в земле держится дольше.
     EarthKeeps,
     /// Сок и сажа с пальцев остаются на вещи следом.
@@ -441,7 +445,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 88] = [
+    pub const VITAL: [Truth; 90] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -514,6 +518,8 @@ impl Truth {
         Truth::SuppleBark,
         Truth::EarthEats,
         Truth::EarthSpares,
+        Truth::EarthGlows,
+        Truth::BarkLasts,
         Truth::EarthKeeps,
         Truth::Marks,
         Truth::OilBinds,
@@ -657,6 +663,8 @@ impl Truth {
             Truth::SuppleBark => ("кора из воды", "гнётся и не трескается"),
             Truth::EarthEats => ("мех и трава в земле", "истлевают"),
             Truth::EarthSpares => ("глина и уголь в земле", "лежат, какими были"),
+            Truth::EarthGlows => ("дерево в земле", "трухлявеет и светится"),
+            Truth::BarkLasts => ("кора в земле", "не гниёт"),
             Truth::EarthKeeps => ("плод, зарытый в землю", "дольше не вянет"),
             Truth::Marks => ("цветная рука на вещи", "оставляет след"),
             Truth::OilBinds => ("краска с жиром", "вода её не берёт"),

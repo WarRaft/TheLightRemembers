@@ -609,6 +609,9 @@ impl View {
         for (hex, _) in world.tiles().filter(|(h, t)| t.glows() && world.light(*h) > 0.0) {
             tinted(hex.to_plane().into(), 0.9, produce::COLD.with_alpha(0.30 * breath));
         }
+        for h in world.hoards().iter().filter(|h| h.glowing() > 0.0 && world.light(h.pos) > 0.0) {
+            tinted(h.pos.to_plane().into(), 0.9, produce::COLD.with_alpha(0.35 * h.glowing() * breath));
+        }
         for s in world.settlers().iter().filter(|s| s.foxfire > 0 && s.torch == 0 && !world.is_safe(s.pos)) {
             tinted(self.body(s), 1.9, produce::COLD.with_alpha(0.75 * breath));
         }
@@ -813,6 +816,7 @@ impl View {
             Gift(&'a Offering),
             Bell(&'a tlr_sim::Bell),
             Hoard(&'a tlr_sim::Hoard),
+            Lining(Hex),
             Person(&'a Settler),
             Shade(&'a Shade),
         }
@@ -882,7 +886,10 @@ impl View {
         for o in world.offerings() {
             things.push((o.hex.to_plane().into(), Thing::Gift(o)));
         }
-        for h in world.hoards().iter().filter(|h| h.remembered() || world.loose_soil(h) > 0.0) {
+        for h in world.linings() {
+            things.push((Vec2::from(h.to_plane()) + vec2(0.0, -0.3), Thing::Lining(h)));
+        }
+        for h in world.hoards().iter().filter(|h| h.remembered() || world.loose_soil(h) > 0.0 || h.glowing() > 0.0) {
             things.push((Vec2::from(h.pos.to_plane()) + vec2(0.0, -0.3), Thing::Hoard(h)));
         }
         for b in world.bells() {
@@ -971,11 +978,20 @@ impl View {
                     let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
                     pen.trace(look.ink(), |pen| produce::pit(pen, fruit, look));
                 }
+                Thing::Lining(hex) => {
+                    let Some(top) = world.tile(hex).and_then(|t| t.top()) else { continue };
+                    let (look, pen) = (self.look(hex), Pen::new(camera.to_screen(hex.to_plane()), camera.zoom));
+                    pen.trace(look.ink(), |pen| produce::lined_pit(pen, top, look));
+                }
                 Thing::Hoard(h) => {
                     let Some(top) = world.tile(h.pos).and_then(|t| t.top()) else { continue };
                     let (look, pen) = (self.look(h.pos), Pen::new(camera.to_screen(h.pos.to_plane()), camera.zoom));
                     let loose = world.loose_soil(h);
+                    if h.lined() {
+                        pen.trace(look.ink(), |pen| produce::bark_edges(pen, look));
+                    }
                     pen.trace(look.ink(), |pen| produce::hoard(pen, top, loose, h.remembered(), look));
+                    produce::ground_glow(&pen, h.glowing());
                 }
                 Thing::Bell(b) => {
                     let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
@@ -2045,6 +2061,7 @@ impl View {
             | Action::Cull(_, h)
             | Action::Sink(h)
             | Action::Hoard(_, _, h)
+            | Action::Line(h)
             | Action::Paint(tlr_sim::Canvas::Seat(h) | tlr_sim::Canvas::Post(h))
             | Action::Unhoard(h)
             | Action::Rig(h)

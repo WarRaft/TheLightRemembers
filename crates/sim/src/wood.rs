@@ -271,6 +271,13 @@ impl World {
         spent
     }
 
+    /// Сложить дерево в общую кучу по породам.
+    pub(crate) fn pile_up(&mut self, cut: Cut, logs: Logs) {
+        for (pile, n) in self.yard.woodpile[cut as usize].iter_mut().zip(logs) {
+            *pile += n;
+        }
+    }
+
     /// Бросить поленья в огонь одно за другим, пока есть куда. Возвращает, сколько
     /// ушло и сколько это дало огня.
     pub(crate) fn kindle(&mut self, i: usize, cut: Cut, n: u32, space: f32) -> (u32, f32) {

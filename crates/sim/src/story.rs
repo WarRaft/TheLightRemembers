@@ -139,6 +139,12 @@ pub(crate) fn flop_script(aspect: Aspect, choice: u8) -> Script {
 /// О каких находках есть что рассказать. Об остальных говорят просто так, без истории.
 pub(crate) fn find_script(truth: Truth) -> Option<Script> {
     Some(match truth {
+        Truth::EarthGlows => script(
+            "Закопали полено, ждём…",
+            "Ночью гляжу: земля светится!",
+            "Копаю — горит и не жжётся!",
+            "Дерево в земле само засветится",
+        ),
         Truth::Foxfire => script(
             "Темно, ни огонька…",
             "Гляжу: бревно светится!",

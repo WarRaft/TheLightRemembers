@@ -433,9 +433,20 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
         if h.remembered() {
             lines.push(format!("Закопано: {} ×{}", h.item.label(), h.n));
             lines.extend(facts(world, &[Truth::EarthEats, Truth::EarthSpares, Truth::EarthKeeps]));
+            lines.extend(facts(world, &[Truth::EarthGlows, Truth::BarkLasts]));
+            if h.lined() {
+                lines.push("Ямка выстлана корой".into());
+            }
         } else if world.loose_soil(h) > 0.0 {
             lines.push("Земля рыхлая: здесь копали".into());
         }
+    }
+    if world.hoards().iter().any(|h| h.pos == hex && h.glowing() > 0.3) {
+        lines.push("Земля светится".into());
+    }
+    if world.lined_at(hex) {
+        lines.push("Пустая ямка, выстланная корой".into());
+        lines.extend(facts(world, &[Truth::BarkLasts]));
     }
     if world.still(hex) {
         lines.push("Вода стоячая, в ряске".into());

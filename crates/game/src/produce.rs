@@ -1466,6 +1466,20 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             soil::cube(pen, at + vec2(left, -0.05), 0.030, CLAY, look);
             soil::cube(pen, at + vec2(right, 0.0), 0.06, CLAY, look);
         }
+        // Полено под бугорком — и гнилушка.
+        Note::Truth(Truth::EarthGlows) => {
+            buried(pen, at + vec2(left, 0.0), look);
+            let ends = (at + vec2(left - 0.045, -0.055), at + vec2(left + 0.045, -0.035));
+            timber(pen, ends, 0.022, Cut::Billet, Color::new(0.42, 0.30, 0.20, 1.0), look);
+            foxfire(pen, at + vec2(right, 0.0), 0.06, 1.0, look);
+        }
+        Note::Truth(Truth::BarkLasts) => {
+            buried(pen, at + vec2(left, 0.0), look);
+            let bark = Color::new(0.42, 0.30, 0.20, 1.0);
+            let sheet = |x: f32, y: f32, half: f32| (at + vec2(x - half, y - 0.01), at + vec2(x + half, y + 0.01));
+            timber(pen, sheet(left, -0.045, 0.045), 0.035, Cut::Bark, bark, look);
+            timber(pen, sheet(right, 0.0, 0.07), 0.07, Cut::Bark, bark, look);
+        }
         Note::Truth(Truth::EarthKeeps) => {
             buried(pen, at + vec2(left, 0.0), look);
             fruit(pen, at + vec2(left, -0.05), 0.032, PLUM, look);
@@ -1856,6 +1870,70 @@ pub fn hoard(pen: &Pen, top: Cube, loose: f32, marked: bool, look: Look) {
     }
     if marked {
         pen.oval(vec2(0.24, -0.10), vec2(0.075, 0.055), look.paint(Color::new(0.62, 0.62, 0.60, 1.0)));
+    }
+}
+
+/// Холодный свет из трещин в земле. Светится сам, поэтому во тьме не темнеет.
+pub fn ground_glow(pen: &Pen, glow: f32) {
+    if glow <= 0.0 {
+        return;
+    }
+    let cracks =
+        [(-0.22, -0.02, -0.08, 0.05), (-0.08, 0.05, 0.06, 0.00), (0.06, 0.00, 0.20, 0.04), (-0.06, 0.04, 0.0, 0.12)];
+    for (x, y, u, v) in cracks {
+        pen.limb(vec2(x, y), vec2(u, v), 0.030, COLD.with_alpha(0.30 + 0.60 * glow));
+    }
+    for (x, y, r) in [(-0.16, 0.08, 0.030), (0.12, 0.09, 0.024), (0.26, -0.04, 0.020)] {
+        pen.dot(vec2(x, y), r, COLD.with_alpha(0.70 * glow));
+    }
+}
+
+const BARK_OUT: Color = Color::new(0.50, 0.36, 0.24, 1.0);
+const BARK_IN: Color = Color::new(0.80, 0.62, 0.42, 1.0);
+
+/// Края коры торчат из-под земли над выстланной ямкой.
+pub fn bark_edges(pen: &Pen, look: Look) {
+    let edges = [
+        [vec2(-0.20, -0.13), vec2(-0.27, 0.02), vec2(-0.41, 0.06), vec2(-0.40, -0.10)],
+        [vec2(0.16, -0.14), vec2(0.25, 0.00), vec2(0.39, 0.02), vec2(0.35, -0.13)],
+    ];
+    for edge in edges {
+        pen.shape(&edge, look.paint(BARK_IN));
+        // Наружу кора загнута тёмной стороной.
+        pen.shape(&[edge[1], edge[2], edge[2].lerp(edge[3], 0.4), edge[1].lerp(edge[0], 0.4)], look.paint(BARK_OUT));
+    }
+}
+
+/// Пустая ямка, выстланная корой: внутри темно, а рваные края коры отогнуты наружу.
+pub fn lined_pit(pen: &Pen, top: Cube, look: Look) {
+    let bare = blend(soil::color(top), Color::new(0.30, 0.20, 0.13, 1.0), 0.75);
+    pen.oval(vec2(-0.03, -0.03), vec2(0.47, 0.25), look.paint(bare));
+    // Вынутая земля лежит рядом.
+    pen.oval(vec2(0.42, 0.12), vec2(0.17, 0.12), look.paint(darker(bare, 0.88)));
+    pen.oval(vec2(0.0, 0.0), vec2(0.34, 0.17), look.paint(darker(bare, 0.35)));
+    // Лист лежит на ближней стенке, дальняя уходит в тень.
+    let sheet = [
+        vec2(-0.31, 0.03),
+        vec2(-0.16, -0.03),
+        vec2(0.14, -0.02),
+        vec2(0.31, 0.04),
+        vec2(0.23, -0.12),
+        vec2(-0.22, -0.13),
+    ];
+    pen.shape(&[sheet[0], sheet[1], sheet[5]], look.paint(darker(BARK_IN, 0.82)));
+    pen.shape(&[sheet[1], sheet[2], sheet[4], sheet[5]], look.paint(BARK_IN));
+    pen.shape(&[sheet[2], sheet[3], sheet[4]], look.paint(darker(BARK_IN, 0.90)));
+    let flaps = [
+        [vec2(-0.30, 0.05), vec2(-0.22, -0.13), vec2(-0.41, -0.17), vec2(-0.47, -0.02)],
+        [vec2(-0.17, -0.12), vec2(0.03, -0.13), vec2(0.06, -0.27), vec2(-0.21, -0.25)],
+        [vec2(0.10, -0.12), vec2(0.24, -0.11), vec2(0.34, -0.21), vec2(0.13, -0.24)],
+        [vec2(0.30, 0.05), vec2(0.26, -0.08), vec2(0.42, -0.10), vec2(0.45, 0.03)],
+    ];
+    for [a, b, c, d] in flaps {
+        pen.shape(&[a, b, c, d], look.paint(BARK_OUT));
+        // Чёрточки, как на бересте.
+        let mid = (a + b + c + d) / 4.0;
+        pen.limb(mid - vec2(0.045, 0.0), mid + vec2(0.035, 0.006), 0.016, look.paint(darker(BARK_OUT, 0.55)));
     }
 }
 

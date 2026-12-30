@@ -157,6 +157,7 @@ impl World {
                 | Action::Sow(..)
                 | Action::Unearth(_)
                 | Action::Hoard(..)
+                | Action::Line(_)
                 | Action::Unhoard(_)
         );
         if earthy {
