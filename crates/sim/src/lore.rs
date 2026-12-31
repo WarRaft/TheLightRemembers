@@ -449,13 +449,27 @@ pub enum Truth {
     BeastOwnGut,
     /// Еду, что лежит на виду, таскают.
     BeastSteals,
+    /// Щетина у роюна дыбом: сейчас бросится.
+    RooterBristles,
+    /// Он приходит на гнилое.
+    RooterRot,
+    /// Огня он боится.
+    RooterFire,
+    /// И шума тоже, если таков этот мир.
+    RooterDin,
+    /// Зря он не роет: там клад, плод или посаженное.
+    RooterFinds,
+    /// Взрыхлённая земля родит гуще.
+    LooseGrows,
+    /// За плетень ему не попасть.
+    Wattle,
 }
 
 impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 95] = [
+    pub const VITAL: [Truth; 102] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -551,6 +565,13 @@ impl Truth {
         Truth::BeastHoards,
         Truth::BeastSteals,
         Truth::BeastTastes,
+        Truth::RooterBristles,
+        Truth::RooterFire,
+        Truth::RooterDin,
+        Truth::RooterRot,
+        Truth::RooterFinds,
+        Truth::LooseGrows,
+        Truth::Wattle,
     ];
 
     /// Узнали, что ничего не выйдет.
@@ -582,6 +603,8 @@ impl Truth {
                 | Truth::Dries
                 | Truth::Brew
                 | Truth::Drum
+                | Truth::LooseGrows
+                | Truth::Wattle
                 | Truth::Yields(Tool::Hand, Thing::Cane)
                 | Truth::Burns(Fuel::Clay)
         )
@@ -703,6 +726,13 @@ impl Truth {
             Truth::BeastTastes => ("что ест зверёк", "то и нам годится"),
             Truth::BeastOwnGut => ("живот у зверька свой", "ему можно, а нам не всё"),
             Truth::BeastSteals => ("еда на виду", "её таскают"),
+            Truth::RooterBristles => ("щетина у зверя дыбом", "сейчас бросится"),
+            Truth::RooterRot => ("куча гнилого", "на неё приходит зверь с рылом"),
+            Truth::RooterFire => ("зверь с рылом", "боится огня"),
+            Truth::RooterDin => ("звон и стук", "пугают зверя с рылом"),
+            Truth::RooterFinds => ("где роет зверь", "там что-то есть"),
+            Truth::LooseGrows => ("рыхлая земля", "на ней растёт гуще"),
+            Truth::Wattle => ("плетень", "зверю его не перейти"),
         };
         (what.into(), how)
     }

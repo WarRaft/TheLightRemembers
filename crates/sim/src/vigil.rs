@@ -211,7 +211,12 @@ impl World {
         }
         let s = &mut self.settlers[i];
         s.boredom = (s.boredom - 8.0).max(0.0);
-        s.speech = Some((if scared { "Прочь от света!" } else { "Всё спокойно!" }, now + 25));
+        let line = match () {
+            _ if scared => "Прочь от света!",
+            _ if matches!(s.goal, Goal::Rout(_)) => "Кыш отсюда!",
+            _ => "Всё спокойно!",
+        };
+        s.speech = Some((line, now + 25));
     }
 
     // --- чары ---

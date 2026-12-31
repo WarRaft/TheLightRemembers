@@ -863,6 +863,9 @@ impl View {
             Beast(&'a Beast),
             Heap(&'a tlr_sim::rooter::Heap),
             Rut(&'a tlr_sim::rooter::Rut),
+            Tilth(Hex, f32),
+            /// Плетень: дальняя сторона или ближняя.
+            Fence(&'a tlr_sim::Fence, bool),
             Lair(Hex),
             Rooter(&'a Rooter),
             Person(&'a Settler),
@@ -962,6 +965,18 @@ impl View {
         for r in world.ruts() {
             // Комья лежат на земле: кто стоит на том же месте, тот перед ними.
             things.push((Vec2::from(r.pos.to_plane()) + vec2(0.0, -0.45), Thing::Rut(r)));
+        }
+        for (hex, tile) in world.tiles() {
+            let loose = world.crumbly(tile);
+            // Пока лежат комья из-под рыла, борозд под ними не видно.
+            if loose > 0.0 && world.ruts().iter().all(|r| r.pos != hex) {
+                things.push((Vec2::from(hex.to_plane()) + vec2(0.0, -0.46), Thing::Tilth(hex, loose)));
+            }
+        }
+        for f in world.fences() {
+            // Грядка внутри: дальние жерди за ней, ближние перед ней.
+            things.push((Vec2::from(f.pos.to_plane()) + vec2(0.0, -0.42), Thing::Fence(f, false)));
+            things.push((Vec2::from(f.pos.to_plane()) + vec2(0.0, 0.42), Thing::Fence(f, true)));
         }
         for r in world.rooters() {
             things.push((Vec2::from(r.home.to_plane()) + vec2(0.0, 0.06), Thing::Lair(r.home)));
@@ -1098,6 +1113,14 @@ impl View {
                 Thing::Rut(r) => {
                     let pen = Pen::new(camera.to_screen(r.pos.to_plane()), camera.zoom);
                     rooter::rut(&pen, r, world.loose_rut(r), self.look(r.pos));
+                }
+                Thing::Tilth(hex, loose) => {
+                    let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
+                    rooter::tilth(&pen, loose, self.look(hex));
+                }
+                Thing::Fence(f, front) => {
+                    let (look, pen) = (self.look(f.pos), Pen::new(camera.to_screen(f.pos.to_plane()), camera.zoom));
+                    pen.trace(look.ink(), |pen| rooter::fence(pen, front, world.frail(f), look));
                 }
                 Thing::Lair(hex) => {
                     let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
@@ -2193,6 +2216,8 @@ impl View {
             | Action::Craft(_, h)
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)
+            | Action::Till(h)
+            | Action::Fence(h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),
             Action::Eat(_)

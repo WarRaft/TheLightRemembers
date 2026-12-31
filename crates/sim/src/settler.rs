@@ -329,6 +329,12 @@ pub enum Goal {
     Lay(Hex),
     /// Посадить плод.
     Sow(Hex),
+    /// Взрыхлить землю палкой.
+    Till(Hex),
+    /// Поставить плетень вокруг грядки или ямы.
+    Fence(Hex),
+    /// Прогнать роюна огнём или стуком.
+    Rout(u32),
     /// Обложить костёр кирпичом.
     Line,
     /// Сложить печь.
@@ -529,6 +535,8 @@ impl Goal {
             | Goal::Inscribe(h)
             | Goal::Lay(h)
             | Goal::Sow(h)
+            | Goal::Till(h)
+            | Goal::Fence(h)
             | Goal::Raise(h)
             | Goal::Char(h)
             | Goal::Dump(h)
@@ -598,6 +606,8 @@ impl Goal {
                 | Goal::Mould
                 | Goal::Lay(_)
                 | Goal::Sow(_)
+                | Goal::Till(_)
+                | Goal::Fence(_)
                 | Goal::Line
                 | Goal::Raise(_)
                 | Goal::Char(_)
@@ -670,6 +680,9 @@ impl Goal {
             Goal::Mould => "слепить горшок",
             Goal::Lay(_) => "замостить землю",
             Goal::Sow(_) => "посадить плод",
+            Goal::Till(_) => "взрыхлить землю",
+            Goal::Fence(_) => "поставить плетень",
+            Goal::Rout(_) => "прогнать зверя",
             Goal::Line => "обложить костёр",
             Goal::Raise(_) => "сложить печь",
             Goal::Char(_) => "жечь дрова под землёй",

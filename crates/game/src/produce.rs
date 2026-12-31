@@ -1620,9 +1620,7 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             let e = at + vec2(right, 0.0);
             pen.dot(e, 0.05, paint(0.93, 0.76, 0.62));
             if *t == Truth::BeastOwnGut {
-                let red = paint(0.72, 0.12, 0.10);
-                pen.limb(e + vec2(-0.05, -0.05), e + vec2(0.05, 0.05), 0.024, red);
-                pen.limb(e + vec2(-0.05, 0.05), e + vec2(0.05, -0.05), 0.024, red);
+                struck(pen, e, look);
             }
         }
         // Горка плодов — и зверёк с одним из них.
@@ -1632,6 +1630,70 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             }
             crate::beast::badge(pen, at + vec2(right, 0.0), look);
             fruit(pen, at + vec2(right, -0.05), 0.026, PLUM, look);
+        }
+        // Рыло со вздыбленной щетиной — и сбитый с ног человек.
+        Note::Truth(Truth::RooterBristles) => {
+            crate::rooter::badge(pen, at + vec2(left, 0.0), true, look);
+            let skin = paint(0.93, 0.76, 0.62);
+            pen.limb(at + vec2(right - 0.05, -0.04), at + vec2(right + 0.03, -0.04), 0.040, paint(0.55, 0.40, 0.30));
+            pen.dot(at + vec2(right + 0.07, -0.035), 0.030, skin);
+        }
+        // Гнилой плод — и рыло.
+        Note::Truth(Truth::RooterRot) => {
+            for (x, y) in [(-0.035, -0.025), (0.035, -0.025), (0.0, 0.03)] {
+                pen.dot(at + vec2(left + x, y), 0.034, paint(0.36, 0.26, 0.18));
+                pen.dot(at + vec2(left + x + 0.008, y + 0.010), 0.014, paint(0.80, 0.86, 0.78));
+            }
+            crate::rooter::badge(pen, at + vec2(right, 0.0), false, look);
+        }
+        // Огонь — и перечёркнутое рыло.
+        Note::Truth(Truth::RooterFire) => {
+            let c = at + vec2(left, 0.0);
+            pen.dot(c, 0.045, paint(1.0, 0.50, 0.14));
+            pen.dot(c + vec2(0.0, 0.012), 0.024, paint(1.0, 0.88, 0.45));
+            crate::rooter::badge(pen, at + vec2(right, 0.0), false, look);
+            struck(pen, at + vec2(right, 0.0), look);
+        }
+        // Дуги звука — и перечёркнутое рыло.
+        Note::Truth(Truth::RooterDin) => {
+            pen.dot(at + vec2(left - 0.04, 0.0), 0.022, paint(0.85, 0.68, 0.30));
+            for r in [0.045, 0.080] {
+                let arc = |k: i32| at + vec2(left - 0.04, 0.0) + r * Vec2::from_angle(0.3 * k as f32);
+                (-3..3).for_each(|k| pen.limb(arc(k), arc(k + 1), 0.012, paint(0.85, 0.68, 0.30)));
+            }
+            crate::rooter::badge(pen, at + vec2(right, 0.0), false, look);
+            struck(pen, at + vec2(right, 0.0), look);
+        }
+        // Рыло — и плод под землёй.
+        Note::Truth(Truth::RooterFinds) => {
+            crate::rooter::badge(pen, at + vec2(left, 0.0), false, look);
+            buried(pen, at + vec2(right, 0.0), look);
+            fruit(pen, at + vec2(right, -0.05), 0.032, PLUM, look);
+        }
+        // Борозды — и густая трава.
+        Note::Truth(Truth::LooseGrows) => {
+            for y in [-0.04, 0.0, 0.04] {
+                pen.limb(at + vec2(left - 0.06, y), at + vec2(left + 0.06, y), 0.020, paint(0.30, 0.20, 0.13));
+            }
+            for x in [-0.05, -0.025, 0.0, 0.025, 0.05] {
+                let root = at + vec2(right + x, -0.05);
+                pen.limb(root, root + vec2(0.4 * x, 0.11), 0.016, paint(0.36, 0.62, 0.24));
+            }
+        }
+        // Росток за плетнём.
+        Note::Truth(Truth::Wattle) => {
+            let green = paint(0.36, 0.62, 0.24);
+            let c = at + vec2(left, 0.0);
+            pen.limb(c + vec2(0.0, -0.05), c + vec2(0.0, 0.05), 0.016, green);
+            pen.oval(c + vec2(0.025, 0.05), vec2(0.030, 0.014), green);
+            for y in [-0.045, -0.015] {
+                pen.limb(c + vec2(-0.07, y), c + vec2(0.07, y), 0.014, paint(0.60, 0.60, 0.30));
+            }
+            for x in [-0.06, 0.06] {
+                pen.limb(c + vec2(x, -0.065), c + vec2(x, 0.015), 0.018, paint(0.66, 0.68, 0.34));
+            }
+            crate::rooter::badge(pen, at + vec2(right, 0.0), false, look);
+            struck(pen, at + vec2(right, 0.0), look);
         }
         // Лампа, а над ней — глаза тени.
         Note::Truth(Truth::LampFrail) => {
@@ -1878,6 +1940,13 @@ pub fn pot_paint(pen: &Pen, at: Vec2, r: f32, paint: Option<Paint>, look: Look) 
 /// Перо, уменьшенное для знака.
 fn small(pen: &Pen, at: Vec2, k: f32) -> Pen {
     Pen { at: pen.to_screen(at), scale: pen.scale * k, ..*pen }
+}
+
+/// Красный крест поверх рисунка: этого не будет.
+fn struck(pen: &Pen, at: Vec2, look: Look) {
+    let red = look.paint(Color::new(0.72, 0.12, 0.10, 1.0));
+    pen.limb(at + vec2(-0.05, -0.05), at + vec2(0.05, 0.05), 0.024, red);
+    pen.limb(at + vec2(-0.05, 0.05), at + vec2(0.05, -0.05), 0.024, red);
 }
 
 /// Срез земли для знака: бугорок сверху, а под ним тёмная ямка для вещи.

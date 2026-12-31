@@ -176,7 +176,10 @@ fn rooter(world: &World, r: &Rooter) -> Lines {
         Temper::Calm => "Принюхивается",
     };
     let new = (!world.rooter_met()).then_some("Люди его ещё не видели");
-    [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect()
+    let mut lines: Lines = [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect();
+    let learnt = [Truth::RooterBristles, Truth::RooterFire, Truth::RooterDin, Truth::RooterRot, Truth::RooterFinds];
+    lines.extend(facts(world, &learnt));
+    lines
 }
 
 fn standing(world: &World, hex: Hex) -> Option<Lines> {
@@ -518,6 +521,20 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
             }
             .into(),
         );
+    }
+    if let Some(f) = world.fences().iter().find(|f| f.pos == hex) {
+        let who = world.name_of(f.by).unwrap_or("кто-то");
+        let state = if world.frail(f) > 0.75 {
+            "Плетень покосился"
+        } else {
+            "Плетень из бамбука"
+        };
+        lines.push(format!("{state}. Чья работа: {who}"));
+        lines.extend(facts(world, &[Truth::Wattle]));
+    }
+    if world.tile(hex).is_some_and(|t| world.crumbly(t) > 0.0) {
+        lines.push("Земля здесь рыхлая".into());
+        lines.extend(facts(world, &[Truth::LooseGrows]));
     }
     if let Some(h) = world.heaps().iter().find(|h| h.pos == hex) {
         lines.push(

@@ -337,7 +337,9 @@ impl World {
             return;
         }
         for h in self.hoards.iter().filter(|h| self.is_safe(h.pos) && h.pos.distance(self.yard.pos) <= 2 * REACH) {
-            if self.others_after(i, |g| g == Goal::Unhoard(h.pos)) == 0.0 && !self.built_on(h.pos) {
+            // Пока там роется зверь, подождут.
+            let free = !self.built_on(h.pos) && !self.rooter_near(h.pos);
+            if free && self.others_after(i, |g| g == Goal::Unhoard(h.pos)) == 0.0 {
                 options.extend(self.wish_to_dig(s, h).map(|score| (Goal::Unhoard(h.pos), score)));
             }
         }
@@ -571,6 +573,14 @@ impl World {
         self.settlers[i].speech = Some(("Земля рыхлая. Здесь копали!", self.tick + 50));
         self.hoards.iter_mut().filter(|h| h.pos == pos).for_each(|h| h.knows.push((id, false)));
         self.stats.spotted += 1;
+    }
+
+    /// Здесь что-то зарыто, хотя что, неизвестно. `false` — знал и раньше или пусто.
+    pub(crate) fn suspect_hoard(&mut self, i: usize, hex: Hex) -> bool {
+        let id = self.settlers[i].id;
+        let Some(h) = self.hoards.iter_mut().find(|h| h.pos == hex && h.known_to(id).is_none()) else { return false };
+        h.knows.push((id, false));
+        true
     }
 
     /// Копали землю и наткнулись. Найденное уносят в запас: руки заняты землёй.

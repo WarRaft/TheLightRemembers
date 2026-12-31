@@ -141,6 +141,10 @@ impl World {
         if matches!(goal, Goal::Yield(_)) {
             self.gives_way(i);
         }
+        if matches!(goal, Goal::Rout(_)) && self.settlers[i].goal != goal {
+            self.stats.rooter_routed += 1;
+            self.settlers[i].speech = Some(("Опять роется! А ну пошёл!", self.tick + 50));
+        }
         let s = &mut self.settlers[i];
         s.goal = goal;
         s.plan = plan;
@@ -406,6 +410,7 @@ impl World {
             self.weigh_tale(i, &mut options);
             self.weigh_soil(i, &mut options);
             self.weigh_garden(i, &mut options);
+            self.weigh_husbandry(i, &mut options);
             self.weigh_society(i, &mut options);
             self.weigh_care(i, &mut options);
             self.weigh_nursing(i, &mut options);
@@ -1216,7 +1221,7 @@ impl World {
         if ready < missing { 0.45 } else { 0.0 }
     }
 
-    /// Бамбук нужен на мебель и на мост через исхоженный брод, а пока никто не знает,
+    /// Бамбук нужен на мебель, на плетень и на мост через исхоженный брод, а пока никто не знает,
     /// на что он годен, — на пробу.
     fn cane_need(&self) -> f32 {
         let wise = self.settlers.iter().any(|s| self.lashes(s));
@@ -1230,6 +1235,7 @@ impl World {
             _ => 0.0,
         };
         let want = if wise && self.wants_bridge() { want + Deck::Cane.cost().1 as f32 } else { want };
+        let want = want + self.fence_need();
         if want == 0.0 {
             return 0.0;
         }

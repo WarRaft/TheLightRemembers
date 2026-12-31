@@ -189,7 +189,7 @@ impl Tile {
             None => Terrain::Floor,
         };
         (self.growth, self.crop, self.young, self.sown) = (0, None, false, false);
-        self.sower = None;
+        (self.sower, self.loosened) = (None, None);
     }
 
     /// Открытая земля: ничего не растёт и не лежит, кроме травы.

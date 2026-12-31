@@ -237,11 +237,18 @@ impl World {
     /// Куда вынести гнилое. Кто знает, что земля от него темнеет, несёт на грядку.
     fn midden(&self, s: &Settler) -> Option<Hex> {
         let wise = s.holds(Truth::Compost);
+        // Кто знает, кто приходит на гнилое, несёт его подальше: пусть роется там.
+        let lured = s.holds(Truth::RooterRot);
+        if let Some(far) = lured.then(|| self.far_midden()).flatten() {
+            return Some(far);
+        }
         let near = self.around_fire(HOME_RADIUS);
         let soil = |h: Hex| {
             let tile = self.tiles.get(&h).filter(|t| t.terrain.passable() && t.heap.is_empty())?;
             let top = tile.top().filter(|c| c.matter == Matter::Turf && c.grade < 2)?;
-            let bed = wise && tile.crop.is_some();
+            // Росток, к которому придёт зверь, гнилым не удобряют.
+            let safe = !lured || self.fenced(h) || tile.growth >= crate::rooter::ROOTED;
+            let bed = wise && tile.crop.is_some() && safe;
             let far = h.distance(self.yard.pos);
             (far >= 3 && self.is_safe(h) && !self.built_on(h)).then_some((bed, far, top.grade, h.q, h.r))
         };

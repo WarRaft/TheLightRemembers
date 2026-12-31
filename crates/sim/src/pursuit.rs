@@ -62,6 +62,8 @@ impl Pursuit {
             | Goal::Dress(_)
             | Goal::Mould
             | Goal::Lay(_)
+            | Goal::Till(_)
+            | Goal::Fence(_)
             | Goal::Line
             | Goal::Raise(_)
             | Goal::Dry

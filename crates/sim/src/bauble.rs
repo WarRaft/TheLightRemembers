@@ -131,10 +131,12 @@ impl World {
 
     /// Сколько бубенцов нужно этому двору, на взгляд человека.
     fn bells_wanted(&self, s: &Settler) -> usize {
+        // Ещё один — к грядке, если знают, что зверь пугается звона.
+        let bed = self.bed_to_ring(s).is_some() as usize;
         match () {
             _ if !s.holds(Truth::Rings) => 0,
-            _ if s.holds(Truth::BellGuards) => GUARDS,
-            _ => 1,
+            _ if s.holds(Truth::BellGuards) => GUARDS + bed,
+            _ => 1 + bed,
         }
     }
 
@@ -289,6 +291,10 @@ impl World {
         let edge = |h: &Hex| (HOME_RADIUS - 1..=HOME_RADIUS).contains(&h.distance(self.yard.pos));
         let apart = |h: Hex| self.yard.bells.iter().map(|b| b.pos.distance(h)).min().unwrap_or(0);
         let spots = self.reachable(s.pos, false).into_iter().filter(|(h, _)| self.vacant(*h));
+        if let Some(bed) = self.bed_to_ring(s) {
+            let beside = spots.filter(|(h, _)| h.distance(bed) <= CORD);
+            return beside.min_by_key(|&(h, d)| (h.distance(bed), d, h.q, h.r)).map(|x| x.0);
+        }
         spots.filter(|(h, _)| edge(h)).min_by_key(|&(h, d)| (std::cmp::Reverse(apart(h)), d, h.q, h.r)).map(|x| x.0)
     }
 
@@ -308,7 +314,7 @@ impl World {
         true
     }
 
-    /// Не задел ли кто верёвку. Свои её обходят, а тени и идущие под чарами её не замечают.
+    /// Не задел ли кто верёвку. Свои её обходят, а тени, роюн и идущие под чарами её не замечают.
     fn chime(&mut self) {
         if self.yard.bells.is_empty() {
             return;
@@ -325,12 +331,18 @@ impl World {
             let bell = self.yard.bells[k];
             let shade = self.shades.iter().position(|x| x.held.is_none() && x.pos.distance(bell.pos) <= CORD);
             let dreamer = self.settlers.iter().position(|s| s.spell.is_some() && s.pos.distance(bell.pos) <= CORD);
-            let touched = shade.is_some() || dreamer.is_some();
+            let up = |r: &crate::Rooter| r.temper != crate::Temper::Sleeps && r.pos.distance(bell.pos) <= CORD;
+            let rooter = self.rooters().iter().position(up);
+            let touched = shade.is_some() || dreamer.is_some() || rooter.is_some();
             self.yard.bells[k].touched = touched;
             let rested = bell.rang_at.is_none_or(|at| self.tick >= at + REST);
             if touched && !bell.touched && rested {
                 (self.yard.bells[k].rang_at, self.yard.bells[k].alarm) = (Some(self.tick), shade.is_some());
                 self.ring(bell.pos, shade, dreamer);
+                if let Some(k) = rooter {
+                    let at = self.rooters()[k].pos;
+                    self.rooter_hears(k, self.loudness(BELL_DIN, bell.pos, at));
+                }
             }
         }
     }

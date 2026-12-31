@@ -146,7 +146,8 @@ impl World {
             near.iter().filter(|n| self.tiles.get(n).is_some_and(|t| t.crop.is_some())).count()
         };
         // Кто не знает, чем хороша тёмная земля, на цвет не смотрит.
-        let key = |h: Hex| (if wise { grade(h) } else { 0 }, kin(h), h.q, h.r);
+        let loose = |h: Hex| s.holds(Truth::LooseGrows) && self.crumbly(&self.tiles[&h]) >= 0.5;
+        let key = |h: Hex| (if wise { grade(h) } else { 0 }, loose(h), kin(h), h.q, h.r);
         spots.copied().max_by_key(|&h| key(h)).map(|h| (h, grade(h)))
     }
 
@@ -180,7 +181,8 @@ impl World {
             return options.push((s.goal, 0.6));
         }
         let people = self.folk();
-        let tending = |g| matches!(g, Goal::Sow(_) | Goal::Lay(_) | Goal::Gather(Item::Cube(Matter::Turf), _));
+        let tending =
+            |g| matches!(g, Goal::Sow(_) | Goal::Till(_) | Goal::Lay(_) | Goal::Gather(Item::Cube(Matter::Turf), _));
         if s.carry.is_some() || self.is_high() || self.others_after(i, tending) > 0.0 {
             return;
         }
@@ -212,6 +214,9 @@ impl World {
             if let Some((d, q, r)) = self.darker_soil(i, Thing::Turf, Some(grade)).filter(|spot| spot.0 <= 15) {
                 return options.push((Goal::Gather(Item::Cube(Matter::Turf), Hex::new(q, r)), 0.40 - 0.01 * d as f32));
             }
+        }
+        if self.tills(s, hex) {
+            return options.push((Goal::Till(hex), 0.41));
         }
         options.push((Goal::Sow(hex), 0.40));
     }

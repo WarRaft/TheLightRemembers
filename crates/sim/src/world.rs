@@ -74,6 +74,8 @@ pub struct Tile {
     pub(crate) crossings: u32,
     /// Лежащее бревно истлело и светится в темноте.
     pub(crate) foxfire: bool,
+    /// Когда землю здесь взрыхлили, палкой или рылом.
+    pub(crate) loosened: Option<u64>,
     /// Приметная трава, которая поднимается здесь вместе с обычной.
     pub(crate) sprig: Option<crate::Herb>,
 }
@@ -400,6 +402,16 @@ pub struct Stats {
     pub rooter_yields: u32,
     /// Сколько раз он сменил лёжку.
     pub rooter_moves: u32,
+    /// Сколько раз о броске предупредили криком, сколько раз он испугался шума, сколько раз его пошли гнать,
+    /// сколько раз по нему нашли чужой клад и сколько раз он упёрся в плетень.
+    pub rooter_cried: u32,
+    pub rooter_startled: u32,
+    pub rooter_routed: u32,
+    pub rooter_shown: u32,
+    pub rooter_thwarted: u32,
+    /// Сколько раз рыхлили землю и сколько плетней связали.
+    pub tilled: u32,
+    pub fences: u32,
     /// Сколько раз заметили рыхлую землю и нашли чужое, достали спрятанное для других, обиделись на спрятанное.
     pub spotted: u32,
     pub treasures: u32,
@@ -494,6 +506,8 @@ pub struct World {
     pub(crate) sites: Vec<Hex>,
     /// Закопанное.
     pub(crate) hoards: Vec<crate::Hoard>,
+    /// Плетни вокруг грядок.
+    pub(crate) fences: Vec<crate::Fence>,
     pub(crate) fauna: crate::beast::Fauna,
     /// Пустые ямки, выстланные корой.
     pub(crate) linings: Vec<(Hex, crate::wood::Logs)>,
@@ -619,6 +633,7 @@ impl World {
                 bridge: None,
                 crossings: 0,
                 foxfire: false,
+                loosened: None,
                 sprig: None,
             };
             tile.surface();
@@ -635,6 +650,7 @@ impl World {
             lamps: vec![Lamp { pos: Hex::ORIGIN, fuel: 30.0, oil: false, fire: true }],
             sites: Vec::new(),
             hoards: Vec::new(),
+            fences: Vec::new(),
             fauna: Default::default(),
             linings: Vec::new(),
             spurned: Vec::new(),
@@ -972,6 +988,7 @@ impl World {
                     bridge: None,
                     crossings: 0,
                     foxfire,
+                    loosened: None,
                     sprig: crate::herb::sprout(seed, roll),
                 };
                 if open {
@@ -992,6 +1009,7 @@ impl World {
         let built: HexSet = (self.lamps.iter().filter(|l| l.pos != Hex::ORIGIN).map(|l| l.pos))
             .chain(self.sites.iter().copied())
             .chain(self.hoards.iter().map(|h| h.pos))
+            .chain(self.fences.iter().map(|f| f.pos))
             .chain(self.yards().flat_map(|y| y.kiln.iter().map(|k| k.pos).chain(y.mound.iter().map(|m| m.pos))))
             .collect();
         let (mut eaten, mut rich) = (Vec::new(), 0);
@@ -1029,15 +1047,18 @@ impl World {
     }
 
     /// Растительность живёт только на свету.
-    fn grow(&mut self) {
+    pub(crate) fn grow(&mut self) {
         let mut ripe = Vec::new();
+        let (helps, lasts) = (self.law(crate::odds::Law::TilthHelps), self.law(crate::odds::Law::TilthLasts));
         for hex in self.light.keys() {
             let Some(tile) = self.tiles.get_mut(hex) else {
                 continue;
             };
             let roll = noise::hash(self.seed ^ 7, hex.q as i64, hex.r as i64, self.tick as i64);
             // На средней земле — раз в столько тиков, на жирной чаще.
-            let vigour = self.earth.vigour(tile);
+            // На рыхлой земле всё растёт быстрее, пока она не слежится.
+            tile.loosened = tile.loosened.filter(|at| ((self.tick - at) as f32) < lasts);
+            let vigour = self.earth.vigour(tile) * if tile.loosened.is_some() { helps } else { 1.0 };
             let thrives = |pause: u64| ((roll % (1_000 * pause)) as f32) < 1_000.0 * vigour;
             match tile.terrain {
                 Terrain::Grass | Terrain::Bush | Terrain::Tree if tile.growth < GROWTH_MAX && tile.crop.is_some() => {
@@ -1719,7 +1740,8 @@ mod tests {
         world.yard.cubes[turf(2).index()] = 6;
         world.toggle_chore(to, Chore::Fill);
         until(&mut world, 3_000, "уложено", |w| w.chores.is_empty());
-        assert_eq!(world.tiles[&to].top(), Some(turf(2)));
+        // Мостят тем, чего не жаль: какого сорта земля, решает тот, кто укладывал.
+        assert_eq!(world.tiles[&to].top().map(|c| c.matter), Some(Matter::Turf));
         // Повторная просьба отменяет первую, а на костре не копают.
         world.toggle_chore(to, Chore::Dig);
         world.toggle_chore(to, Chore::Dig);

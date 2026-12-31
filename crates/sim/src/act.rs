@@ -572,6 +572,18 @@ impl World {
                 }
                 if self.ask_encore(i, id) { Done } else { Failed }
             }
+            Action::Till(hex) => {
+                if !labour(work, crate::husbandry::TILL_TICKS) {
+                    return Going;
+                }
+                if self.till(i, hex) { Done } else { Failed }
+            }
+            Action::Fence(hex) => {
+                if !labour(work, crate::husbandry::FENCE_TICKS) {
+                    return Going;
+                }
+                if self.fence(i, hex) { Done } else { Failed }
+            }
             Action::Coax(id) => match self.coax(i, id, work) {
                 None => Going,
                 Some(true) => Done,

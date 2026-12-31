@@ -801,6 +801,8 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::PickUp(_)
             | Action::Lay(..)
             | Action::Sow(..)
+            | Action::Till(_)
+            | Action::Fence(_)
             | Action::Sink(_)
             | Action::Hoard(..)
             | Action::Line(_)

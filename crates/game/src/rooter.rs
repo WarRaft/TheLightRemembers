@@ -73,6 +73,78 @@ pub fn rut(pen: &Pen, rut: &Rut, loose: f32, look: Look) {
     }
 }
 
+/// Взрыхлённая земля: голое пятно в бороздах от палки. Слёживаясь, зарастает и бледнеет.
+pub fn tilth(pen: &Pen, loose: f32, look: Look) {
+    let fade = (1.6 * loose).min(1.0);
+    let tone = |k: f32, a: f32| look.paint(darker(SOIL, k)).with_alpha(a * fade);
+    // Край неровный: пятно из нескольких пятен.
+    for (x, y, w, h) in [(0.0, -0.05, 0.47, 0.25), (-0.18, 0.05, 0.27, 0.19), (0.20, -0.13, 0.27, 0.18)] {
+        pen.oval(vec2(x, y), vec2(w, h), tone(0.92, 1.0));
+    }
+    for (y, from, to) in [(0.13, -0.32, 0.18), (0.03, -0.38, 0.36), (-0.08, -0.38, 0.40), (-0.19, -0.26, 0.36)] {
+        pen.limb(vec2(from, y), vec2(to, y - 0.015), 0.040, tone(0.62, 0.9));
+        pen.limb(vec2(from + 0.02, y + 0.034), vec2(to - 0.02, y + 0.019), 0.022, tone(1.25, 0.9));
+    }
+}
+
+/// Плетень по краю гекса: колья и переплетённые жерди. Старый клонится и сереет.
+pub fn fence(pen: &Pen, front: bool, frail: f32, look: Look) {
+    let fresh = Color::new(0.66, 0.68, 0.34, 1.0);
+    let old = Color::new(0.50, 0.46, 0.38, 1.0);
+    let mix = |k: f32| {
+        let blend = |a: f32, b: f32| (a + (b - a) * frail) * k;
+        look.paint(Color::new(blend(fresh.r, old.r), blend(fresh.g, old.g), blend(fresh.b, old.b), 1.0))
+    };
+    let side = if front { -1.0 } else { 1.0 };
+    // Углы гекса, сплющенные как вся земля, с дальней или ближней стороны.
+    let rim =
+        [vec2(-0.50, 0.0), vec2(-0.44, 0.22 * side), vec2(0.0, 0.40 * side), vec2(0.44, 0.22 * side), vec2(0.50, 0.0)];
+    let point = |t: f32| {
+        let at = (t * 4.0).min(3.999);
+        rim[at as usize].lerp(rim[at as usize + 1], at.fract())
+    };
+    let tall = 0.27;
+    let lean = |k: i32| 0.07 * frail * ((k * 5 % 3) - 1) as f32;
+    for (row, h) in [0.07, 0.14, 0.21].into_iter().enumerate() {
+        for k in 0..8 {
+            let (a, b) = (point(k as f32 / 8.0), point((k + 1) as f32 / 8.0));
+            // Жердь идёт то перед колом, то за ним.
+            let wave = |k: i32| 0.012 * if (k + row as i32) % 2 == 0 { 1.0 } else { -1.0 };
+            let up = |k: i32| vec2(lean(k) * h / tall, h + wave(k));
+            pen.limb(a + up(k), b + up(k + 1), 0.036, mix(if (k + row as i32) % 2 == 0 { 0.86 } else { 0.72 }));
+        }
+    }
+    for k in (0..=8).step_by(2) {
+        let foot = point(k as f32 / 8.0);
+        pen.limb(foot, foot + vec2(lean(k), tall), 0.042, mix(1.0));
+        pen.dot(foot + vec2(lean(k), tall), 0.020, mix(1.2));
+    }
+}
+
+/// Рыло для знака на доске: пятак и два клыка. Окраса нет, он у каждого мира свой.
+pub fn badge(pen: &Pen, at: Vec2, angry: bool, look: Look) {
+    let fur = coat(0.0).0;
+    if angry {
+        for x in [-0.045, -0.022, 0.0, 0.022, 0.045] {
+            let root = at + vec2(x, 0.035);
+            pen.limb(root, root + vec2(0.6 * x, 0.052), 0.014, look.paint(darker(fur, 0.6)));
+        }
+    } else {
+        for x in [-0.044, 0.044] {
+            pen.dot(at + vec2(x, 0.042), 0.020, look.paint(darker(fur, 0.7)));
+        }
+    }
+    pen.oval(at, vec2(0.060, 0.055), look.paint(fur));
+    for x in [-0.030, 0.030] {
+        pen.limb(at + vec2(x, -0.034), at + vec2(1.25 * x, -0.008), 0.012, look.paint(TUSK));
+        pen.dot(at + vec2(0.8 * x, 0.018), 0.009, look.paint(DARK));
+    }
+    pen.oval(at + vec2(0.0, -0.022), vec2(0.026, 0.019), look.paint(SNOUT));
+    for x in [-0.010, 0.010] {
+        pen.dot(at + vec2(x, -0.022), 0.005, look.paint(DARK));
+    }
+}
+
 /// Куча гнили: видно, что за плоды, сколько их и как давно лежат.
 pub fn heap(pen: &Pen, heap: &Heap, mould: f32, look: Look) {
     let spots = [(-0.16, 0.0), (0.02, -0.03), (0.19, 0.0), (-0.08, 0.10), (0.11, 0.10), (0.02, 0.19)];

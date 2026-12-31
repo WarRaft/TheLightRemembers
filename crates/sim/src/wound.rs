@@ -155,6 +155,7 @@ impl World {
             Action::Extract(_, Thing::Clay | Thing::Turf, _)
                 | Action::Lay(Matter::Clay | Matter::Turf, ..)
                 | Action::Sow(..)
+                | Action::Till(_)
                 | Action::Unearth(_)
                 | Action::Hoard(..)
                 | Action::Line(_)
