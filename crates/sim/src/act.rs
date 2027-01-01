@@ -579,11 +579,11 @@ impl World {
                 }
                 if self.till(i, hex) { Done } else { Failed }
             }
-            Action::Fence(hex) => {
+            Action::Fence(hex, cane) => {
                 if !labour(work, crate::husbandry::FENCE_TICKS) {
                     return Going;
                 }
-                if self.fence(i, hex) { Done } else { Failed }
+                if self.fence(i, hex, cane) { Done } else { Failed }
             }
             Action::Bait(hex) => {
                 if !labour(work, crate::neighbour::BAIT_TICKS) {

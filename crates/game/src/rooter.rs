@@ -90,8 +90,8 @@ pub fn tilth(pen: &Pen, loose: f32, look: Look) {
 }
 
 /// Плетень по краю гекса: колья и переплетённые жерди. Старый клонится и сереет.
-pub fn fence(pen: &Pen, front: bool, frail: f32, look: Look) {
-    let fresh = Color::new(0.66, 0.68, 0.34, 1.0);
+pub fn fence(pen: &Pen, front: bool, (frail, cane): (f32, bool), look: Look) {
+    let fresh = if cane { Color::new(0.66, 0.68, 0.34, 1.0) } else { Color::new(0.56, 0.39, 0.24, 1.0) };
     let old = Color::new(0.50, 0.46, 0.38, 1.0);
     let mix = |k: f32| {
         let blend = |a: f32, b: f32| (a + (b - a) * frail) * k;
@@ -119,6 +119,11 @@ pub fn fence(pen: &Pen, front: bool, frail: f32, look: Look) {
     for k in (0..=8).step_by(2) {
         let foot = point(k as f32 / 8.0);
         pen.limb(foot, foot + vec2(lean(k), tall), 0.042, mix(1.0));
+        if !cane {
+            // На ветке остался сучок.
+            let knot = foot + vec2(lean(k) * 0.8, 0.8 * tall);
+            pen.limb(knot, knot + vec2(if k % 4 == 0 { 0.055 } else { -0.055 }, 0.050), 0.020, mix(0.9));
+        }
         pen.dot(foot + vec2(lean(k), tall), 0.020, mix(1.2));
     }
 }

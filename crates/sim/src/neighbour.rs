@@ -14,7 +14,7 @@ use crate::odds::Law;
 use crate::ring::{FROM_PALM, STROKED};
 use crate::rooter::{Heap, Rooter, Temper};
 use crate::settler::Trait;
-use crate::society::{Deed, IN_SIGHT};
+use crate::society::{Deed, IN_SIGHT, OFFENCE};
 use crate::tale::Outcome;
 use crate::{Fruit, Goal, Hex, Item, Settler, World};
 
@@ -180,7 +180,8 @@ impl World {
         // Одному он просто нравится, другой рассчитывает: сытый не пойдёт рыть посаженное.
         let drawn = [Trait::Kind, Trait::Curious, Trait::Cheerful].into_iter().any(|t| s.is(t));
         let fond = (drawn || s.loneliness > LONELY) && s.rooter_bias > SOURED && !self.recalls_hunger(s);
-        let sly = s.holds(Truth::RooterFinds) && self.treasured().next().is_some();
+        // Кому прикормка не по душе, тот не станет и хитрить.
+        let sly = s.holds(Truth::RooterFinds) && s.verdict(Deed::Fatten) > OFFENCE && self.treasured().next().is_some();
         let friend = self.rooters().iter().any(|r| r.trusts(s.id));
         if !fond && !sly && !friend || self.bait_for(s).is_none() {
             return;
@@ -219,7 +220,7 @@ impl World {
         self.stats.rooter_baits += 1;
         let who = if self.rooter_named() { "роюна" } else { "зверя" };
         self.log(format!("{name}: угощение для {who} в стороне от двора"));
-        self.deed(i, Deed::Fatten, None);
+        self.rooter_deed(i, Deed::Fatten);
         true
     }
 
@@ -291,7 +292,7 @@ impl World {
                 self.stats.rooter_hand += 1;
                 self.touch_rooter(k, i, FROM_PALM);
                 self.grow_fond(k, me);
-                self.deed(i, Deed::Fatten, None);
+                self.rooter_deed(i, Deed::Fatten);
             }
         }
         *work += 1;
@@ -327,7 +328,7 @@ impl World {
             let s = &self.settlers[i];
             if s.goal == Goal::Rout(id) && s.pos.distance(at) <= range {
                 self.fauna.rooters.all[k].warm(s.id, -harm);
-                self.deed(i, Deed::Rout, None);
+                self.rooter_deed(i, Deed::Rout);
             }
         }
     }
@@ -367,14 +368,50 @@ impl World {
         self.settlers[i].speech = Some((line, now + 60));
         let score = 1.5 * self.settlers[i].verdict(deed);
         self.judge(i, by, deed, score, None, false);
+        // Упрёк сказан вслух, и слышали его все.
+        self.recur(i, deed);
     }
 
-    /// Уговорились не бросать гниль у двора, а её опять тут свалили.
+    /// Свалили гниль у двора. Кто знает, кого она приманит, тому это не по душе и без уговора.
     pub(crate) fn litter_by_yard(&mut self, i: usize, hex: Hex) {
         let close = hex.distance(self.yard.pos) <= HOME_RADIUS + 1;
-        if self.rules().contains(&Deed::Litter) && close {
-            self.deed(i, Deed::Litter, None);
+        if !close {
+            return;
         }
+        self.rooter_deed(i, Deed::Litter);
+    }
+
+    /// Сделал при людях то, из-за чего о звере спорят. Кого это задело сильнее всех, тот говорит сразу,
+    /// не дожидаясь беды, и из таких слов вырастает уговор, как и из ссор.
+    fn rooter_deed(&mut self, i: usize, deed: Deed) {
+        let (by, pos) = (self.settlers[i].id, self.settlers[i].pos);
+        let settled = self.rules().contains(&deed);
+        // Гниль у двора не по душе лишь тому, кто знает, кого она приманит.
+        let minds = |s: &Settler| {
+            s.id != by && s.verdict(deed) <= OFFENCE && (deed != Deed::Litter || s.holds(Truth::RooterRot))
+        };
+        let mut upset = self.beast_watchers(pos, |_| IN_SIGHT);
+        upset.retain(|&w| minds(&self.settlers[w]));
+        if settled || deed != Deed::Litter {
+            self.deed(i, deed, None);
+        } else {
+            for &w in &upset {
+                let score = self.settlers[w].verdict(deed);
+                self.judge(w, by, deed, score, None, false);
+            }
+        }
+        let worst = |&w: &usize| (self.settlers[w].verdict(deed), self.settlers[w].id);
+        let first =
+            upset.into_iter().min_by(|a, b| worst(a).partial_cmp(&worst(b)).unwrap_or(std::cmp::Ordering::Equal));
+        let Some(w) = first.filter(|_| !settled) else { return };
+        let line = match deed {
+            Deed::Fatten => "Зря ты его приваживаешь!",
+            Deed::Litter => "Не бросай тут гниль, придёт ведь!",
+            _ => "Да оставь ты его, он смирный!",
+        };
+        self.settlers[w].speech = Some((line, self.tick + 60));
+        self.stats.rooter_objected += 1;
+        self.recur(w, deed);
     }
 
     /// Угощение со временем гниёт, а привычка и обида без повода слабеют.
@@ -600,5 +637,48 @@ mod tests {
         world.tick -= world.tick % 100;
         world.tend_neighbours();
         assert!(world.baits().is_empty() && world.heaped(Hex::new(3, 2)));
+    }
+
+    #[test]
+    fn who_knows_what_rot_draws_minds_it_by_the_yard_even_without_a_pact() {
+        let blames = |truths: &[Truth], at: Hex| {
+            let (mut world, item) = fed_yard();
+            let other = join(&mut world, Hex::new(1, 1));
+            truths.iter().for_each(|&t| world.witness(0, t));
+            (world.settlers[0].pos, world.settlers[0].speech) = (Hex::new(1, 0), None);
+            let score = world.settlers[0].verdict(Deed::Litter);
+            assert!(world.heap_up(other, at, item, 2));
+            (score, world.settlers[0].grudges.iter().any(|g| g.deed == Deed::Litter))
+        };
+        let close = Hex::new(2, 1);
+        assert!(!blames(&[], close).1, "не знает, кого она приманит");
+        let (score, minds) = blames(&[Truth::RooterRot, Truth::RooterFinds], close);
+        assert_eq!(minds, score <= OFFENCE);
+        assert!(score < blames(&[Truth::RooterRot], close).0, "роет посаженное — хуже вдвойне");
+        let far = Hex::new(HOME_RADIUS as i32 + 2, 0);
+        assert!(!blames(&[Truth::RooterRot, Truth::RooterFinds], far).1, "за двором пусть лежит");
+    }
+
+    #[test]
+    fn who_fears_for_the_beds_objects_aloud_and_it_grows_into_a_pact() {
+        let (mut world, item) = fed_yard();
+        let giver = join(&mut world, Hex::new(1, 1));
+        let third = join(&mut world, Hex::new(1, -1));
+        for i in [0, third] {
+            world.witness(i, Truth::RooterFinds);
+            (world.settlers[i].rooter_bias, world.settlers[i].pos) = (-1.0, Hex::new(1, 0));
+            assert!(world.settlers[i].verdict(Deed::Fatten) <= OFFENCE);
+        }
+        let mut times = 0;
+        while !world.rules().contains(&Deed::Fatten) {
+            world.settlers[giver].carry = Some((item, 1));
+            (world.settlers[0].speech, world.settlers[third].speech) = (None, None);
+            assert!(world.lay_bait(giver, Hex::new(2, 0)));
+            assert!([0, third].iter().any(|&i| world.settlers[i].speech.is_some()), "молчать не станут");
+            times += 1;
+            assert!(times < 6);
+        }
+        assert!(times > 1, "с первого раза не договариваются");
+        assert_eq!(world.stats.rooter_objected, times);
     }
 }

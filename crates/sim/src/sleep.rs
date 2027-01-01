@@ -66,7 +66,7 @@ impl Action {
             Action::Talk(..)
             | Action::Tale(_)
             | Action::Shoo(_)
-            | Action::Fence(_)
+            | Action::Fence(..)
             | Action::Bind
             | Action::Whittle
             | Action::Stretch

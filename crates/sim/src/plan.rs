@@ -184,7 +184,7 @@ pub enum Action {
     Sow(Fruit, Hex),
     /// Взрыхлить палкой и огородить.
     Till(Hex),
-    Fence(Hex),
+    Fence(Hex, bool),
     /// Положить роюну угощение и почесать ему бок.
     Bait(Hex),
     Scratch(u32),
@@ -467,9 +467,9 @@ impl Sketch<'_> {
                 self.rope = false;
             }
             Action::Rig(_) => self.rope = false,
-            Action::Fence(_) => {
-                self.spend(crate::husbandry::FENCE_CANE);
-                self.rope = false;
+            Action::Fence(_, cane) => {
+                self.spend(crate::husbandry::FENCE_POLES);
+                self.rope &= !cane;
             }
             Action::Bait(_) => self.carry = None,
             Action::Cast(_) => self.soft = false,
@@ -625,8 +625,9 @@ impl Action {
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
             Action::Bait(hex) => vec![Fact::Near(hex, 1)],
             Action::Till(hex) => vec![Fact::HandsFree, Fact::Armed(Tool::Stick), Fact::Near(hex, 1)],
-            Action::Fence(hex) => {
-                vec![Fact::Roped, Fact::Holding(Item::Cane, crate::husbandry::FENCE_CANE), Fact::Near(hex, 1)]
+            Action::Fence(hex, cane) => {
+                let poles = Fact::Holding(crate::husbandry::fence_item(cane), crate::husbandry::FENCE_POLES);
+                cane.then_some(Fact::Roped).into_iter().chain([poles, Fact::Near(hex, 1)]).collect()
             }
             Action::Bake(n) => vec![Fact::Hot, Fact::Holding(CLAY, n), by_fire],
             Action::Harden => vec![Fact::HandsFree, Fact::Fired, Fact::ByForge],
@@ -716,7 +717,7 @@ impl Action {
             | Action::Lay(..)
             | Action::Sow(..)
             | Action::Till(_)
-            | Action::Fence(_)
+            | Action::Fence(..)
             | Action::Bait(_)
             | Action::Bake(_)
             | Action::Forge
@@ -828,7 +829,7 @@ impl Action {
             Action::Lay(..) => "укладывать",
             Action::Sow(..) => "сажать",
             Action::Till(_) => "рыхлить",
-            Action::Fence(_) => "плести",
+            Action::Fence(..) => "плести",
             Action::Bait(_) => "положить",
             Action::Scratch(_) => "чесать",
             Action::Bake(_) => "обжигать",
@@ -959,7 +960,7 @@ impl Action {
             Action::Lay(matter, n, _) => format!("{} ×{n}", matter.label()),
             Action::Sow(fruit, _) => Item::Fruit(fruit).label(),
             Action::Till(_) => "землю".into(),
-            Action::Fence(_) => "плетень".into(),
+            Action::Fence(..) => "плетень".into(),
             Action::Bait(_) => "угощение зверю".into(),
             Action::Scratch(_) => "зверю бок".into(),
             Action::Bake(_) => "глину".into(),
@@ -1245,7 +1246,7 @@ impl World {
                 vec![Fact::Done(Action::Lay(matter, n, hex))]
             }
             Goal::Till(hex) => vec![Fact::Done(Action::Till(hex))],
-            Goal::Fence(hex) => vec![Fact::Done(Action::Fence(hex))],
+            Goal::Fence(hex) => vec![Fact::Done(Action::Fence(hex, self.fence_of_cane(s)))],
             Goal::Bait(id) => {
                 let (item, n) = self.bait_for(s)?;
                 vec![Fact::Holding(item, n), Fact::Done(Action::Bait(self.bait_spot(id)?))]

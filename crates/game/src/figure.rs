@@ -814,7 +814,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::Lay(..)
             | Action::Sow(..)
             | Action::Till(_)
-            | Action::Fence(_)
+            | Action::Fence(..)
             | Action::Bait(_)
             | Action::Sink(_)
             | Action::Hoard(..)

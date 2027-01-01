@@ -1136,7 +1136,7 @@ impl View {
                 }
                 Thing::Fence(f, front) => {
                     let (look, pen) = (self.look(f.pos), Pen::new(camera.to_screen(f.pos.to_plane()), camera.zoom));
-                    pen.trace(look.ink(), |pen| rooter::fence(pen, front, world.frail(f), look));
+                    pen.trace(look.ink(), |pen| rooter::fence(pen, front, (world.frail(f), f.cane), look));
                 }
                 Thing::Lair(hex) => {
                     let pen = Pen::new(camera.to_screen(hex.to_plane()), camera.zoom);
@@ -2238,7 +2238,7 @@ impl View {
             | Action::Lay(_, _, h)
             | Action::Sow(_, h)
             | Action::Till(h)
-            | Action::Fence(h)
+            | Action::Fence(h, _)
             | Action::Bait(h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),

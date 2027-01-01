@@ -232,7 +232,9 @@ pub struct Grudge {
 }
 
 /// Слабее этого недовольство проходит само, не став обидой.
-const OFFENCE: f32 = -5.0;
+pub(crate) const OFFENCE: f32 = -5.0;
+/// Насколько хуже осторожный судит о том, что приманивает зверя, раз тот роет посаженное.
+const DUG_UP: f32 = 4.0;
 const PRAISE: f32 = 3.0;
 const FORGOTTEN: f32 = 2.0;
 const COOL_TICKS: u64 = 2_400;
@@ -273,11 +275,17 @@ impl Settler {
             // О зверьке судят и по тому, что с ним пережито: ел с руки или таскал запас, пока люди голодали.
             Deed::Pamper => 6.0 * self.beast_bias - if self.lean_at.is_some() { 3.0 } else { 0.0 },
             Deed::Shoo => -6.0 * self.beast_bias,
-            Deed::Fatten => 6.0 * self.rooter_bias,
+            // Кто знает, что он роет посаженное, боится его привадить, и осторожный сильнее прочих.
+            Deed::Fatten => 6.0 * self.rooter_bias - self.fears_digging(),
+            Deed::Litter => -self.fears_digging(),
             Deed::Rout => -6.0 * self.rooter_bias,
             _ => 0.0,
         };
         lived + deed.judgement().marks.iter().map(|&(v, mark)| mark * self.cares(v)).sum::<f32>()
+    }
+
+    fn fears_digging(&self) -> f32 {
+        if self.holds(crate::Truth::RooterFinds) { DUG_UP * self.cares(Value::Safety) } else { 0.0 }
     }
 
     /// Сколько обид на этого человека ещё болит.

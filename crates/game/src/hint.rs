@@ -546,6 +546,8 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
         let who = world.name_of(f.by).unwrap_or("кто-то");
         let state = if world.frail(f) > 0.75 {
             "Плетень покосился"
+        } else if !f.cane {
+            "Плетень из веток"
         } else {
             "Плетень из бамбука"
         };

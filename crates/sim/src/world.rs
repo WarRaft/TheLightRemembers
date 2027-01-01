@@ -416,6 +416,8 @@ pub struct Stats {
     pub rooter_hand: u32,
     pub rooter_scratched: u32,
     pub rooter_blamed: u32,
+    /// Сколько раз сказали вслух, что зверя не стоит кормить, гнать или приманивать гнилью.
+    pub rooter_objected: u32,
     /// Сколько раз роюн плешивел, сколько раз такого трогали, у скольких зачесалось и сколько раз мыли после него руки.
     pub manged: u32,
     pub bald_touched: u32,

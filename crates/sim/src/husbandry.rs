@@ -4,7 +4,8 @@
 //! на гнилое. Шарахнулся от факела или от звона — вот чем его и гнать. Где он рыл, трава встала раньше: значит, рыхлая
 //! земля родит гуще, и грядку теперь рыхлят палкой сами. Роет — значит, там что-то есть, и посаженному он тоже враг.
 //!
-//! Кто умеет вязать бамбук, ставит вокруг грядки или прохладной ямы плетень: человеку он по колено, а роюну его не перейти.
+//! Грядку и прохладную яму обносят плетнём из веток: человеку он по колено, а роюну его не перейти. Кто умеет вязать
+//! бамбук, тот ставит жерди на верёвке, и такой стоит дольше.
 
 use crate::fruit::Place;
 use crate::house::HOME_RADIUS;
@@ -13,12 +14,13 @@ use crate::odds::{Chance, Glimpse, Law};
 use crate::rooter::{Loss, ROOTED, Rut, SIGHT, Temper};
 use crate::society::Deed;
 use crate::soil::Matter;
-use crate::{Goal, Hex, Settler, Tile, World};
+use crate::wood::TORCH_STICKS;
+use crate::{Cut, Goal, Hex, Item, Settler, Tile, World};
 
 pub(crate) const TILL_TICKS: u32 = 60;
 pub(crate) const FENCE_TICKS: u32 = 110;
-/// Сколько жердей уходит на плетень вокруг одного гекса.
-pub(crate) const FENCE_CANE: u32 = 4;
+/// Сколько жердей или палок уходит на плетень вокруг одного гекса.
+pub(crate) const FENCE_POLES: u32 = 4;
 /// Дальше рыхлить поздно: и так вот-вот созреет.
 const RIPENS: u8 = 75;
 /// С такой высоты трава на рытвине бросается в глаза.
@@ -32,12 +34,18 @@ const BRANDISH: u32 = 2;
 const CLATTER: u32 = 3;
 const FEELING_TICKS: u64 = 1_500;
 
-/// Плетень вокруг грядки или ямы: жерди и верёвка.
+/// Плетень вокруг грядки или ямы.
 #[derive(Clone, Copy, Debug)]
 pub struct Fence {
     pub pos: Hex,
     pub by: u32,
     pub since: u64,
+    /// Из бамбука на верёвке, а не просто из веток.
+    pub cane: bool,
+}
+
+pub(crate) fn fence_item(cane: bool) -> Item {
+    if cane { Item::Cane } else { Item::Wood(Cut::Stick) }
 }
 
 impl Tile {
@@ -63,7 +71,11 @@ impl World {
 
     /// Насколько плетень обветшал: 0 — только связали, 1 — вот-вот развалится.
     pub fn frail(&self, f: &Fence) -> f32 {
-        ((self.tick - f.since) as f32 / self.law(Law::WattleStands)).min(1.0)
+        ((self.tick - f.since) as f32 / self.fence_stands(f)).min(1.0)
+    }
+
+    fn fence_stands(&self, f: &Fence) -> f32 {
+        self.law(if f.cane { Law::WattleStands } else { Law::BrushStands })
     }
 
     /// Насколько рыхла здесь земля: 1 — только что взрыхлили, 0 — слежалась.
@@ -77,8 +89,9 @@ impl World {
         if !self.tick.is_multiple_of(50) || self.fences.is_empty() {
             return;
         }
-        let (now, stands, tiles) = (self.tick, self.law(Law::WattleStands), &self.tiles);
-        self.fences.retain(|f| ((now - f.since) as f32) < stands && tiles.contains_key(&f.pos));
+        let mut fences = std::mem::take(&mut self.fences);
+        fences.retain(|f| self.frail(f) < 1.0 && self.tiles.contains_key(&f.pos));
+        self.fences = fences;
     }
 
     // --- догадки ---
@@ -175,7 +188,7 @@ impl World {
     /// или видеть, как помог плетень.
     fn wants_fence(&self, s: &Settler) -> Option<Hex> {
         let reason = s.holds(Truth::RooterFinds) || s.holds(Truth::Wattle);
-        if !reason || !self.lashes(s) {
+        if !reason {
             return None;
         }
         let pit = || self.yard.pit.as_ref().map(|p| p.pos).filter(|&h| !self.fenced(h) && self.is_safe(h));
@@ -184,7 +197,8 @@ impl World {
 
     /// Сколько бамбука просит огород.
     pub(crate) fn fence_need(&self) -> f32 {
-        if self.kin().any(|s| self.wants_fence(s).is_some()) { FENCE_CANE as f32 } else { 0.0 }
+        let wants = self.kin().any(|s| self.lashes(s) && self.wants_fence(s).is_some());
+        if wants { FENCE_POLES as f32 } else { 0.0 }
     }
 
     pub(crate) fn weigh_husbandry(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
@@ -200,7 +214,7 @@ impl World {
         let free = |same: fn(Goal) -> bool| self.others_after(i, same) == 0.0;
         if free(|g| matches!(g, Goal::Fence(_)))
             && let Some(hex) = self.wants_fence(s)
-            && self.has_wattle(s)
+            && (self.has_wattle(s) || self.has_brush(s))
         {
             options.push((Goal::Fence(hex), s.restless().max(0.42)));
         }
@@ -212,10 +226,21 @@ impl World {
         }
     }
 
+    /// Хватит ли палок и на плетень, и на факелы.
+    fn has_brush(&self, s: &Settler) -> bool {
+        let sticks = Item::Wood(Cut::Stick);
+        s.carried(sticks) >= FENCE_POLES || self.stock(sticks) >= FENCE_POLES + TORCH_STICKS
+    }
+
+    /// Из чего вязать: бамбук крепче, но для него нужны верёвка и сноровка.
+    pub(crate) fn fence_of_cane(&self, s: &Settler) -> bool {
+        s.carried(Item::Cane) >= FENCE_POLES && s.has_rope || self.has_wattle(s)
+    }
+
     fn has_wattle(&self, s: &Settler) -> bool {
         let twist = s.holds(Truth::Yields(Tool::Hand, Thing::Fiber));
-        let rope = s.has_rope || twist && self.stock(crate::Item::Fiber) >= crate::act::ROPE_FIBER;
-        rope && self.stock(crate::Item::Cane) >= FENCE_CANE
+        let rope = s.has_rope || twist && self.stock(Item::Fiber) >= crate::act::ROPE_FIBER;
+        self.lashes(s) && rope && self.stock(Item::Cane) >= FENCE_POLES
     }
 
     /// Взрыхлить землю палкой.
@@ -232,17 +257,19 @@ impl World {
         true
     }
 
-    /// Связать плетень вокруг грядки.
-    pub(crate) fn fence(&mut self, i: usize, hex: Hex) -> bool {
-        let left = self.settlers[i].carried(crate::Item::Cane).checked_sub(FENCE_CANE);
-        let open = self.tiles.contains_key(&hex) && !self.fenced(hex) && self.settlers[i].has_rope;
+    /// Сплести плетень вокруг грядки.
+    pub(crate) fn fence(&mut self, i: usize, hex: Hex, cane: bool) -> bool {
+        let item = fence_item(cane);
+        let left = self.settlers[i].carried(item).checked_sub(FENCE_POLES);
+        let open = self.tiles.contains_key(&hex) && !self.fenced(hex) && (!cane || self.settlers[i].has_rope);
         let Some(left) = left.filter(|_| open) else { return false };
         let now = self.tick;
         let s = &mut self.settlers[i];
-        (s.has_rope, s.carry) = (false, (left > 0).then_some((crate::Item::Cane, left)));
+        s.has_rope &= !cane;
+        s.carry = (left > 0).then_some((item, left));
         s.feel(("плетень на совесть", 5.0), now + FEELING_TICKS);
         let (by, name) = (s.id, s.name);
-        self.fences.push(Fence { pos: hex, by, since: now });
+        self.fences.push(Fence { pos: hex, by, since: now, cane });
         self.stats.fences += 1;
         self.discover(i, Truth::Wattle, "своими руками");
         self.settlers[i].speech = Some(("Теперь не доберётся!", now + 50));
@@ -347,7 +374,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::act::Progress;
     use crate::rooter::tests::{HOME, bristling, pass, rot, yard};
-    use crate::{Action, Fruit, Item, Kind, Rooter};
+    use crate::{Action, Fruit, Kind, Rooter};
 
     const BED: Hex = Hex::new(6, -2);
 
@@ -552,7 +579,8 @@ pub(crate) mod tests {
         assert!(offers(&world).contains(&Goal::Fence(bed)));
         world.tiles.get_mut(&bed).unwrap().surface();
         (world.settlers[0].carry, world.settlers[0].pos) = (Some((Item::Cane, 4)), Hex::new(5, -2));
-        while matches!(world.perform(0, Action::Fence(BED), &mut world.settlers[0].work.clone()), Progress::Going) {
+        while matches!(world.perform(0, Action::Fence(BED, true), &mut world.settlers[0].work.clone()), Progress::Going)
+        {
             world.settlers[0].work += 1;
             assert!(world.settlers[0].work < 500);
         }
@@ -567,6 +595,30 @@ pub(crate) mod tests {
         world.tick = world.tick.next_multiple_of(50);
         world.tend_fences();
         assert!(!world.fenced(BED));
+    }
+
+    #[test]
+    fn without_bamboo_or_rope_they_weave_one_of_sticks() {
+        let mut world = yard();
+        let bed = Hex::new(3, -1);
+        sown(&mut world, bed);
+        let sticks = Item::Wood(Cut::Stick);
+        let pile = |world: &mut World, n: u32| {
+            let pile = &mut world.yard.woodpile[Cut::Stick as usize];
+            pile.iter_mut().for_each(|x| *x = 0);
+            pile[0] = n;
+        };
+        pile(&mut world, FENCE_POLES + TORCH_STICKS);
+        world.settlers[0].pos = Hex::new(3, 0);
+        assert!(!offers(&world).contains(&Goal::Fence(bed)), "не знает, от кого огораживать");
+        learn(&mut world, &[Truth::RooterFinds]);
+        assert!(offers(&world).contains(&Goal::Fence(bed)));
+        pile(&mut world, FENCE_POLES + TORCH_STICKS - 1);
+        assert!(!offers(&world).contains(&Goal::Fence(bed)), "палки нужны и на факелы");
+        world.settlers[0].carry = Some((sticks, FENCE_POLES));
+        assert!(!world.fence(0, bed, true) && world.fence(0, bed, false) && world.fenced(bed));
+        assert!(world.settlers[0].carry.is_none());
+        assert!(Law::BrushStands.range().1 < Law::WattleStands.range().1, "ветки гниют раньше бамбука");
     }
 
     #[test]
