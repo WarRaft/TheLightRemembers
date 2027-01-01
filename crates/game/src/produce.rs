@@ -1670,6 +1670,26 @@ pub fn sign(pen: &Pen, at: Vec2, note: &Note, look: Look) {
             buried(pen, at + vec2(right, 0.0), look);
             fruit(pen, at + vec2(right, -0.05), 0.032, PLUM, look);
         }
+        // Плешивое рыло — и рука с кольцом.
+        Note::Truth(Truth::BaldItches) => {
+            crate::rooter::badge(pen, at + vec2(left, 0.0), false, look);
+            bare_spot(pen, at + vec2(left + 0.035, 0.040), look);
+            let hand = at + vec2(right, -0.01);
+            let skin = paint(0.93, 0.76, 0.62);
+            pen.limb(hand + vec2(0.0, -0.06), hand, 0.040, skin);
+            pen.dot(hand + vec2(0.0, 0.015), 0.046, skin);
+            pen.dot(hand + vec2(0.0, 0.015), 0.030, paint(0.84, 0.16, 0.16));
+            pen.dot(hand + vec2(0.0, 0.015), 0.016, skin);
+        }
+        // Гнилой плод — и плешивое рыло.
+        Note::Truth(Truth::RotBalds) => {
+            for (x, y) in [(-0.035, -0.025), (0.035, -0.025), (0.0, 0.03)] {
+                pen.dot(at + vec2(left + x, y), 0.034, paint(0.36, 0.26, 0.18));
+                pen.dot(at + vec2(left + x + 0.008, y + 0.010), 0.014, paint(0.80, 0.86, 0.78));
+            }
+            crate::rooter::badge(pen, at + vec2(right, 0.0), false, look);
+            bare_spot(pen, at + vec2(right + 0.035, 0.040), look);
+        }
         // Борозды — и густая трава.
         Note::Truth(Truth::LooseGrows) => {
             for y in [-0.04, 0.0, 0.04] {
@@ -1940,6 +1960,12 @@ pub fn pot_paint(pen: &Pen, at: Vec2, r: f32, paint: Option<Paint>, look: Look) 
 /// Перо, уменьшенное для знака.
 fn small(pen: &Pen, at: Vec2, k: f32) -> Pen {
     Pen { at: pen.to_screen(at), scale: pen.scale * k, ..*pen }
+}
+
+/// Проплешина на рыле: голая кожа с красным краем.
+fn bare_spot(pen: &Pen, at: Vec2, look: Look) {
+    pen.dot(at, 0.024, look.paint(Color::new(0.80, 0.20, 0.20, 1.0)));
+    pen.dot(at, 0.013, look.paint(Color::new(0.92, 0.70, 0.64, 1.0)));
 }
 
 /// Красный крест поверх рисунка: этого не будет.

@@ -573,6 +573,7 @@ impl Hud {
                 let ills = (s.cold >= tlr_sim::cold::COUGH) as u32 + (s.gut >= tlr_sim::gut::GRIPE) as u32;
                 let ills = ills
                     + (s.wound.is_some() || s.scars > 0) as u32
+                    + s.ringed() as u32
                     + helpers(world, s).is_some() as u32
                     + s.sapped.is_some() as u32
                     + s.treated().is_some() as u32;
@@ -764,6 +765,16 @@ impl Hud {
                 format!("Шрамов на руках: {}", s.scars)
             };
             self.text(&line, x, y + 4.0, 15.0, PALE);
+            y += 20.0;
+        }
+        if s.ringed() {
+            let known = world.settlers().iter().any(|o| o.holds(Truth::BaldItches));
+            let line = if known {
+                "Лишай на руке: от плешивого зверя"
+            } else {
+                "На руке красное кольцо, оно чешется"
+            };
+            self.text(line, x, y + 4.0, 15.0, PALE);
             y += 20.0;
         }
         if let Some(sap) = s.sapped {

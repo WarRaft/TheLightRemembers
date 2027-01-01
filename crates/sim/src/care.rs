@@ -76,7 +76,9 @@ impl Settler {
     /// Насколько болен на вид, из 100; 0 — со стороны не заметно. Болезни складываются: каждая следующая
     /// отнимает долю тех сил, что оставили прежние.
     pub fn illness(&self) -> f32 {
-        let strength: f32 = Ail::ALL.into_iter().map(|a| 1.0 - (self.suffers(a) / 100.0).min(1.0)).product();
+        // От зуда не слабеют: он только мешает.
+        let weakens = Ail::ALL.into_iter().filter(|&a| a != Ail::Ring);
+        let strength: f32 = weakens.map(|a| 1.0 - (self.suffers(a) / 100.0).min(1.0)).product();
         100.0 * (1.0 - strength)
     }
 

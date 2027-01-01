@@ -75,6 +75,8 @@ impl World {
         let have = |h: Herb| self.herbs(h) + self.yard.sheaves.iter().filter(|x| x.herb == h).map(|x| x.n).sum::<u32>();
         let need = |ail: Ail| match s.best_herb(ail) {
             Some(h) => Some((h, HOARD)),
+            // О зуде и не думают, пока ни у кого не чешется.
+            None if ail == Ail::Ring && !self.settlers.iter().any(|o| o.ringed()) => None,
             None => self.untried(s, ail).map(|h| (h, SPRIGS)),
         };
         let short =

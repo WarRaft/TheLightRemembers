@@ -16,6 +16,8 @@ const SNOUT: Color = Color::new(0.74, 0.50, 0.46, 1.0);
 const TUSK: Color = Color::new(0.96, 0.93, 0.82, 1.0);
 const STRAW: Color = Color::new(0.62, 0.57, 0.32, 1.0);
 const STEM: Color = Color::new(0.36, 0.58, 0.24, 1.0);
+const BARE: Color = Color::new(0.90, 0.66, 0.60, 1.0);
+const SORE: Color = Color::new(0.80, 0.24, 0.22, 1.0);
 const FUZZ: Color = Color::new(0.80, 0.86, 0.78, 1.0);
 
 /// Окрас: бурый, седой, чёрно-рыжий или тёмный. Светлая полоса вдоль бока, как у барсука, есть у всех.
@@ -182,6 +184,7 @@ pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
         pen.oval(vec2(-0.02, 0.15 + breath), vec2(0.33, 0.155 + breath), fur);
         pen.oval(vec2(-0.04, 0.18 + breath), vec2(0.23, 0.045), stripe);
         bristles(pen, vec2(-0.02, 0.15 + breath), vec2(0.33, 0.155), 0.05, dark);
+        bald(pen, vec2(-0.02, 0.13 + breath), r.bald(), look);
         return head(pen, vec2(0.27, 0.10), (fur, dark, stripe), true, 0.0, look);
     }
     let angry = matches!(r.temper, Temper::Bristles | Temper::Charges);
@@ -222,6 +225,7 @@ pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
     let raised = if angry { 0.13 } else { 0.05 };
     bristles(pen, vec2(-0.03, 0.5 * (rump + chest)) + up, vec2(0.32, 0.18), raised, dark);
     pen.oval(vec2(-0.06, 0.5 * (rump + chest) + 0.03) + up, vec2(0.24, 0.045), stripe);
+    bald(pen, vec2(-0.05, 0.5 * (rump + chest)) + up, r.bald(), look);
     let (face, tilt) = match r.temper {
         Temper::Roots => (vec2(0.34, 0.17 + 0.02 * (time * 10.0).sin()), -0.75),
         Temper::Bristles | Temper::Charges => (vec2(0.35, 0.21), -0.45),
@@ -230,6 +234,17 @@ pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
         _ => (vec2(0.33, 0.33), if trot.moving { -0.15 } else { 0.12 * (time * 3.0 + salt).sin() }),
     };
     head(pen, face + up, (fur, dark, stripe), basks, tilt, look);
+}
+
+/// Проплешины: голая кожа с красным краем. Чем сильнее лишай, тем их больше и тем они шире.
+fn bald(pen: &Pen, at: Vec2, much: f32, look: Look) {
+    let spots = [(-0.10, -0.02, 0.075), (0.11, 0.00, 0.060), (0.01, -0.07, 0.045), (-0.21, 0.04, 0.045)];
+    let size = 0.65 + 0.35 * much;
+    for &(x, y, r) in spots.iter().take((much * 4.0).ceil() as usize) {
+        let spot = at + vec2(x, y);
+        pen.oval(spot, vec2(r, 0.80 * r) * size, look.paint(SORE));
+        pen.oval(spot, vec2(0.68 * r, 0.50 * r) * size, look.paint(BARE));
+    }
 }
 
 /// Щетина вдоль хребта: спокойная лежит назад, а злая стоит торчком.

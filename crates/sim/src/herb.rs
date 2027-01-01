@@ -68,10 +68,12 @@ pub enum Ail {
     Cough,
     Belly,
     Wound,
+    /// Кольцо на руке.
+    Ring,
 }
 
 impl Ail {
-    pub const ALL: [Ail; 3] = [Ail::Cough, Ail::Belly, Ail::Wound];
+    pub const ALL: [Ail; 4] = [Ail::Cough, Ail::Belly, Ail::Wound, Ail::Ring];
 
     /// «Помогает …»
     pub fn against(self) -> &'static str {
@@ -79,6 +81,7 @@ impl Ail {
             Ail::Cough => "от кашля",
             Ail::Belly => "от боли в животе",
             Ail::Wound => "от раны",
+            Ail::Ring => "от зуда",
         }
     }
 }
@@ -127,7 +130,7 @@ pub(crate) struct Credo {
 pub struct Physic {
     pub cure: Option<Cure>,
     pub(crate) credos: Vec<Credo>,
-    ill: [bool; 3],
+    ill: [bool; Ail::ALL.len()],
     /// Когда рядом пели в последний раз за эту болезнь.
     pub(crate) sung_at: Option<u64>,
     /// Кого просил о лечении.
@@ -166,6 +169,7 @@ impl Settler {
             Ail::Cough if self.cold >= COUGH => self.cold,
             Ail::Belly if self.gut >= GRIPE => self.gut,
             Ail::Wound => self.wound.map_or(0.0, |w| if w.depth >= DEEP { w.depth.max(w.fester) } else { w.fester }),
+            Ail::Ring if self.ringed() => self.ring,
             _ => 0.0,
         }
     }
@@ -340,7 +344,7 @@ impl World {
         if *work == 0 {
             let line = match (remedy, ail) {
                 (Remedy::Chant, _) => "Уходи, хворь, во тьму…",
-                (_, Ail::Wound) => "Приложу травы",
+                (_, Ail::Wound | Ail::Ring) => "Приложу травы",
                 _ if i == j => "Горькая какая…",
                 _ => "Пожуй, полегчает",
             };
@@ -384,7 +388,7 @@ impl World {
     pub(crate) fn judge_cures(&mut self, i: usize) {
         let now = self.tick;
         let s = &self.settlers[i];
-        if s.physic.cure.is_none() && !s.physic.ill.contains(&true) && !s.ailing() {
+        if s.physic.cure.is_none() && !s.physic.ill.contains(&true) && !s.ailing() && !s.ringed() {
             return;
         }
         let pos = s.pos;

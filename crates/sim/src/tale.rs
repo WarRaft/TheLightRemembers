@@ -78,6 +78,8 @@ pub enum Outcome {
     Scratched,
     Gored,
     Uprooted,
+    /// Тронул плешивого зверя, и рука зачесалась.
+    Itch,
 }
 
 impl Outcome {
@@ -95,6 +97,7 @@ impl Outcome {
             Outcome::Find(truth) => truth,
             Outcome::Gored => Truth::RooterBristles,
             Outcome::Uprooted => Truth::RooterFinds,
+            Outcome::Itch => Truth::BaldItches,
             Outcome::Bite(..) | Outcome::Flop(..) | Outcome::Tamed | Outcome::Missed | Outcome::Scratched => {
                 return None;
             }
@@ -155,6 +158,7 @@ impl Outcome {
             Outcome::Scratched => "как зверь подставил бок",
             Outcome::Gored => "как зверь сбил с ног",
             Outcome::Uprooted => "как вывернули грядку",
+            Outcome::Itch => "как зачесалась рука",
         }
     }
 }
@@ -181,6 +185,7 @@ impl World {
             Outcome::Scratched => return story::SCRATCHED,
             Outcome::Gored => return story::GORED,
             Outcome::Uprooted => return story::UPROOTED,
+            Outcome::Itch => return story::ITCH,
             Outcome::Flop(aspect, choice) => return story::flop_script(aspect, choice),
             Outcome::Find(truth) => {
                 return story::find_script(truth).expect("рассказывают только то, о чём есть история");

@@ -53,6 +53,7 @@ pub mod record;
 mod rescue;
 pub mod rhythm;
 mod rift;
+pub mod ring;
 pub mod rite;
 pub mod rooter;
 pub mod seer;

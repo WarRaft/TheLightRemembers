@@ -416,6 +416,11 @@ pub struct Stats {
     pub rooter_hand: u32,
     pub rooter_scratched: u32,
     pub rooter_blamed: u32,
+    /// Сколько раз роюн плешивел, сколько раз такого трогали, у скольких зачесалось и сколько раз мыли после него руки.
+    pub manged: u32,
+    pub bald_touched: u32,
+    pub rings: u32,
+    pub scrubbed: u32,
     /// Сколько раз рыхлили землю и сколько плетней связали.
     pub tilled: u32,
     pub fences: u32,
@@ -793,6 +798,7 @@ impl World {
             self.ail(i);
             self.digest(i);
             self.knit(i);
+            self.itch(i);
             self.convalesce(i);
             self.judge_cures(i);
             self.visit(before);
@@ -1113,7 +1119,7 @@ impl World {
         self.toss(i);
         self.hum(i);
         self.wane(i, by_fire);
-        let recovery = self.repose(&self.settlers[i]);
+        let recovery = self.repose(&self.settlers[i]) * self.settlers[i].itch_rest();
         let (warmth, soggy) = (self.warmth(&self.settlers[i]), crate::damp::soggy(&self.settlers[i]));
         let drying = World::drying_rate(safe, by_fire);
         let sapping = self.sapping(i);

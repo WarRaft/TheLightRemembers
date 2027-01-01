@@ -375,6 +375,7 @@ impl World {
             }
             self.weigh_water(i, &mut options);
             self.weigh_wash(i, &mut options);
+            self.weigh_scrub(i, &mut options);
             self.weigh_move(i, &mut options);
             self.weigh_rift(i, &mut options);
             self.weigh_visit(i, &mut options);

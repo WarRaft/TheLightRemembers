@@ -14,6 +14,7 @@ use crate::fruit::Place;
 use crate::lore::Truth;
 use crate::neighbour::BAIT_FILLS;
 use crate::odds::{Chance, Glimpse, Law};
+use crate::ring::KNOCKED;
 use crate::soil::Matter;
 use crate::tale::Outcome;
 use crate::{Fruit, Goal, Hex, HexMap, Item, Kind, Settler, Terrain, World, noise};
@@ -114,6 +115,11 @@ pub struct Rooter {
     balked: Vec<Hex>,
     /// К кому привык и на кого держит обиду, от −1 до 1.
     pub(crate) ties: Vec<(u32, f32)>,
+    /// Сколько нанюхался плесени и насколько от неё облез, от 0 до 1.
+    pub(crate) mould: f32,
+    pub(crate) mange: f32,
+    /// Кто уже заметил, что он плешивый.
+    pub(crate) pitied: Vec<u32>,
 }
 
 impl Rooter {
@@ -333,7 +339,9 @@ impl World {
         for k in 0..self.fauna.rooters.all.len() {
             self.rooter_lives(k);
         }
+        self.regrow_coats();
         self.meet_rooters();
+        self.notice_bald();
         self.see_ruts();
         self.tend_fences();
         self.tend_neighbours();
@@ -363,6 +371,9 @@ impl World {
                 inured: 0.0,
                 balked: Vec::new(),
                 ties: Vec::new(),
+                mould: 0.0,
+                mange: 0.0,
+                pitied: Vec::new(),
             };
             self.fauna.rooters.all.push(r);
         }
@@ -703,6 +714,12 @@ impl World {
         r.settle(Temper::Calm, 10);
         let Some(aim) = aim.filter(|&a| self.unearths(a, pos)) else { return };
         let mut loss = None;
+        // В куче плесени тем больше, чем дольше она лежит.
+        let mould = match aim {
+            Aim::Heap => self.heaps().iter().find(|h| h.pos == pos).map_or(0.0, |h| self.mouldy(h)),
+            Aim::Bait => self.bait_mould(pos),
+            _ => 0.0,
+        };
         match aim {
             Aim::Fence => {
                 let behind: Vec<Hex> = pos.neighbors().into_iter().filter(|&h| self.fenced_food(h)).collect();
@@ -782,6 +799,9 @@ impl World {
             Aim::Wild | Aim::Scrap | Aim::Bait => {}
             _ => self.guess_from_rooter(pos, Truth::RooterFinds, Chance::RooterShows, "Не зря рыл: там еда была!"),
         }
+        if mould > 0.0 {
+            self.breathe_mould(k, mould);
+        }
     }
 
     // --- бросок ---
@@ -811,6 +831,7 @@ impl World {
             self.stats.rooter_gored += 1;
             self.settlers[i].speech = Some(("Ай! Клыком задел!", now + 50));
         }
+        self.touch_rooter(k, i, KNOCKED * bare);
         self.live_openly(i, Outcome::Gored);
         let who = if self.rooter_named() { "роюн" } else { "зверь" };
         let how = if torn { "сбивает с ног и ранит клыком" } else { "сбивает с ног" };

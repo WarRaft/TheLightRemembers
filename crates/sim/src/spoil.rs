@@ -238,7 +238,7 @@ impl World {
     fn midden(&self, s: &Settler) -> Option<Hex> {
         let wise = s.holds(Truth::Compost);
         // Кто знает, кто приходит на гнилое, несёт его подальше: пусть роется там.
-        let lured = s.holds(Truth::RooterRot) || s.abides(crate::society::Deed::Litter);
+        let lured = s.holds(Truth::RooterRot) || s.holds(Truth::RotBalds) || s.abides(crate::society::Deed::Litter);
         if let Some(far) = lured.then(|| self.far_midden()).flatten() {
             return Some(far);
         }

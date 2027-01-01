@@ -105,6 +105,7 @@ pub fn someone(world: &World, s: &Settler) -> Lines {
         (s.health < 50.0, "Плохое здоровье"),
         (s.wound.is_some_and(|w| !w.sore()), "Рана на руке"),
         (s.wound.is_some_and(|w| w.sore()), "Рана на руке покраснела и горит"),
+        (s.ringed(), "Красное кольцо на руке, чешется"),
         (s.fear > 0 && !world.is_safe(s.pos), "Тает во тьме"),
         (s.torch > 0 && s.torch < 150, if s.lamp.is_some() { "Масло на исходе" } else { "Факел догорает" }),
     ];
@@ -187,7 +188,16 @@ fn rooter(world: &World, r: &Rooter) -> Lines {
         ("Помнит обиду", names(&|id| r.resents(id))),
     ];
     lines.extend(ties.into_iter().filter(|t| !t.1.is_empty()).map(|(what, who)| format!("{what}: {who}")));
-    let learnt = [Truth::RooterBristles, Truth::RooterFire, Truth::RooterDin, Truth::RooterRot, Truth::RooterFinds];
+    lines.extend(r.patchy().then(|| "На боку проплешины с красным краем".into()));
+    let learnt = [
+        Truth::RooterBristles,
+        Truth::RooterFire,
+        Truth::RooterDin,
+        Truth::RooterRot,
+        Truth::RooterFinds,
+        Truth::BaldItches,
+        Truth::RotBalds,
+    ];
     lines.extend(facts(world, &learnt));
     lines
 }

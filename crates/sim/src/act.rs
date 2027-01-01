@@ -345,8 +345,9 @@ impl World {
                 if bare || dug || !there || !armed {
                     return Failed;
                 }
-                // Раненая рука работает медленнее.
-                let sore = 1.0 + 0.5 * self.settlers[i].wound.map_or(0.0, |w| w.depth.max(w.fester) / 100.0);
+                // Раненая рука работает медленнее, и та, что чешется, тоже.
+                let s = &self.settlers[i];
+                let sore = 1.0 + 0.5 * s.wound.map_or(0.0, |w| w.depth.max(w.fester) / 100.0) + s.itch_slows();
                 if !labour(work, (sore * self.toil(tool, thing, hex) as f32) as u32) {
                     return Going;
                 }
@@ -1061,7 +1062,8 @@ impl World {
                 if self.drink_boiled(i) { Done } else { Failed }
             }
             Action::Wash(at) => {
-                if self.settlers[i].wound.is_none() || at.is_none() && self.yard.boiled == 0 {
+                let s = &self.settlers[i];
+                if s.wound.is_none() && s.ring_dose <= 0.0 || at.is_none() && self.yard.boiled == 0 {
                     return Failed;
                 }
                 if !labour(work, crate::wound::WASH_TICKS) {

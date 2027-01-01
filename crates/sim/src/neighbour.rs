@@ -11,6 +11,7 @@ use crate::fruit::{Size, State};
 use crate::house::HOME_RADIUS;
 use crate::lore::Truth;
 use crate::odds::Law;
+use crate::ring::{FROM_PALM, STROKED};
 use crate::rooter::{Heap, Rooter, Temper};
 use crate::settler::Trait;
 use crate::society::{Deed, IN_SIGHT};
@@ -114,7 +115,10 @@ impl World {
         }
         let rotten = |i: Item| i.state() == State::Rotten;
         let spare = self.meals() > self.folk() as f32 * self.law(Law::RooterSpare);
-        let stored = Item::foods().filter(fits).filter(|&i| self.loose(i) > 0 && (spare || rotten(i)));
+        // Кто понял, отчего он плешивеет, гнилого ему не даст.
+        let kind = s.holds(Truth::RotBalds);
+        let offers = |i: Item| if rotten(i) { !kind } else { spare };
+        let stored = Item::foods().filter(fits).filter(|&i| self.loose(i) > 0 && offers(i));
         let dull = |i: Item| i.food().map_or(0.0, |f| -self.esteem(s, f));
         let pick = stored.max_by(|&a, &b| {
             let key = |i: Item| (rotten(i), dull(i), self.loose(i), i.index());
@@ -160,6 +164,7 @@ impl World {
         if since(s.scratched_at) > self.law(Law::RooterItches) {
             let waits = |r: &&Rooter| {
                 r.close_to(s.id)
+                    && s.would_touch(r)
                     && matches!(r.temper, Temper::Calm | Temper::Roots | Temper::Basks)
                     && r.pos.distance(s.pos) <= WALK
                     && self.is_safe(r.pos)
@@ -272,6 +277,9 @@ impl World {
             r.id == id && r.close_to(me) && r.pos.distance(pos) <= 1 && matches!(r.temper, Temper::Calm | Temper::Basks)
         };
         let Some(k) = self.rooters().iter().position(here) else { return Some(false) };
+        if *work == 0 && self.warn_of_bald(k, i) || !self.settlers[i].would_touch(&self.rooters()[k]) {
+            return Some(false);
+        }
         self.fauna.rooters.all[k].bask();
         if *work == 0 {
             let s = &mut self.settlers[i];
@@ -281,6 +289,7 @@ impl World {
                 (s.baited_at, s.speech) = (Some(now), Some(("С ладони взял! Губы мягкие!", now + 50)));
                 self.fauna.rooters.all[k].sate(BAIT_FILLS);
                 self.stats.rooter_hand += 1;
+                self.touch_rooter(k, i, FROM_PALM);
                 self.grow_fond(k, me);
                 self.deed(i, Deed::Fatten, None);
             }
@@ -291,6 +300,7 @@ impl World {
         }
         let named = self.rooter_named();
         self.stats.rooter_scratched += 1;
+        self.touch_rooter(k, i, STROKED);
         let s = &mut self.settlers[i];
         s.scratched_at = Some(now);
         s.regard_rooter(0.34);

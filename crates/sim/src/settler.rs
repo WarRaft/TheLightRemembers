@@ -920,6 +920,9 @@ pub struct Settler {
     /// Рана на руке и сколько шрамов осталось от прежних.
     pub wound: Option<crate::wound::Wound>,
     pub scars: u8,
+    /// Кольцо на руке: 0 — чисто, 100 — совсем плохо. И сколько накопилось от плешивого зверя, пока не смыло.
+    pub ring: f32,
+    pub(crate) ring_dose: f32,
     /// Как о нём заботятся, пока он болен.
     pub care: crate::care::Care,
     /// Чем лечится и во что верит.
@@ -1168,6 +1171,8 @@ impl Settler {
             edge_seen: None,
             sapped: None,
             gut: 0.0,
+            ring: 0.0,
+            ring_dose: 0.0,
             rot_dose: 0.0,
             pool_dose: 0.0,
             wound: None,

@@ -459,6 +459,10 @@ pub enum Truth {
     RooterDin,
     /// Зря он не роет: там клад, плод или посаженное.
     RooterFinds,
+    /// Тронул плешивого зверя — зачесалось.
+    BaldItches,
+    /// Плешивеет он от гнилого.
+    RotBalds,
     /// Взрыхлённая земля родит гуще.
     LooseGrows,
     /// За плетень ему не попасть.
@@ -469,7 +473,7 @@ impl Truth {
     /// С чем приходят люди. Остальное придётся узнать на ощупь.
     pub const INBORN: [Truth; 2] = [Truth::Vanishing, Truth::FireParts];
     /// Без чего не выжить. Об этом рассказывают раньше всего остального.
-    pub const VITAL: [Truth; 102] = [
+    pub const VITAL: [Truth; 104] = [
         Truth::DarkTakes,
         Truth::Burns(Fuel::Wood),
         Truth::FireParts,
@@ -570,6 +574,8 @@ impl Truth {
         Truth::RooterDin,
         Truth::RooterRot,
         Truth::RooterFinds,
+        Truth::BaldItches,
+        Truth::RotBalds,
         Truth::LooseGrows,
         Truth::Wattle,
     ];
@@ -731,6 +737,8 @@ impl Truth {
             Truth::RooterFire => ("зверь с рылом", "боится огня"),
             Truth::RooterDin => ("звон и стук", "пугают зверя с рылом"),
             Truth::RooterFinds => ("где роет зверь", "там что-то есть"),
+            Truth::BaldItches => ("зверь с рылом облез", "тронешь — зачешется рука"),
+            Truth::RotBalds => ("зверь с рылом плешивеет", "это он от гнилого"),
             Truth::LooseGrows => ("рыхлая земля", "на ней растёт гуще"),
             Truth::Wattle => ("плетень", "зверю его не перейти"),
         };

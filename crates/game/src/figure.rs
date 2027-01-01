@@ -431,6 +431,9 @@ fn fill(pen: Pen, s: &Settler, look: Look, motion: Motion, time: f32) -> Pen {
         pen.dot(hands.1 + vec2(-0.018, 0.020), 0.014, look.paint(WHITE).with_alpha(0.85));
     }
     gash(&pen, vec2(0.17 * build, 0.93), hands.1, s, look, build);
+    if s.ringed() {
+        ring(&pen, hands.1, s, look);
+    }
     held(&pen, s, look, hands.1, motion, t);
     // Вспоминая, склоняют голову.
     let grieving = s.work > 0 && matches!(s.plan.front(), Some(Action::Remember(_) | Action::Brood));
@@ -740,6 +743,14 @@ fn gash(pen: &Pen, shoulder: Vec2, hand: Vec2, s: &Settler, look: Look, build: f
     }
 }
 
+/// Лишай на кисти: красное кольцо, а внутри него чистая кожа.
+fn ring(pen: &Pen, hand: Vec2, s: &Settler, look: Look) {
+    let at = hand + vec2(-0.006, 0.012);
+    let size = 0.036 + 0.014 * s.ring / 100.0;
+    pen.dot(at, size, look.pure().paint(Color::new(0.84, 0.16, 0.16, 1.0)));
+    pen.dot(at, 0.52 * size, look.pure().paint(face_of(s).skin));
+}
+
 /// Ноги сидящего на земле: колени врозь, ступни накрест. Рисуются поверх подола.
 fn crossed(pen: &Pen, trousers: Color, skin: Color, boots: Option<Color>) {
     for side in [-1.0, 1.0] {
@@ -937,7 +948,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             let lift = (t * 1.6).sin() * 0.05;
             (vec2(0.30, 0.98 + lift), vec2(0.46, 0.96 - lift))
         }
-        Some(Action::Cure(_, Ail::Wound, _)) if working => {
+        Some(Action::Cure(_, Ail::Wound | Ail::Ring, _)) if working => {
             let press = (t * 2.5).sin() * 0.03;
             (vec2(0.30, 0.70 + press), vec2(0.40, 0.72))
         }
@@ -1031,6 +1042,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         _ if s.wound.is_some_and(|w| w.sore() || w.depth > 25.0) && s.carry.is_none() && motion.pace < 0.2 => {
             let ache = (t * 1.8).sin() * 0.012;
             (vec2(0.13, 0.60 + ache), vec2(0.26, 0.66 + ache))
+        }
+        // Время от времени скребёт руку, на которой кольцо.
+        _ if s.ringed() && motion.pace < 0.2 && (t + s.id as f32 * 1.9) % 5.0 < 2.2 => {
+            let rub = (t * 16.0).sin() * 0.025;
+            (vec2(0.17 + rub, 0.72), vec2(0.27, 0.66))
         }
         _ if motion.pace < 0.2 => match s.dabbling() {
             Some(Pursuit::Making) => (vec2(0.12, 0.66), vec2(0.24 + (t * 6.0).sin() * 0.05, 0.74)),
