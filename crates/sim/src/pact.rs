@@ -58,6 +58,9 @@ impl Deed {
             Deed::OwnTaste => "варят то, что едят все",
             Deed::Pamper => "зверька не кормят",
             Deed::Shoo => "зверька не гоняют",
+            Deed::Fatten => "большого зверя не кормят",
+            Deed::Rout => "большого зверя не гонят",
+            Deed::Litter => "гниль у двора не бросают",
             _ => return None,
         })
     }
@@ -67,6 +70,8 @@ impl Deed {
         match self {
             Deed::Pamper => Some(Deed::Shoo),
             Deed::Shoo => Some(Deed::Pamper),
+            Deed::Fatten => Some(Deed::Rout),
+            Deed::Rout => Some(Deed::Fatten),
             _ => None,
         }
     }

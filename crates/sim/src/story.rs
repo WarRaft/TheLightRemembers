@@ -120,6 +120,27 @@ pub(crate) const MISSED: Script = script(
     "Где живут, там и свет нужен",
 );
 
+pub(crate) const SCRATCHED: Script = script(
+    "Стоит, рылом поводит…",
+    "Ладонь ему на бок — замер…",
+    "Жмурится! Ещё и привалился!",
+    "Не злой он, просто голодный",
+);
+
+pub(crate) const GORED: Script = script(
+    "Подхожу — а он щетину дыбом…",
+    "Рыло к земле, ногой скребёт…",
+    "Как бросится — и я на земле!",
+    "Встала щетина — отходите сразу",
+);
+
+pub(crate) const UPROOTED: Script = script(
+    "Посажено было, росло уже…",
+    "Прихожу — яма да комья!",
+    "Росток лежит корнем вверх…",
+    "Что посажено, он выроет",
+);
+
 /// Как не вышло: за что взялся и чем кончилось.
 pub(crate) fn flop_script(aspect: Aspect, choice: u8) -> Script {
     let (start, common, rare) = match aspect {
@@ -346,6 +367,11 @@ impl World {
                 self.settlers[j].retain(aspect, choice, Source::Told(teacher), now, false);
                 self.stats.taught += 1;
                 self.log(format!("{name} и {pupil}, о ремесле: {}: не {}", aspect.label(), aspect.way(choice).0));
+                true
+            }
+            // О смирном звере послушали — и сами смотрят на него добрее.
+            Outcome::Scratched => {
+                self.settlers[j].regard_rooter(0.2);
                 true
             }
             _ => false,

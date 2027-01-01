@@ -584,6 +584,17 @@ impl World {
                 }
                 if self.fence(i, hex) { Done } else { Failed }
             }
+            Action::Bait(hex) => {
+                if !labour(work, crate::neighbour::BAIT_TICKS) {
+                    return Going;
+                }
+                if self.lay_bait(i, hex) { Done } else { Failed }
+            }
+            Action::Scratch(id) => match self.scratch(i, id, work) {
+                None => Going,
+                Some(true) => Done,
+                Some(false) => Failed,
+            },
             Action::Coax(id) => match self.coax(i, id, work) {
                 None => Going,
                 Some(true) => Done,

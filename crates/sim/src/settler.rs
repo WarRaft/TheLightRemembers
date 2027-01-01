@@ -335,6 +335,9 @@ pub enum Goal {
     Fence(Hex),
     /// Прогнать роюна огнём или стуком.
     Rout(u32),
+    /// Положить роюну угощение в стороне и почесать ему бок.
+    Bait(u32),
+    Scratch(u32),
     /// Обложить костёр кирпичом.
     Line,
     /// Сложить печь.
@@ -683,6 +686,8 @@ impl Goal {
             Goal::Till(_) => "взрыхлить землю",
             Goal::Fence(_) => "поставить плетень",
             Goal::Rout(_) => "прогнать зверя",
+            Goal::Bait(_) => "прикормить зверя в стороне",
+            Goal::Scratch(_) => "почесать зверю бок",
             Goal::Line => "обложить костёр",
             Goal::Raise(_) => "сложить печь",
             Goal::Char(_) => "жечь дрова под землёй",
@@ -975,6 +980,11 @@ pub struct Settler {
     /// Ел ли он с этой руки и что к нему нажито: от -1, вор, до 1, друг.
     pub(crate) beast_friend: bool,
     pub(crate) beast_bias: f32,
+    /// Что нажито к роюну, даёт ли он себя чесать, когда его кормили и чесали в последний раз.
+    pub(crate) rooter_bias: f32,
+    pub(crate) rooter_friend: bool,
+    pub(crate) baited_at: Option<u64>,
+    pub(crate) scratched_at: Option<u64>,
     /// Кусок руды, лезвие и тесло. По ним видно, из чего они.
     pub ore: Option<Ore>,
     pub blade: Option<Ore>,
@@ -1200,6 +1210,10 @@ impl Settler {
             robbed_at: None,
             beast_friend: false,
             beast_bias: 0.0,
+            rooter_bias: 0.0,
+            rooter_friend: false,
+            baited_at: None,
+            scratched_at: None,
             ore: None,
             blade: None,
             charm: None,

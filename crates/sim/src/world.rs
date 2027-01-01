@@ -409,6 +409,13 @@ pub struct Stats {
     pub rooter_routed: u32,
     pub rooter_shown: u32,
     pub rooter_thwarted: u32,
+    /// Сколько раз ему клали угощение, сколько плодов он съел, сколько взял с ладони, сколько раз ему чесали бок
+    /// и сколько раз искали, кто виноват.
+    pub rooter_baits: u32,
+    pub rooter_baited: u32,
+    pub rooter_hand: u32,
+    pub rooter_scratched: u32,
+    pub rooter_blamed: u32,
     /// Сколько раз рыхлили землю и сколько плетней связали.
     pub tilled: u32,
     pub fences: u32,

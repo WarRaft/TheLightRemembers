@@ -176,6 +176,7 @@ fn seated(s: &Settler, motion: Motion) -> bool {
                     | Action::Recall(_)
                     | Action::Tale(_)
                     | Action::Coax(_)
+                    | Action::Scratch(_)
                     | Action::Nurse(_, Aid::Sit)
             )
         ))
@@ -803,6 +804,7 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
             | Action::Sow(..)
             | Action::Till(_)
             | Action::Fence(_)
+            | Action::Bait(_)
             | Action::Sink(_)
             | Action::Hoard(..)
             | Action::Line(_)
@@ -958,6 +960,11 @@ fn hands(s: &Settler, motion: Motion, t: f32) -> (Vec2, Vec2) {
         Some(Action::Nurse(_, Aid::Sit)) if working => (vec2(0.10, 0.56), vec2(0.46, 0.66 + 0.02 * (t * 1.2).sin())),
         // Ладонь у самой земли: зверёк мал.
         Some(Action::Coax(_)) if working => (vec2(0.12, 0.54), vec2(0.50, 0.52 + 0.01 * (t * 1.5).sin())),
+        // Сидя рядом, водит ладонью по щетинистому боку.
+        Some(Action::Scratch(_)) if working => {
+            let rub = (t * 4.0).sin();
+            (vec2(0.14, 0.58), vec2(0.50 + 0.06 * rub, 0.70 + 0.02 * (t * 8.0).sin()))
+        }
         // Машет обеими руками.
         Some(Action::Shoo(_)) if working => {
             let wave = 0.13 * (t * 12.0).sin();

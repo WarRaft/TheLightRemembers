@@ -11,6 +11,7 @@ use crate::house::HOME_RADIUS;
 use crate::lore::{Source, Thing, Tool, Truth};
 use crate::odds::{Chance, Glimpse, Law};
 use crate::rooter::{Loss, ROOTED, Rut, SIGHT, Temper};
+use crate::society::Deed;
 use crate::soil::Matter;
 use crate::{Goal, Hex, Settler, Tile, World};
 
@@ -191,6 +192,7 @@ impl World {
         if matches!(s.goal, Goal::Till(_) | Goal::Fence(_)) {
             return options.push((s.goal, 0.6));
         }
+        self.weigh_rooter(i, options);
         self.weigh_rout(i, options);
         if s.carry.is_some() || s.torch > 0 || self.is_high() || self.fire_is_dying() {
             return;
@@ -267,7 +269,7 @@ impl World {
     }
 
     /// Что у этого костра жаль отдать: грядки, припрятанное и яма.
-    fn treasured(&self) -> impl Iterator<Item = Hex> {
+    pub(crate) fn treasured(&self) -> impl Iterator<Item = Hex> {
         let close = move |h: &Hex| h.distance(self.yard.pos) <= HOME_RADIUS + AWAY;
         let beds = self.tiles.iter().filter(|(h, t)| t.tender() && !self.fenced(**h)).map(|x| *x.0);
         let hoards = self.hoards().iter().filter(|h| h.remembered()).map(|h| h.pos);
@@ -278,13 +280,19 @@ impl World {
     fn weigh_rout(&self, i: usize, options: &mut Vec<(Goal, f32)>) {
         let s = &self.settlers[i];
         let (fire, din) = (s.holds(Truth::RooterFire) && s.knows_torch(), s.holds(Truth::RooterDin));
-        if s.carry.is_some() || self.is_high() || !fire && !din {
+        if s.carry.is_some() || self.is_high() || !fire && !din || s.abides(Deed::Rout) {
             return;
         }
         let taken = |id: u32| self.others_after(i, |g| g == Goal::Rout(id)) > 0.0;
         let bold = |t: Temper| matches!(t, Temper::Calm | Temper::Roots);
         let near = |r: &&crate::Rooter| {
-            bold(r.temper) && r.pos != r.home && r.pos.distance(s.pos) <= CHASE && self.is_safe(r.pos) && !taken(r.id)
+            // Своего он не боится: чужой прогонит, а этот — нет.
+            bold(r.temper)
+                && !r.trusts(s.id)
+                && r.pos != r.home
+                && r.pos.distance(s.pos) <= CHASE
+                && self.is_safe(r.pos)
+                && !taken(r.id)
         };
         let harms = |r: &&crate::Rooter| self.treasured().any(|h| h.distance(r.pos) <= GUARDED);
         if let Some(r) = self.rooters().iter().filter(near).find(harms) {
@@ -335,7 +343,7 @@ impl World {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::act::Progress;
     use crate::rooter::tests::{HOME, bristling, pass, rot, yard};
@@ -373,7 +381,7 @@ mod tests {
         options.into_iter().map(|o| o.0).collect()
     }
 
-    fn sown(world: &mut World, hex: Hex) {
+    pub(crate) fn sown(world: &mut World, hex: Hex) {
         world.plant(hex, Kind::all().next().unwrap());
         world.tiles.get_mut(&hex).unwrap().sower = Some((world.settlers[0].id, false));
     }

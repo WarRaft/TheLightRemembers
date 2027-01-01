@@ -36,6 +36,8 @@ pub const FLAME: Color = Color::new(1.0, 0.72, 0.30, 1.0);
 /// Путь выбранного человека и его шум; красным — когда шум мешает спать.
 /// Цвет духа: такого в мире больше нет ни у чего.
 pub const SPIRIT: Color = Color::new(0.62, 0.95, 0.90, 1.0);
+/// На какую долю шага роюн придвигается к руке, которая его чешет.
+const LEANS: f32 = 0.56;
 const SLAB: Color = Color::new(0.50, 0.49, 0.50, 1.0);
 /// Сколько секунд расходится круг.
 const RIPPLE: f32 = 0.9;
@@ -416,10 +418,16 @@ impl View {
 
         self.rooters.retain(|id, _| world.rooters().iter().any(|r| r.id == *id));
         for r in world.rooters() {
-            let spot = den(r);
+            // К тому, кто его чешет, он приваливается боком.
+            let scratches = |s: &&Settler| s.work > 0 && s.plan.front() == Some(&Action::Scratch(r.id));
+            let hand = world.settlers().iter().find(scratches).and_then(|s| self.bodies.get(&s.id)).map(|b| b.at);
+            let spot = hand.map_or(den(r), |at| den(r).lerp(at, LEANS));
             let trot = self.rooters.entry(r.id).or_insert(Trot { at: spot, facing: 1.0, stride: 0.0, moving: false });
             let gait = if matches!(r.temper, Temper::Flees | Temper::Charges) { 3.4 } else { 1.45 };
             trot.follow(spot, 1.732 * gait, dt * pace);
+            if let Some(at) = hand {
+                trot.facing = if at.x > trot.at.x { -1.0 } else { 1.0 };
+            }
             // Грозит и бросается, глядя на того, кто подошёл.
             if r.temper == Temper::Bristles
                 && let Some(s) = world.settlers().iter().min_by_key(|s| (s.pos.distance(r.pos), s.id))
@@ -862,6 +870,7 @@ impl View {
             Treat(&'a tlr_sim::Treat),
             Beast(&'a Beast),
             Heap(&'a tlr_sim::rooter::Heap),
+            Bait(&'a tlr_sim::Bait),
             Rut(&'a tlr_sim::rooter::Rut),
             Tilth(Hex, f32),
             /// Плетень: дальняя сторона или ближняя.
@@ -958,6 +967,9 @@ impl View {
         }
         for t in world.treats() {
             things.push((Vec2::from(t.pos.to_plane()) + vec2(0.18, 0.04), Thing::Treat(t)));
+        }
+        for b in world.baits() {
+            things.push((Vec2::from(b.pos.to_plane()) + vec2(0.0, 0.02), Thing::Bait(b)));
         }
         for h in world.heaps() {
             things.push((Vec2::from(h.pos.to_plane()) + vec2(0.0, 0.02), Thing::Heap(h)));
@@ -1105,6 +1117,10 @@ impl View {
                     }
                     let coat = world.beast_coat();
                     pen.trace(look.ink(), |pen| beast::draw(pen, b, coat, trot, self.time, look));
+                }
+                Thing::Bait(b) => {
+                    let (look, pen) = (self.look(b.pos), Pen::new(p, camera.zoom));
+                    pen.trace(look.ink(), |pen| rooter::bait(pen, b, look));
                 }
                 Thing::Heap(h) => {
                     let (look, pen) = (self.look(h.pos), Pen::new(p, camera.zoom));
@@ -2192,6 +2208,11 @@ impl View {
         {
             return Some(camera.to_screen(self.beast(b)).x);
         }
+        if let Some(Action::Scratch(id)) = s.plan.front()
+            && let Some(r) = world.rooters().iter().find(|r| r.id == *id)
+        {
+            return Some(camera.to_screen(self.rooter(r)).x);
+        }
         if let Some(o) = other.and_then(|id| world.person(id)) {
             return Some(camera.to_screen(self.body(o)).x);
         }
@@ -2218,6 +2239,7 @@ impl View {
             | Action::Sow(_, h)
             | Action::Till(h)
             | Action::Fence(h)
+            | Action::Bait(h)
             | Action::Stuff(h) => Some(camera.to_screen(h.to_plane()).x),
             Action::Linger => Some(camera.to_screen(s.hearth.to_plane()).x),
             Action::Eat(_)

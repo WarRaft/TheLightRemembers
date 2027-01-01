@@ -185,6 +185,9 @@ pub enum Action {
     /// Взрыхлить палкой и огородить.
     Till(Hex),
     Fence(Hex),
+    /// Положить роюну угощение и почесать ему бок.
+    Bait(Hex),
+    Scratch(u32),
     /// Обжигать глину, что в руках.
     Bake(u32),
     /// Лепить горшок.
@@ -468,6 +471,7 @@ impl Sketch<'_> {
                 self.spend(crate::husbandry::FENCE_CANE);
                 self.rope = false;
             }
+            Action::Bait(_) => self.carry = None,
             Action::Cast(_) => self.soft = false,
             Action::Lay(_, n, _) | Action::Hoard(_, n, _) => self.spend(n),
             Action::Sow(..) | Action::Grease | Action::Line(_) => self.spend(1),
@@ -518,6 +522,7 @@ impl Action {
             | Action::Fan
             | Action::Coax(_)
             | Action::Shoo(_)
+            | Action::Scratch(_)
             | Action::Stray(..) => {
                 vec![]
             }
@@ -618,6 +623,7 @@ impl Action {
             Action::Offer(item, hex) => vec![Fact::Holding(item, 1), Fact::Near(hex, 1)],
             Action::Lay(matter, n, hex) => vec![Fact::Holding(Item::Cube(matter), n), Fact::Near(hex, 1)],
             Action::Sow(fruit, hex) => vec![Fact::Holding(Item::Fruit(fruit), 1), Fact::Near(hex, 1)],
+            Action::Bait(hex) => vec![Fact::Near(hex, 1)],
             Action::Till(hex) => vec![Fact::HandsFree, Fact::Armed(Tool::Stick), Fact::Near(hex, 1)],
             Action::Fence(hex) => {
                 vec![Fact::Roped, Fact::Holding(Item::Cane, crate::husbandry::FENCE_CANE), Fact::Near(hex, 1)]
@@ -711,6 +717,7 @@ impl Action {
             | Action::Sow(..)
             | Action::Till(_)
             | Action::Fence(_)
+            | Action::Bait(_)
             | Action::Bake(_)
             | Action::Forge
             | Action::Cast(_)
@@ -762,7 +769,7 @@ impl Action {
             Action::Comfort(_) | Action::Nurse(..) | Action::Cure(..) | Action::Give(_) | Action::Break(_) => {
                 Slots::ALL
             }
-            Action::Remember(_) | Action::Brood | Action::Coax(_) | Action::Shoo(_) => Slots::ALL,
+            Action::Remember(_) | Action::Brood | Action::Coax(_) | Action::Shoo(_) | Action::Scratch(_) => Slots::ALL,
             Action::Encore(_) | Action::Chant(_) => Slots::HEAD,
             Action::Lull(_) | Action::Recall(_) | Action::Tale(_) => Slots::HEAD.and(Slots::LEGS),
             Action::Haul(_)
@@ -822,6 +829,8 @@ impl Action {
             Action::Sow(..) => "сажать",
             Action::Till(_) => "рыхлить",
             Action::Fence(_) => "плести",
+            Action::Bait(_) => "положить",
+            Action::Scratch(_) => "чесать",
             Action::Bake(_) => "обжигать",
             Action::Forge => "ковать",
             Action::Cast(_) => "отливать",
@@ -951,6 +960,8 @@ impl Action {
             Action::Sow(fruit, _) => Item::Fruit(fruit).label(),
             Action::Till(_) => "землю".into(),
             Action::Fence(_) => "плетень".into(),
+            Action::Bait(_) => "угощение зверю".into(),
+            Action::Scratch(_) => "зверю бок".into(),
             Action::Bake(_) => "глину".into(),
             Action::Hew(_) => "доски теслом".into(),
             Action::Twist | Action::Ply => "верёвку".into(),
@@ -1235,6 +1246,15 @@ impl World {
             }
             Goal::Till(hex) => vec![Fact::Done(Action::Till(hex))],
             Goal::Fence(hex) => vec![Fact::Done(Action::Fence(hex))],
+            Goal::Bait(id) => {
+                let (item, n) = self.bait_for(s)?;
+                vec![Fact::Holding(item, n), Fact::Done(Action::Bait(self.bait_spot(id)?))]
+            }
+            Goal::Scratch(id) => {
+                let (at, gift) = self.scratch_offer(s, id)?;
+                let hold = gift.map(|item| Fact::Holding(item, 1));
+                hold.into_iter().chain([Fact::Near(at, 1), Fact::Done(Action::Scratch(id))]).collect()
+            }
             Goal::Rout(id) => {
                 let (at, reach, fire) = self.rout_from(s, id)?;
                 let last = if fire { Fact::Near(at, reach) } else { Fact::Done(Action::Knock) };

@@ -74,6 +74,10 @@ pub enum Outcome {
     /// Зверёк взял еду с руки, и зверька не стало вместе с норой.
     Tamed,
     Missed,
+    /// Большой зверь дал почесать бок, сбил с ног, вывернул грядку.
+    Scratched,
+    Gored,
+    Uprooted,
 }
 
 impl Outcome {
@@ -89,7 +93,11 @@ impl Outcome {
             Outcome::Crack => Truth::WetCracks,
             Outcome::Cut => Truth::TiredCuts,
             Outcome::Find(truth) => truth,
-            Outcome::Bite(..) | Outcome::Flop(..) | Outcome::Tamed | Outcome::Missed => return None,
+            Outcome::Gored => Truth::RooterBristles,
+            Outcome::Uprooted => Truth::RooterFinds,
+            Outcome::Bite(..) | Outcome::Flop(..) | Outcome::Tamed | Outcome::Missed | Outcome::Scratched => {
+                return None;
+            }
         })
     }
 
@@ -113,7 +121,7 @@ impl Outcome {
 
     /// Удача ли это, если о будничном.
     fn is_lucky(self) -> bool {
-        matches!(self, Outcome::Find(_) | Outcome::Bite(_, true) | Outcome::Tamed)
+        matches!(self, Outcome::Find(_) | Outcome::Bite(_, true) | Outcome::Tamed | Outcome::Scratched)
     }
 
     /// О том же ли это: из всех хваток рассказывают последнюю, чем бы она ни кончилась. Так же и с неудачами
@@ -144,6 +152,9 @@ impl Outcome {
             Outcome::Find(_) => "о находке",
             Outcome::Tamed => "как зверёк взял еду с руки",
             Outcome::Missed => "о зверьке, которого больше нет",
+            Outcome::Scratched => "как зверь подставил бок",
+            Outcome::Gored => "как зверь сбил с ног",
+            Outcome::Uprooted => "как вывернули грядку",
         }
     }
 }
@@ -167,6 +178,9 @@ impl World {
             Outcome::Cut => return story::CUT,
             Outcome::Tamed => return story::TAMED,
             Outcome::Missed => return story::MISSED,
+            Outcome::Scratched => return story::SCRATCHED,
+            Outcome::Gored => return story::GORED,
+            Outcome::Uprooted => return story::UPROOTED,
             Outcome::Flop(aspect, choice) => return story::flop_script(aspect, choice),
             Outcome::Find(truth) => {
                 return story::find_script(truth).expect("рассказывают только то, о чём есть история");

@@ -174,9 +174,19 @@ fn rooter(world: &World, r: &Rooter) -> Lines {
         Temper::Flees => "Удирает к лёжке",
         Temper::Sleeps => "Спит в лёжке",
         Temper::Calm => "Принюхивается",
+        Temper::Basks => "Подставил бок и жмурится",
     };
     let new = (!world.rooter_met()).then_some("Люди его ещё не видели");
     let mut lines: Lines = [Some(name), Some(deed), new].into_iter().flatten().map(String::from).collect();
+    let names = |fits: &dyn Fn(u32) -> bool| {
+        world.settlers().iter().filter(|s| fits(s.id)).map(|s| s.name).collect::<Vec<_>>().join(", ")
+    };
+    let ties = [
+        ("Даёт почесать бок", names(&|id| r.close_to(id))),
+        ("Не щетинится", names(&|id| r.trusts(id) && !r.close_to(id))),
+        ("Помнит обиду", names(&|id| r.resents(id))),
+    ];
+    lines.extend(ties.into_iter().filter(|t| !t.1.is_empty()).map(|(what, who)| format!("{what}: {who}")));
     let learnt = [Truth::RooterBristles, Truth::RooterFire, Truth::RooterDin, Truth::RooterRot, Truth::RooterFinds];
     lines.extend(facts(world, &learnt));
     lines
@@ -535,6 +545,10 @@ fn land(world: &World, hex: Hex, tile: &Tile) -> Lines {
     if world.tile(hex).is_some_and(|t| world.crumbly(t) > 0.0) {
         lines.push("Земля здесь рыхлая".into());
         lines.extend(facts(world, &[Truth::LooseGrows]));
+    }
+    if let Some(b) = world.baits().iter().find(|b| b.pos == hex) {
+        let who = world.name_of(b.by).unwrap_or("кто-то");
+        lines.push(format!("Угощение для зверя, положено в стороне: {who}"));
     }
     if let Some(h) = world.heaps().iter().find(|h| h.pos == hex) {
         lines.push(

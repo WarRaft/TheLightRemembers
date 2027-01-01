@@ -2,7 +2,7 @@
 
 use macroquad::prelude::*;
 use tlr_sim::rooter::{Heap, Rut};
-use tlr_sim::{Loss, Rooter, Temper};
+use tlr_sim::{Bait, Loss, Rooter, Temper};
 
 use crate::beast::Trot;
 use crate::figure::darker;
@@ -161,6 +161,15 @@ pub fn heap(pen: &Pen, heap: &Heap, mould: f32, look: Look) {
     }
 }
 
+/// Угощение: горка плодов на листе.
+pub fn bait(pen: &Pen, bait: &Bait, look: Look) {
+    pen.oval(vec2(0.0, 0.0), vec2(0.25, 0.085), look.paint(darker(STEM, 0.75)));
+    pen.limb(vec2(-0.22, -0.01), vec2(0.22, 0.015), 0.014, look.paint(darker(STEM, 1.25)));
+    for &(x, y) in [(-0.10, 0.04), (0.10, 0.04), (0.0, 0.14)].iter().take(bait.n as usize) {
+        produce::aged(pen, vec2(x, y + 0.02), 0.085, bait.fruit.kind, Age::of(bait.fruit.state), look);
+    }
+}
+
 /// Сам роюн. Начало — у копыт, смотрит вправо.
 pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
     let (fur, stripe) = coat(k);
@@ -178,13 +187,16 @@ pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
     let angry = matches!(r.temper, Temper::Bristles | Temper::Charges);
     let fast = matches!(r.temper, Temper::Flees | Temper::Charges);
     let digs = r.temper == Temper::Roots;
+    let basks = r.temper == Temper::Basks;
     let beat = trot.stride * if fast { 7.0 } else { 11.0 };
     let gait = if trot.moving { 1.0 } else { 0.0 };
     let hop = gait * if fast { 0.05 } else { 0.015 } * beat.sin().abs();
     // Грозя, скребёт передней ногой, а роя, ходит рылом вперёд и назад.
     let scrape = if r.temper == Temper::Bristles { 0.06 * (time * 9.0).sin().max(0.0) } else { 0.0 };
     let shove = if digs { 0.035 * (time * 5.0).sin() } else { 0.0 };
-    let up = vec2(shove, hop);
+    // Подставив бок, приваливается к руке и покачивается.
+    let sway = if basks { 0.012 * (time * 3.5 + salt).sin() } else { 0.0 };
+    let up = vec2(shove + sway, hop);
     // Комья летят назад, за ним.
     if digs {
         let flies = (time * 2.5).fract();
@@ -214,9 +226,10 @@ pub fn draw(pen: &Pen, r: &Rooter, k: f32, trot: Trot, time: f32, look: Look) {
         Temper::Roots => (vec2(0.34, 0.17 + 0.02 * (time * 10.0).sin()), -0.75),
         Temper::Bristles | Temper::Charges => (vec2(0.35, 0.21), -0.45),
         // Принюхивается: рыло ходит вверх-вниз.
+        Temper::Basks => (vec2(0.33, 0.36), 0.28 + 0.05 * (time * 2.0).sin()),
         _ => (vec2(0.33, 0.33), if trot.moving { -0.15 } else { 0.12 * (time * 3.0 + salt).sin() }),
     };
-    head(pen, face + up, (fur, dark, stripe), false, tilt, look);
+    head(pen, face + up, (fur, dark, stripe), basks, tilt, look);
 }
 
 /// Щетина вдоль хребта: спокойная лежит назад, а злая стоит торчком.

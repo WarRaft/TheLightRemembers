@@ -12,8 +12,10 @@ use std::collections::VecDeque;
 use crate::beast::trace;
 use crate::fruit::Place;
 use crate::lore::Truth;
+use crate::neighbour::BAIT_FILLS;
 use crate::odds::{Chance, Glimpse, Law};
 use crate::soil::Matter;
+use crate::tale::Outcome;
 use crate::{Fruit, Goal, Hex, HexMap, Item, Kind, Settler, Terrain, World, noise};
 
 /// Сколько тиков на шаг: вразвалку и со всех ног.
@@ -40,6 +42,8 @@ const WILD: u32 = 3;
 const SHALLOW: u32 = 2;
 /// Росток выше этого уже не вывернуть.
 pub(crate) const ROOTED: u8 = 50;
+/// С какого расстояния он замечает, кто его гонит.
+const NOTICES: u32 = 6;
 /// С какого расстояния его замечают и видят, что он натворил.
 pub(crate) const SIGHT: u32 = 4;
 const CLOSE: u32 = 2;
@@ -49,6 +53,8 @@ const FROM_TUSK: f32 = 0.5;
 /// Сколько тиков сбитый сидит на земле и сколько не возвращается к делу тот, кто отступил.
 const FLOORED: u32 = 45;
 const YIELDS: u64 = 200;
+/// Сколько ещё стоит, зажмурившись, когда рука ушла.
+const BASK_TICKS: u32 = 20;
 /// Сколько помнят, где лежала куча.
 const RECALLS: u64 = 12_000;
 const FEELING_TICKS: u64 = 1_500;
@@ -63,11 +69,15 @@ pub enum Temper {
     Charges,
     Flees,
     Sleeps,
+    /// Подставил бок и жмурится.
+    Basks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Aim {
     Heap,
+    /// Угощение, положенное нарочно.
+    Bait,
     Scrap,
     Crop,
     Hoard,
@@ -102,9 +112,25 @@ pub struct Rooter {
     inured: f32,
     /// К каким плетням сегодня совался впустую.
     balked: Vec<Hex>,
+    /// К кому привык и на кого держит обиду, от −1 до 1.
+    pub(crate) ties: Vec<(u32, f32)>,
 }
 
 impl Rooter {
+    /// Есть ли ему сейчас дело до еды.
+    pub(crate) fn peckish(&self) -> bool {
+        self.hunger > FULL
+    }
+
+    pub(crate) fn sate(&mut self, by: f32) {
+        self.hunger = (self.hunger - by).max(0.0);
+    }
+
+    /// Стоит смирно, пока его чешут.
+    pub(crate) fn bask(&mut self) {
+        self.settle(Temper::Basks, BASK_TICKS);
+    }
+
     fn settle(&mut self, temper: Temper, work: u32) {
         (self.temper, self.work, self.aim) = (temper, work, None);
         self.path.clear();
@@ -121,7 +147,14 @@ pub struct Heap {
     /// Сколько раз сюда выносили: во столько раз и темнее земля.
     loads: u8,
     since: u64,
-    by: u32,
+    pub(crate) by: u32,
+}
+
+impl Heap {
+    /// Что осталось от угощения, которое никто не съел.
+    pub(crate) fn left(pos: Hex, kind: Kind, n: u32, since: u64, by: u32) -> Heap {
+        Heap { pos, kind, n, loads: 1, since, by }
+    }
 }
 
 /// Что он при этом испортил.
@@ -161,9 +194,26 @@ pub(crate) struct Rooters {
     pub(crate) ruts: Vec<Rut>,
     /// Где куча ушла в землю, чья она была и когда.
     sunk: Vec<(Hex, u32, u64)>,
+    /// Угощения на земле и кто его кормил.
+    pub(crate) baits: Vec<crate::neighbour::Bait>,
+    pub(crate) fed: Vec<crate::neighbour::Fed>,
     met: Vec<u32>,
     namers: Vec<u32>,
     last: u32,
+}
+
+#[cfg(test)]
+impl Rooters {
+    pub(crate) fn meet(&mut self, id: u32) {
+        self.met.push(id);
+    }
+}
+
+#[cfg(test)]
+impl Rooter {
+    pub(crate) fn rouse(&mut self) {
+        self.settle(Temper::Calm, 0);
+    }
 }
 
 /// Есть ли лёжка на земле, которую свет открыл впервые: в зарослях.
@@ -192,6 +242,10 @@ impl World {
 
     pub fn rooter_met(&self) -> bool {
         self.fauna.rooters.met.iter().any(|&id| self.person(id).is_some())
+    }
+
+    pub(crate) fn rooter_known(&self, id: u32) -> bool {
+        self.fauna.rooters.met.contains(&id)
     }
 
     /// Есть ли у него имя: его дают, увидев, как он роет.
@@ -232,6 +286,7 @@ impl World {
             None => self.fauna.rooters.heaps.push(Heap { pos: hex, kind, n, loads: 1, since, by }),
         }
         self.stats.heaps += 1;
+        self.litter_by_yard(i, hex);
         true
     }
 
@@ -281,6 +336,7 @@ impl World {
         self.meet_rooters();
         self.see_ruts();
         self.tend_fences();
+        self.tend_neighbours();
     }
 
     fn settle_lairs(&mut self) {
@@ -306,12 +362,17 @@ impl World {
                 vexed: 0,
                 inured: 0.0,
                 balked: Vec::new(),
+                ties: Vec::new(),
             };
             self.fauna.rooters.all.push(r);
         }
         // Нет земли — нет и зверя. А кто был снаружи, пока лёжка пропала, приминает траву в другом месте.
         let tiles = &self.tiles;
-        self.fauna.rooters.all.retain(|r| tiles.contains_key(&r.pos));
+        let (stay, gone) =
+            std::mem::take(&mut self.fauna.rooters.all).into_iter().partition(|r| tiles.contains_key(&r.pos));
+        self.fauna.rooters.all = stay;
+        let gone: Vec<Rooter> = gone;
+        gone.iter().for_each(|r| self.miss_rooter(r));
         for k in 0..self.fauna.rooters.all.len() {
             let r = &self.fauna.rooters.all[k];
             let gone = !self.roams(r.home);
@@ -344,8 +405,8 @@ impl World {
     }
 
     /// Горит ли рядом открытый огонь: костёр, воткнутый или чей-то факел. Лампа не в счёт.
-    fn flame_near(&self, hex: Hex) -> bool {
-        self.fire_near(hex) || self.torch_near(hex)
+    fn flame_near(&self, k: usize, hex: Hex) -> bool {
+        self.fire_near(hex) || self.torch_near(k, hex)
     }
 
     /// На столько шагов к костру он уже не подойдёт, а дальше голод ведёт его прямо во двор.
@@ -353,7 +414,7 @@ impl World {
         Law::RooterFire.whole(self.seed, 0)
     }
 
-    fn fire_near(&self, hex: Hex) -> bool {
+    pub(crate) fn fire_near(&self, hex: Hex) -> bool {
         self.fire_within(hex, self.wary_of_fire())
     }
 
@@ -366,15 +427,22 @@ impl World {
         self.fire_within(hex, self.wary_of_fire() + 2)
     }
 
-    /// Факел идёт на него сам, поэтому страшен издали.
-    fn torch_near(&self, hex: Hex) -> bool {
-        let range = self.wary_of_fire() + 1;
-        self.settlers.iter().any(|s| s.torch > 0 && !s.asleep() && s.pos.distance(hex) <= range)
+    /// Факел идёт на него сам, поэтому страшен издали. В руках своего человека — нет.
+    fn torch_near(&self, k: usize, hex: Hex) -> bool {
+        let (range, r) = (self.wary_of_fire() + 1, &self.rooters()[k]);
+        self.settlers.iter().any(|s| s.torch > 0 && !r.trusts(s.id) && !s.asleep() && s.pos.distance(hex) <= range)
     }
 
-    /// Кто из бодрых стоит так близко. Сбитого он больше не трогает.
-    fn crowding(&self, hex: Hex, range: u32) -> Option<usize> {
-        let near = |s: &Settler| !s.asleep() && s.floored == 0 && s.pos.distance(hex) <= range;
+    /// Сколько тиков он грозит этому человеку, прежде чем броситься: обидчику вдвое меньше.
+    pub(crate) fn rooter_warns(&self, r: &Rooter, id: u32) -> u32 {
+        let warns = self.law(Law::RooterWarns) as u32;
+        if r.resents(id) { warns / 2 } else { warns }
+    }
+
+    /// Кто из бодрых стоит так близко. Сбитого он больше не трогает, а своих не сторонится.
+    fn crowding(&self, k: usize, hex: Hex, range: u32) -> Option<usize> {
+        let r = &self.rooters()[k];
+        let near = |s: &Settler| !r.trusts(s.id) && !s.asleep() && s.floored == 0 && s.pos.distance(hex) <= range;
         (0..self.settlers.len()).filter(|&i| near(&self.settlers[i])).min_by_key(|&i| {
             let s = &self.settlers[i];
             (s.pos.distance(hex), s.id)
@@ -408,11 +476,12 @@ impl World {
         let (lit, lies) = (self.is_safe(pos), pos == home);
         if turn(PERK) && !matches!(temper, Temper::Flees | Temper::Charges) {
             // Из лёжки бежать некуда: там его можно только прижать.
-            if !lies && self.flame_near(pos) {
-                let torch = self.torch_near(pos);
+            if !lies && self.flame_near(k, pos) {
+                let torch = self.torch_near(k, pos);
                 self.stats.rooter_driven += torch as u32;
                 self.rooter_bolts(k);
                 if torch {
+                    self.rooter_resents(k, NOTICES);
                     self.guess_from_rooter(pos, Truth::RooterFire, Chance::RooterFlame, "Огня-то он боится!");
                 }
                 return;
@@ -422,8 +491,11 @@ impl World {
             }
             // Спящего будит только тот, кто на него наступил.
             let reach = if temper == Temper::Sleeps { 0 } else { 1 };
-            if temper != Temper::Bristles && lit && self.crowding(pos, reach).is_some() {
-                let warns = self.law(Law::RooterWarns) as u32;
+            if temper != Temper::Bristles
+                && lit
+                && let Some(i) = self.crowding(k, pos, reach)
+            {
+                let warns = self.rooter_warns(&self.rooters()[k], self.settlers[i].id);
                 let r = &mut self.fauna.rooters.all[k];
                 r.settle(Temper::Bristles, warns);
                 r.troubled += lies as u32;
@@ -434,7 +506,7 @@ impl World {
         }
         match temper {
             Temper::Bristles => {
-                let close = self.crowding(pos, 1);
+                let close = self.crowding(k, pos, 1);
                 let patience = self.law(Law::RooterPatience) as u32;
                 match close {
                     // Отступили, но покоя тут всё равно нет: он уходит сам и дорогу больше не загораживает.
@@ -461,17 +533,24 @@ impl World {
                 }
             }
             _ if !lit && !lies => self.rooter_bolts(k),
+            // Свой идёт почесать: он останавливается и ждёт.
+            Temper::Calm | Temper::Roots if turn(PERK) && self.rooter_awaits(&self.rooters()[k]) => {
+                self.fauna.rooters.all[k].bask();
+            }
             Temper::Sleeps => {
                 let r = &self.fauna.rooters.all[k];
                 // Запах гнили будит раньше голода.
                 let smells = 2 * self.law(Law::RooterSmells) as u32;
-                let lured = self.heaps().iter().any(|h| h.pos.distance(home) <= smells);
+                let lured = self.heaps().iter().any(|h| h.pos.distance(home) <= smells)
+                    || self.baits().iter().any(|b| 2 * b.pos.distance(home) <= smells);
                 let wakes = r.hunger >= if lured { LURED } else { 1.0 };
-                if turn(50) && lit && wakes && now >= r.wary_until && self.crowding(pos, CLOSE).is_none() {
+                if turn(50) && lit && wakes && now >= r.wary_until && self.crowding(k, pos, CLOSE).is_none() {
                     self.fauna.rooters.all[k].settle(Temper::Calm, 0);
                 }
             }
             _ if work > 0 => {}
+            Temper::Basks if self.rooter_awaits(&self.rooters()[k]) => self.fauna.rooters.all[k].bask(),
+            Temper::Basks => self.fauna.rooters.all[k].settle(Temper::Calm, 0),
             Temper::Roots => self.rooter_finds(k),
             Temper::Calm if self.fauna.rooters.all[k].aim.is_none() => self.rooter_sets_out(k),
             Temper::Calm => {
@@ -501,7 +580,7 @@ impl World {
         let r = &self.fauna.rooters.all[k];
         let Some(&next) = r.path.last() else { return false };
         let calm = r.temper == Temper::Calm;
-        if !self.roams(next) || calm && (!self.is_safe(next) || self.crowding(next, 1).is_some()) {
+        if !self.roams(next) || calm && (!self.is_safe(next) || self.crowding(k, next, 1).is_some()) {
             self.fauna.rooters.all[k].path.clear();
             return false;
         }
@@ -515,7 +594,7 @@ impl World {
     fn rooter_bolts(&mut self, k: usize) {
         let (pos, home) = (self.fauna.rooters.all[k].pos, self.fauna.rooters.all[k].home);
         let far = 3 * self.law(Law::RooterSmells) as u32;
-        let mut path = trace(&self.rove(pos, far, |h| !self.flame_near(h)), pos, home);
+        let mut path = trace(&self.rove(pos, far, |h| !self.flame_near(k, h)), pos, home);
         if path.is_empty() {
             path = trace(&self.rove(pos, far, |_| true), pos, home);
         }
@@ -533,6 +612,7 @@ impl World {
         }
         self.fauna.rooters.all[k].inured += self.law(Law::RooterInures);
         self.stats.rooter_startled += 1;
+        self.rooter_resents(k, NOTICES);
         self.rooter_bolts(k);
         self.guess_from_rooter(pos, Truth::RooterDin, Chance::RooterNoise, "Шума испугался!");
         true
@@ -542,7 +622,7 @@ impl World {
         let r = &self.fauna.rooters.all[k];
         let (pos, home, hungry) = (r.pos, r.home, r.hunger > FULL);
         let smells = self.law(Law::RooterSmells) as u32;
-        let quiet = |h: Hex| self.is_safe(h) && !self.flame_near(h) && self.crowding(h, 1).is_none();
+        let quiet = |h: Hex| self.is_safe(h) && !self.flame_near(k, h) && self.crowding(k, h, 1).is_none();
         let came = self.rove(pos, 2 * smells, quiet);
         let near = |h: Hex, range: u32| came.get(&h).filter(|_| h.distance(home) <= range).map(|c| c.1);
         let balked = &self.fauna.rooters.all[k].balked;
@@ -567,6 +647,7 @@ impl World {
     ) -> Option<(Aim, Hex)> {
         let mut spots: Vec<(Aim, Hex, u32)> = Vec::new();
         spots.extend(self.heaps().iter().map(|h| (Aim::Heap, h.pos, 0)));
+        spots.extend(self.baits().iter().map(|b| (Aim::Bait, b.pos, 0)));
         spots.extend(self.scraps().iter().map(|s| (Aim::Scrap, s.pos, FRESHER)));
         spots.extend(self.caches().iter().map(|c| (Aim::Cache, c.pos, FRESHER)));
         let food = self.hoards.iter().filter(|h| matches!(h.item, Item::Fruit(_)));
@@ -596,6 +677,7 @@ impl World {
         let tile = self.tiles.get(&hex);
         match aim {
             Aim::Heap => self.heaped(hex),
+            Aim::Bait => self.baits().iter().any(|b| b.pos == hex),
             Aim::Scrap => self.scraps().iter().any(|s| s.pos == hex),
             Aim::Cache => self.caches().iter().any(|c| c.pos == hex),
             Aim::Hoard => self.hoards.iter().any(|h| h.pos == hex && matches!(h.item, Item::Fruit(_))),
@@ -634,6 +716,7 @@ impl World {
                 heaps.retain(|h| h.n > 0);
                 self.stats.rooter_heaps += 1;
             }
+            Aim::Bait => self.rooter_eats_bait(k, pos),
             Aim::Scrap => {
                 let at = self.fauna.scraps.iter().position(|s| s.pos == pos);
                 at.map(|n| self.fauna.scraps.swap_remove(n));
@@ -679,10 +762,10 @@ impl World {
             Aim::Home => return,
         }
         let r = &mut self.fauna.rooters.all[k];
-        r.hunger = (r.hunger - MORSEL).max(0.0);
+        r.sate(if aim == Aim::Bait { BAIT_FILLS } else { MORSEL });
         self.stats.rooter_meals += 1;
         // С травы и из кучи он просто подбирает, остальное приходится выкапывать.
-        if !matches!(aim, Aim::Scrap | Aim::Crop) {
+        if !matches!(aim, Aim::Scrap | Aim::Crop | Aim::Bait) {
             let ruts = &mut self.fauna.rooters.ruts;
             ruts.retain(|r| r.pos != pos);
             ruts.push(Rut { pos, since: self.tick, loss, seen: false, saw: Vec::new() });
@@ -696,7 +779,7 @@ impl World {
         }
         match aim {
             Aim::Heap => self.guess_from_rooter(pos, Truth::RooterRot, Chance::RooterLure, "Он же на гнилое пришёл!"),
-            Aim::Wild | Aim::Scrap => {}
+            Aim::Wild | Aim::Scrap | Aim::Bait => {}
             _ => self.guess_from_rooter(pos, Truth::RooterFinds, Chance::RooterShows, "Не зря рыл: там еда была!"),
         }
     }
@@ -718,6 +801,7 @@ impl World {
         s.floored = FLOORED;
         s.speech = Some(("Ой! С ног сбил!", now + 50));
         s.feel(("зверь сбил с ног", -5.0), now + FEELING_TICKS);
+        s.regard_rooter(-0.5);
         let bare = (1.0 - s.garments.iter().map(|g| g.kind.armor()).sum::<f32>()).max(0.0);
         let (id, name) = (s.id, s.name);
         let roll = noise::hash01(self.seed ^ 839, now as i64, id as i64, 0);
@@ -727,6 +811,7 @@ impl World {
             self.stats.rooter_gored += 1;
             self.settlers[i].speech = Some(("Ай! Клыком задел!", now + 50));
         }
+        self.live_openly(i, Outcome::Gored);
         let who = if self.rooter_named() { "роюн" } else { "зверь" };
         let how = if torn { "сбивает с ног и ранит клыком" } else { "сбивает с ног" };
         self.log(format!("{name}: {who} {how}"));
@@ -849,6 +934,12 @@ impl World {
             if met && s.lacks(Truth::RooterFinds) {
                 self.discover(i, Truth::RooterFinds, "глядя на рытвину");
             }
+            if met {
+                if loss == Loss::Bed {
+                    self.live_openly(i, Outcome::Uprooted);
+                }
+                self.find_fault(i, pos);
+            }
         }
     }
 }
@@ -902,7 +993,7 @@ pub(crate) mod tests {
     #[test]
     fn it_walks_past_scraps_to_a_heap_of_rot_and_leaves_turned_earth() {
         let mut world = yard();
-        assert!(world.is_safe(HOME) && !world.flame_near(HOME), "лёжка на свету и поодаль от огня");
+        assert!(world.is_safe(HOME) && !world.flame_near(0, HOME), "лёжка на свету и поодаль от огня");
         let (heap, scrap) = (Hex::new(6, -3), Hex::new(6, -1));
         let item = rot(&world);
         world.heap_up(0, heap, item, 2);
@@ -1055,6 +1146,6 @@ pub(crate) mod tests {
         out.fauna.rooters.all[0].pos = Hex::new(6, -2);
         out.tiles.remove(&HOME);
         pass(&mut out, 1);
-        assert!(out.rooters()[0].home != HOME && !out.flame_near(out.rooters()[0].home));
+        assert!(out.rooters()[0].home != HOME && !out.flame_near(0, out.rooters()[0].home));
     }
 }
